@@ -518,34 +518,41 @@ export async function inspectXlsxFile(filePath: string, sizeBytes?: number): Pro
 
   const sheetNames: string[] = []
   const sheets: XlsxSheetSummary[] = []
-  for await (const ws of reader) {
-    const wsName = (ws as unknown as { name?: string }).name ?? `Sheet${sheetNames.length + 1}`
-    sheetNames.push(wsName)
-    if (sheets.length >= MAX_STREAM_INSPECT_SHEETS)
-      continue
+  try {
+    for await (const ws of reader) {
+      const wsName = (ws as unknown as { name?: string }).name ?? `Sheet${sheetNames.length + 1}`
+      sheetNames.push(wsName)
+      if (sheets.length >= MAX_STREAM_INSPECT_SHEETS)
+        continue
 
-    const samples: XlsxSampleRow[] = []
-    let hitSampleCap = false
-    for await (const row of ws) {
-      const rawVals = Array.isArray(row.values) ? row.values.slice(1) : []
-      samples.push({ rowNum: row.number || samples.length + 1, cells: rawVals.map(coerceReadCell) })
-      if (samples.length >= STREAM_SAMPLE_ROWS) {
-        hitSampleCap = true
-        break
+      const samples: XlsxSampleRow[] = []
+      let hitSampleCap = false
+      for await (const row of ws) {
+        const rawVals = Array.isArray(row.values) ? row.values.slice(1) : []
+        samples.push({ rowNum: row.number || samples.length + 1, cells: rawVals.map(coerceReadCell) })
+        if (samples.length >= STREAM_SAMPLE_ROWS) {
+          hitSampleCap = true
+          break
+        }
       }
+      const detected = detectXlsxHeaderFromRows(samples)
+      const readmeLines = isReadmeSheetName(wsName) ? extractReadmeLines(samples) : undefined
+      sheets.push({
+        name: wsName,
+        rowCount: Math.max(0, samples.length - detected.headerRow),
+        ...(hitSampleCap ? { approxRows: true } : {}),
+        headerRow: detected.headerRow,
+        ...(detected.headerless ? { headerless: true } : {}),
+        columns: detected.rawHeaders,
+        notes: detected.notes,
+        ...(readmeLines && readmeLines.length > 0 ? { readmeLines } : {}),
+      })
     }
-    const detected = detectXlsxHeaderFromRows(samples)
-    const readmeLines = isReadmeSheetName(wsName) ? extractReadmeLines(samples) : undefined
-    sheets.push({
-      name: wsName,
-      rowCount: Math.max(0, samples.length - detected.headerRow),
-      ...(hitSampleCap ? { approxRows: true } : {}),
-      headerRow: detected.headerRow,
-      ...(detected.headerless ? { headerless: true } : {}),
-      columns: detected.rawHeaders,
-      notes: detected.notes,
-      ...(readmeLines && readmeLines.length > 0 ? { readmeLines } : {}),
-    })
+  }
+  catch {
+    // ExcelJS WorkbookReader can throw on ZIPs whose xl/workbook.xml appears after worksheets.
+    const buf = await fs.readFile(filePath)
+    return inspectXlsxBuffer(buf)
   }
 
   const first = sheets.find(s => !s.readmeLines?.length && (s.rowCount > 0 || s.columns.length > 0))
@@ -562,10 +569,168 @@ export async function inspectXlsxFile(filePath: string, sizeBytes?: number): Pro
   }
 }
 
-export async function readXlsxFile(
+function rowRecordFromCells(headers: string[], cells: unknown[]): Record<string, unknown> | undefined {
+  const record: Record<string, unknown> = {}
+  let hasValue = false
+  for (let i = 0; i < headers.length; i++) {
+    const val = i < cells.length ? cells[i] : null
+    if (val !== null && val !== '')
+      hasValue = true
+    record[headers[i]] = val
+  }
+  return hasValue ? record : undefined
+}
+
+function appendSampleRecords(
+  samples: XlsxSampleRow[],
+  headers: string[],
+  headerRow: number,
+  out: Record<string, unknown>[],
+): void {
+  if (headers.length === 0)
+    return
+  for (const s of samples) {
+    if (s.rowNum <= headerRow)
+      continue
+    const rec = rowRecordFromCells(headers, s.cells)
+    if (rec)
+      out.push(rec)
+  }
+}
+
+async function parseStreamingSheet(
+  ws: AsyncIterable<{ number?: number, values?: unknown }>,
+): Promise<{ rows: Record<string, unknown>[], headerRow: number, headerless: boolean, notes: string[] }> {
+  const samples: XlsxSampleRow[] = []
+  let headerRow = 1
+  let headerless = false
+  let notes: string[] = []
+  let headers: string[] | undefined
+  const rows: Record<string, unknown>[] = []
+
+  for await (const row of ws) {
+    const rowNum = row.number || samples.length + rows.length + 1
+    const rawVals = Array.isArray(row.values) ? row.values.slice(1) : []
+    const cells = rawVals.map(coerceReadCell)
+    if (!headers) {
+      samples.push({ rowNum, cells })
+      if (samples.length === STREAM_SAMPLE_ROWS) {
+        const detected = detectXlsxHeaderFromRows(samples)
+        headerRow = detected.headerRow
+        headers = detected.rawHeaders
+        notes = detected.notes
+        headerless = detected.headerless
+        appendSampleRecords(samples, headers, headerRow, rows)
+      }
+      continue
+    }
+    if (rowNum > headerRow && headers.length > 0) {
+      const rec = rowRecordFromCells(headers, cells)
+      if (rec)
+        rows.push(rec)
+    }
+  }
+
+  if (!headers && samples.length > 0) {
+    const detected = detectXlsxHeaderFromRows(samples)
+    headerRow = detected.headerRow
+    headers = detected.rawHeaders
+    notes = detected.notes
+    headerless = detected.headerless
+    appendSampleRecords(samples, headers, headerRow, rows)
+  }
+
+  return { rows, headerRow, headerless, notes }
+}
+
+async function readXlsxFileStreaming(
   filePath: string,
   requestedSheet?: string,
 ): Promise<{ rows: Record<string, unknown>[], sheetName: string, sheetNames: string[], headerRow?: number, headerless?: boolean, notes?: string[] }> {
+  const ExcelJS = resolveExcelJS(await import('exceljs'))
+  if (!ExcelJS) {
+    const buf = await fs.readFile(filePath)
+    const parsed = await readXlsxBuffer(buf, requestedSheet)
+    return {
+      rows: parsed.rows.map(flattenRow),
+      sheetName: parsed.sheetName,
+      sheetNames: parsed.sheetNames,
+      headerRow: parsed.headerRow,
+      ...(parsed.headerless ? { headerless: true } : {}),
+      notes: parsed.notes,
+    }
+  }
+
+  const wanted = requestedSheet?.trim().toLowerCase()
+  const reader = new ExcelJS.stream.xlsx.WorkbookReader(filePath, {
+    entries: 'emit',
+    sharedStrings: 'cache',
+    hyperlinks: 'ignore',
+    styles: 'ignore',
+    worksheets: 'emit',
+  })
+
+  const sheetNames: string[] = []
+  let matchedName = ''
+  let result: { rows: Record<string, unknown>[], headerRow: number, headerless: boolean, notes: string[] } = {
+    rows: [],
+    headerRow: 1,
+    headerless: false,
+    notes: [],
+  }
+
+  try {
+    for await (const ws of reader) {
+      const wsName = (ws as unknown as { name?: string }).name ?? `Sheet${sheetNames.length + 1}`
+      sheetNames.push(wsName)
+      const isTarget = wanted ? wsName.toLowerCase() === wanted : !matchedName
+      if (!isTarget)
+        continue
+
+      const parsed = await parseStreamingSheet(ws)
+      if (wanted || parsed.rows.length > 0) {
+        matchedName = wsName
+        result = parsed
+      }
+    }
+  }
+  catch {
+    // ExcelJS WorkbookReader can throw on ZIPs whose xl/workbook.xml appears after worksheets; fall back cleanly.
+    const buf = await fs.readFile(filePath)
+    const parsed = await readXlsxBuffer(buf, requestedSheet)
+    return {
+      rows: parsed.rows.map(flattenRow),
+      sheetName: parsed.sheetName,
+      sheetNames: parsed.sheetNames,
+      headerRow: parsed.headerRow,
+      ...(parsed.headerless ? { headerless: true } : {}),
+      notes: parsed.notes,
+    }
+  }
+
+  if (wanted && !matchedName)
+    throw new Error(`Sheet "${requestedSheet}" not found. Available sheets: ${sheetNames.join(', ')}`)
+
+  return {
+    rows: result.rows,
+    sheetName: matchedName || sheetNames[0] || '',
+    sheetNames,
+    headerRow: result.headerRow,
+    ...(result.headerless ? { headerless: true } : {}),
+    notes: result.notes,
+  }
+}
+
+export async function readXlsxFile(
+  filePath: string,
+  requestedSheet?: string,
+  options?: { streamThresholdBytes?: number },
+): Promise<{ rows: Record<string, unknown>[], sheetName: string, sheetNames: string[], headerRow?: number, headerless?: boolean, notes?: string[] }> {
+  const stat = await fs.stat(filePath)
+  const threshold = options?.streamThresholdBytes ?? XLSX_STREAM_THRESHOLD_BYTES
+  if (stat.size > threshold)
+    return readXlsxFileStreaming(filePath, requestedSheet)
+
   const buf = await fs.readFile(filePath)
   const parsed = await readXlsxBuffer(buf, requestedSheet)
   return {

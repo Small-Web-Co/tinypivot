@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HistoryStore } from '../../packages/mcp/src/history'
 import { profileDirectory } from '../../packages/mcp/src/profile'
 import { createTinyPivotMcpServer } from '../../packages/mcp/src/server'
-import { DatasetStore } from '../../packages/mcp/src/store'
+import { DatasetStore, readXlsxFile } from '../../packages/mcp/src/store'
 import { Studio } from '../../packages/mcp/src/studio'
 
 const mcpRequire = createRequire(path.resolve(process.cwd(), 'packages/mcp/package.json'))
@@ -76,6 +76,29 @@ describe('multi-sheet .xlsx discovery, headerless lists & Parquet handoff', () =
     expect(out).toContain('README:')
     expect(out).toContain('Significant genes by acetylproteomics')
     expect(out).toContain('16r, headerless -> col `value`')
+  })
+
+  it('streams large .xlsx files sheet-by-sheet without loading other sheets into DOM', async () => {
+    const xlsxPath = path.join(tmpDir, 'proteomics.xlsx')
+    await createMultiSheetWorkbook(xlsxPath)
+
+    // Force streaming path via streamThresholdBytes: 0
+    const acetyl = await readXlsxFile(xlsxPath, 'D-SE-acetyl', { streamThresholdBytes: 0 })
+    expect(acetyl.sheetName).toBe('D-SE-acetyl')
+    expect(acetyl.sheetNames).toHaveLength(7)
+    expect(acetyl.headerless).toBe(true)
+    expect(acetyl.rows).toHaveLength(16)
+    expect(acetyl.rows[0].value).toBe('GENE1')
+
+    const phospho = await readXlsxFile(xlsxPath, 'F-SS-phospho', { streamThresholdBytes: 0 })
+    expect(phospho.sheetName).toBe('F-SS-phospho')
+    expect(phospho.headerless).toBeUndefined()
+    expect(phospho.rows).toEqual([
+      { Gene: 'CBX3', FDR: 0.01 },
+      { Gene: 'ABCF1', FDR: 0.05 },
+    ])
+
+    await expect(readXlsxFile(xlsxPath, 'MissingSheet', { streamThresholdBytes: 0 })).rejects.toThrow(/Sheet "MissingSheet" not found.*F-SS-phospho/)
   })
 
   it('load_file preserves all 16 headerless rows, materializes Parquet handoff, and exposes it in list_datasets', async () => {
