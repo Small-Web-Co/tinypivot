@@ -1,9 +1,10 @@
+import type { XlsxSheetSummary } from '@smallwebco/tinypivot-core'
 import type { DuckDbRunner } from './duckdb.js'
 import type { ColumnSummary, StoredDataset } from './store.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { inspectXlsxBuffer } from '@smallwebco/tinypivot-core'
 import { quoteLiteral } from './duckdb.js'
+import { inspectXlsxFile } from './store.js'
 import { isNonAdditiveMeasure } from './terminal-chart.js'
 
 /**
@@ -518,34 +519,50 @@ async function walkDataDir(rootDir: string, currentDir: string, depth: number, o
   }
 }
 
+function formatXlsxSheetSummary(s: XlsxSheetSummary): string {
+  const rowLabel = s.approxRows ? `${s.rowCount}+r` : `${s.rowCount}r`
+  if (s.readmeLines && s.readmeLines.length > 0)
+    return `\`${s.name}\` (${rowLabel}, README: ${s.readmeLines.slice(0, 6).join('; ')})`
+  if (s.headerless)
+    return `\`${s.name}\` (${rowLabel}, headerless -> col \`${s.columns[0] ?? 'value'}\`)`
+  const hdrNote = s.headerRow > 1 ? `, hdr r${s.headerRow}` : ''
+  const cols = s.columns.slice(0, 6).join(', ')
+  const more = s.columns.length > 6 ? ` (+${s.columns.length - 6})` : ''
+  return `\`${s.name}\` (${rowLabel}${hdrNote}: ${cols}${more})`
+}
+
 async function probeTabularSchema(
   file: DiscoveredFile,
   duck?: DuckDbRunner,
 ): Promise<{ detail: string, colNames: string[] }> {
   if (file.ext === '.xlsx') {
-    const buf = await fs.readFile(file.absPath)
-    const info = await inspectXlsxBuffer(buf)
+    const info = await inspectXlsxFile(file.absPath, file.sizeBytes)
     const sheetSummaries = info.sheets && info.sheets.length > 0 ? info.sheets : []
-    const colNames = [...new Set(sheetSummaries.flatMap(s => s.columns.slice(0, 12)))]
+    const colNames = [...new Set(sheetSummaries.flatMap(s => (s.readmeLines?.length ? [] : s.columns.slice(0, 12))))]
     if (sheetSummaries.length <= 1) {
       const first = sheetSummaries[0]
-      const hdrNote = first && first.headerRow > 1 ? `, hdr row ${first.headerRow}` : ''
+      const rowLabel = first?.approxRows ? `${first.rowCount}+` : String(info.rowCount)
+      const hdrNote = first?.headerless
+        ? ', headerless'
+        : first && first.headerRow > 1
+          ? `, hdr row ${first.headerRow}`
+          : ''
       const colsNote = first?.columns.length ? ` · cols: ${first.columns.slice(0, 12).join(', ')}${first.columns.length > 12 ? ` (+${first.columns.length - 12})` : ''}` : ''
       const notePreview = first?.notes.length ? ` · note: "${first.notes[0].slice(0, 120)}"` : ''
       return {
-        detail: `sheet [${info.sheetNames[0] ?? 'Sheet1'}] (${info.rowCount} rows${hdrNote})${colsNote}${notePreview}`,
+        detail: `sheet [${info.sheetNames[0] ?? 'Sheet1'}] (${rowLabel} rows${hdrNote})${colsNote}${notePreview}`,
         colNames,
       }
     }
-    const perSheet = sheetSummaries.slice(0, 4).map((s) => {
-      const cols = s.columns.slice(0, 6).join(', ')
-      const more = s.columns.length > 6 ? ` (+${s.columns.length - 6})` : ''
-      return `\`${s.name}\` (${s.rowCount}r: ${cols}${more})`
-    }).join('; ')
-    const extraSheets = info.sheetNames.length > 4 ? `; +${info.sheetNames.length - 4} more sheets` : ''
+    const maxListed = 24
+    const maxSummarized = 16
+    const namesList = info.sheetNames.slice(0, maxListed).join(', ')
+    const extraNames = info.sheetNames.length > maxListed ? `, +${info.sheetNames.length - maxListed} more` : ''
+    const perSheet = sheetSummaries.slice(0, maxSummarized).map(formatXlsxSheetSummary).join('; ')
+    const extraSheets = info.sheetNames.length > maxSummarized ? `; +${info.sheetNames.length - maxSummarized} more sheets` : ''
     const notePreview = info.notes?.length ? ` · note: "${info.notes[0].slice(0, 120)}"` : ''
     return {
-      detail: `${info.sheetNames.length} sheets [${info.sheetNames.slice(0, 6).join(', ')}${info.sheetNames.length > 6 ? ', …' : ''}] · ${perSheet}${extraSheets}${notePreview}`,
+      detail: `${info.sheetNames.length} sheets [${namesList}${extraNames}] · ${perSheet}${extraSheets}${notePreview}`,
       colNames,
     }
   }

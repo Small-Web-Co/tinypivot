@@ -563,7 +563,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.6',
+      version: '0.9.7',
     },
     {
       capabilities: {
@@ -927,8 +927,16 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         let proLoadNote = ds.sheetNames && ds.sheetNames.length > 1
           ? `\nWorkbook sheets: ${ds.sheetNames.map(s => `\`${s}\``).join(', ')} (loaded \`${ds.loadedSheet}\`; pass \`sheet\` to load another).`
           : ''
+        if (ds.headerless) {
+          proLoadNote += `\nHeaderless 1-column sheet detected: all ${ds.rows.length.toLocaleString('en-US')} rows kept under column \`value\`.`
+        }
         if (ds.workbookNotes && ds.workbookNotes.length > 0) {
           proLoadNote += `\nWorkbook notes (above header row ${ds.headerRow ?? 1}): ${ds.workbookNotes.join(' | ')}`
+        }
+        if (ds.source.toLowerCase().endsWith('.xlsx')) {
+          const handoff = (await studio.materializeParquet(ds.id, sessionKey)) ?? studio.handoffPath(ds.id)
+          if (handoff)
+            proLoadNote += `\nHandoff file (DuckDB/Python): \`${handoff}\``
         }
         if (hasFeature(isPro, 'profile_relational')) {
           const peerDatasets = store.listMetadata(sessionKey).flatMap((m) => {
@@ -1293,11 +1301,12 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         pivotConfig: pivotConfigSchema.optional(),
         chartConfig: loadChartSchema.optional(),
         keepExisting: z.boolean().optional(),
+        saveParquet: z.boolean().optional(),
       },
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
       _meta: INLINE_UI_META,
     },
-    async ({ sql, queries, why, ask, name, viewMode, pivotConfig, chartConfig, keepExisting }, extra) => {
+    async ({ sql, queries, why, ask, name, viewMode, pivotConfig, chartConfig, keepExisting, saveParquet }, extra) => {
       const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting ?? (name ? true : undefined))
       const activeStatements = queries?.length
         ? queries.map(q => q.trim()).filter(Boolean).slice(0, 6)
@@ -1393,8 +1402,12 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
             }
           }
         }
+        const handoffPath = saveParquet
+          ? ((await studio.materializeParquet(dataset.id, sessionKey, 5000)) ?? studio.handoffPath(dataset.id))
+          : undefined
+        const handoffNote = handoffPath ? `\nHandoff file (DuckDB/Python): \`${handoffPath}\`` : ''
         const batchNote = priorBlocks.length > 0 ? `\n${priorBlocks.join('\n')}` : ''
-        const note = `${batchNote}${truncated ? `\n_Result cut at ${dataset.rows.length.toLocaleString('en-US')} rows._` : ''}${auditBlock}${memoryBlock}`
+        const note = `${batchNote}${truncated ? `\n_Result cut at ${dataset.rows.length.toLocaleString('en-US')} rows._` : ''}${handoffNote}${auditBlock}${memoryBlock}`
         const preferSmallTable = !viewMode && !chartConfig && !pivotConfig
         return replyWithDataset(dataset, sessionKey, 'query', note, { preferSmallTable })
       }
@@ -1684,8 +1697,12 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         tables: await w.listTables().catch(() => [] as string[]),
       })))
 
-      const lines = datasets.map(d =>
-        `- **${d.name}** (\`${d.id}\`): ${d.rowCount.toLocaleString()} rows · columns: ${d.columns.map(c => `${c.name}:${c.type}`).join(', ')}`,
+      const datasetsWithHandoff = datasets.map((d) => {
+        const handoffPath = studio.handoffPath(d.id)
+        return { ...d, ...(handoffPath ? { handoffPath } : {}) }
+      })
+      const lines = datasetsWithHandoff.map(d =>
+        `- **${d.name}** (\`${d.id}\`): ${d.rowCount.toLocaleString()} rows · columns: ${d.columns.map(c => `${c.name}:${c.type}`).join(', ')}${d.handoffPath ? ` · file: \`${d.handoffPath}\`` : ''}`,
       )
       for (const { warehouse, tables } of warehouseTables) {
         if (tables.length > 0)
@@ -1697,7 +1714,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         content: [{ type: 'text', text: lines.join('\n') || 'No datasets loaded.' }],
         structuredContent: {
           activeDatasetId: store.getActiveId(sessionKey),
-          datasets,
+          datasets: datasetsWithHandoff,
           warehouseTables: Object.fromEntries(warehouseTables.map(({ warehouse, tables }) => [warehouse.id, tables])),
         },
       }

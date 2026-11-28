@@ -1,10 +1,19 @@
-import type { ChartConfig, ChartThemePreset, DataGridViewMode, PivotConfig } from '@smallwebco/tinypivot-core'
+import type { ChartConfig, ChartThemePreset, DataGridViewMode, PivotConfig, XlsxInspectResult, XlsxSampleRow, XlsxSheetSummary } from '@smallwebco/tinypivot-core'
 import type { ModelPricing } from './pricing.js'
 import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { CHART_THEME_IDS, readXlsxBuffer } from '@smallwebco/tinypivot-core'
+import {
+  CHART_THEME_IDS,
+  coerceReadCell,
+  detectXlsxHeaderFromRows,
+  extractReadmeLines,
+  inspectXlsxBuffer,
+  isReadmeSheetName,
+  readXlsxBuffer,
+  resolveExcelJS,
+} from '@smallwebco/tinypivot-core'
 import { DEFAULT_MODEL_PRICING, resolveModelPricing, tokensToUsd } from './pricing.js'
 
 const VALID_VISUAL_THEMES = new Set<ChartThemePreset>(CHART_THEME_IDS)
@@ -477,10 +486,86 @@ export function generateSampleSalesData(count = 400): Record<string, unknown>[] 
   return rows
 }
 
+const XLSX_STREAM_THRESHOLD_BYTES = 5 * 1024 * 1024
+const MAX_STREAM_INSPECT_SHEETS = 24
+const STREAM_SAMPLE_ROWS = 20
+
+/**
+ * Inspect an XLSX file on disk. Small workbooks (<= 5 MB) load into memory for exact row counts
+ * and bold-header detection; larger workbooks stream only the first 20 rows per sheet so 70 MB+
+ * files profile in under a second without loading millions of cells into RAM.
+ */
+export async function inspectXlsxFile(filePath: string, sizeBytes?: number): Promise<XlsxInspectResult> {
+  const bytes = sizeBytes ?? (await fs.stat(filePath)).size
+  if (bytes <= XLSX_STREAM_THRESHOLD_BYTES) {
+    const buf = await fs.readFile(filePath)
+    return inspectXlsxBuffer(buf)
+  }
+
+  const ExcelJS = resolveExcelJS(await import('exceljs'))
+  if (!ExcelJS) {
+    const buf = await fs.readFile(filePath)
+    return inspectXlsxBuffer(buf)
+  }
+
+  const reader = new ExcelJS.stream.xlsx.WorkbookReader(filePath, {
+    entries: 'emit',
+    sharedStrings: 'cache',
+    hyperlinks: 'ignore',
+    styles: 'ignore',
+    worksheets: 'emit',
+  })
+
+  const sheetNames: string[] = []
+  const sheets: XlsxSheetSummary[] = []
+  for await (const ws of reader) {
+    const wsName = (ws as unknown as { name?: string }).name ?? `Sheet${sheetNames.length + 1}`
+    sheetNames.push(wsName)
+    if (sheets.length >= MAX_STREAM_INSPECT_SHEETS)
+      continue
+
+    const samples: XlsxSampleRow[] = []
+    let hitSampleCap = false
+    for await (const row of ws) {
+      const rawVals = Array.isArray(row.values) ? row.values.slice(1) : []
+      samples.push({ rowNum: row.number || samples.length + 1, cells: rawVals.map(coerceReadCell) })
+      if (samples.length >= STREAM_SAMPLE_ROWS) {
+        hitSampleCap = true
+        break
+      }
+    }
+    const detected = detectXlsxHeaderFromRows(samples)
+    const readmeLines = isReadmeSheetName(wsName) ? extractReadmeLines(samples) : undefined
+    sheets.push({
+      name: wsName,
+      rowCount: Math.max(0, samples.length - detected.headerRow),
+      ...(hitSampleCap ? { approxRows: true } : {}),
+      headerRow: detected.headerRow,
+      ...(detected.headerless ? { headerless: true } : {}),
+      columns: detected.rawHeaders,
+      notes: detected.notes,
+      ...(readmeLines && readmeLines.length > 0 ? { readmeLines } : {}),
+    })
+  }
+
+  const first = sheets.find(s => !s.readmeLines?.length && (s.rowCount > 0 || s.columns.length > 0))
+    ?? sheets.find(s => s.rowCount > 0 || s.columns.length > 0)
+    ?? sheets[0]
+  return {
+    sheetNames,
+    firstSheetName: first?.name ?? '',
+    rowCount: first?.rowCount ?? 0,
+    columns: first?.columns ?? [],
+    headerRow: first?.headerRow ?? 1,
+    notes: first?.notes ?? [],
+    sheets,
+  }
+}
+
 export async function readXlsxFile(
   filePath: string,
   requestedSheet?: string,
-): Promise<{ rows: Record<string, unknown>[], sheetName: string, sheetNames: string[], headerRow?: number, notes?: string[] }> {
+): Promise<{ rows: Record<string, unknown>[], sheetName: string, sheetNames: string[], headerRow?: number, headerless?: boolean, notes?: string[] }> {
   const buf = await fs.readFile(filePath)
   const parsed = await readXlsxBuffer(buf, requestedSheet)
   return {
@@ -488,6 +573,7 @@ export async function readXlsxFile(
     sheetName: parsed.sheetName,
     sheetNames: parsed.sheetNames,
     headerRow: parsed.headerRow,
+    ...(parsed.headerless ? { headerless: true } : {}),
     notes: parsed.notes,
   }
 }
@@ -667,7 +753,7 @@ export class DatasetStore {
     filePath: string,
     name?: string,
     options?: { sessionKey?: string, keepExisting?: boolean, where?: RowFilter[], sheet?: string },
-  ): Promise<StoredDataset & { sheetNames?: string[], loadedSheet?: string, workbookNotes?: string[], headerRow?: number }> {
+  ): Promise<StoredDataset & { sheetNames?: string[], loadedSheet?: string, workbookNotes?: string[], headerRow?: number, headerless?: boolean }> {
     const where = options?.where ?? []
     const resolved = path.resolve(filePath)
     const ext = path.extname(resolved).toLowerCase()
@@ -679,6 +765,7 @@ export class DatasetStore {
     let loadedSheet: string | undefined
     let workbookNotes: string[] | undefined
     let headerRow: number | undefined
+    let headerless: boolean | undefined
     if (ext === '.xlsx') {
       const xlsx = await readXlsxFile(resolved, options?.sheet)
       rows = xlsx.rows
@@ -686,6 +773,7 @@ export class DatasetStore {
       loadedSheet = xlsx.sheetName
       workbookNotes = xlsx.notes
       headerRow = xlsx.headerRow
+      headerless = xlsx.headerless
     }
     else {
       const raw = await fs.readFile(resolved, 'utf8')
@@ -726,7 +814,7 @@ export class DatasetStore {
       sessionKey: options?.sessionKey,
       keepExisting: options?.keepExisting,
     })
-    return sheetNames ? Object.assign(ds, { sheetNames, loadedSheet, workbookNotes, headerRow }) : ds
+    return sheetNames ? Object.assign(ds, { sheetNames, loadedSheet, workbookNotes, headerRow, headerless }) : ds
   }
 
   get(id?: string, sessionKey?: string): StoredDataset | undefined {

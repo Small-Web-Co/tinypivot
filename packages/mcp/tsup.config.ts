@@ -9,8 +9,9 @@ export default defineConfig({
   dts: true,
   clean: true,
   target: 'es2022',
-  // DuckDB is native and large: loaded at runtime, downloaded on first use (see src/duckdb.ts).
-  external: ['@duckdb/node-api'],
+  // DuckDB is native and large (downloaded on first use); exceljs is CJS and calls require('crypto')
+  // internally, so bundling it into ESM breaks at runtime.
+  external: ['@duckdb/node-api', 'exceljs'],
   noExternal: [
     '@smallwebco/tinypivot-core',
     '@smallwebco/tinypivot-server',

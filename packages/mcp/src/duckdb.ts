@@ -128,4 +128,12 @@ export class DuckDbRunner {
     )
     return { columns: reader.columnNames(), rows: rows.slice(0, maxRows), truncated: rows.length > maxRows }
   }
+
+  /** Exports a named view to a local Parquet file for fast DuckDB/Python handoff. */
+  async exportParquet(views: QueryView[], tableName: string, outPath: string): Promise<void> {
+    const connection = await this.prepare()
+    for (const view of views)
+      await connection.run(`CREATE OR REPLACE TEMP VIEW ${quoteIdentifier(view.name)} AS SELECT * FROM ${view.from}`)
+    await connection.run(`COPY (SELECT * FROM ${quoteIdentifier(tableName)}) TO ${quoteLiteral(outPath)} (FORMAT PARQUET)`)
+  }
 }

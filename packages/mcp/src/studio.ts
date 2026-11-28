@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { AgentBridge } from './agent-bridge.js'
 import { checkClaims } from './claims.js'
-import { DuckDbRunner, quoteIdentifier, quoteLiteral } from './duckdb.js'
+import { DuckDbRunner, quoteIdentifier, quoteLiteral, withinBudget } from './duckdb.js'
 import { HistoryStore, SESSIONS_DIR, UPLOADS_DIR } from './history.js'
 import { extractSqlLineage } from './lineage.js'
 import { DataMemoryStore } from './memory.js'
@@ -120,8 +120,10 @@ function viewFields(dataset: StoredDataset): string[] {
   ].filter((field): field is string => Boolean(field))
 }
 
-/** How SQL reads an earlier pull back: saved JSONL rows when materialized (e.g. queries, inline data, XLSX sheets), else the source file. */
-function historyTableExpression(entry: HistoryEntry, rowsPath: string | undefined): string | undefined {
+/** How SQL reads an earlier pull back: materialized Parquet or JSONL rows (e.g. queries, inline data, XLSX sheets), else the source file. */
+function historyTableExpression(entry: HistoryEntry, rowsPath: string | undefined, parquetPath?: string): string | undefined {
+  if (parquetPath && fs.existsSync(parquetPath))
+    return `read_parquet(${quoteLiteral(parquetPath)})`
   if (rowsPath)
     return `read_json_auto(${quoteLiteral(rowsPath)})`
   if (entry.kind === 'file') {
@@ -532,9 +534,55 @@ export class Studio {
   queryViews(sessionKey = DEFAULT_SESSION_KEY): Array<{ name: string, from: string }> {
     return this.store.listMetadata(sessionKey).flatMap((meta) => {
       const entry = this.pullsByDataset.get(meta.id)
-      const from = entry && historyTableExpression(entry, this.history.rowsPath(entry))
+      const from = entry && historyTableExpression(entry, this.history.rowsPath(entry), this.history.parquetPath(entry))
       return from ? [{ name: meta.id, from }] : []
     })
+  }
+
+  /** Local file path an external Python/DuckDB process can read directly for a loaded dataset, if available. */
+  handoffPath(datasetId: string): string | undefined {
+    const entry = this.pullsByDataset.get(datasetId)
+    if (!entry)
+      return undefined
+    const parquet = this.history.parquetPath(entry)
+    if (parquet && fs.existsSync(parquet))
+      return parquet
+    const rows = this.history.rowsPath(entry)
+    if (rows && fs.existsSync(rows))
+      return rows
+    if (entry.kind === 'file' && !entry.where?.length && !entry.source.toLowerCase().endsWith('.xlsx') && fs.existsSync(entry.source))
+      return entry.source
+    return undefined
+  }
+
+  /**
+   * Materializes a loaded dataset as a typed Parquet file inside the history directory so external
+   * Python/DuckDB processes can read it directly without re-parsing large .xlsx workbooks.
+   * Falls back to undefined (never throwing) if history is disabled or DuckDB isn't ready within budget.
+   */
+  async materializeParquet(datasetId: string, sessionKey = DEFAULT_SESSION_KEY, timeoutMs = 1500): Promise<string | undefined> {
+    if (!this.history.enabled)
+      return undefined
+    const entry = this.pullsByDataset.get(datasetId)
+    if (!entry || entry.rows === 0)
+      return undefined
+    const existing = this.history.parquetPath(entry)
+    if (existing && fs.existsSync(existing))
+      return existing
+    const views = this.queryViews(sessionKey)
+    if (!views.some(v => v.name === datasetId))
+      return undefined
+    try {
+      if (await withinBudget(this.duck.prepare(), timeoutMs) === 'pending')
+        return undefined
+      const filename = `${entry.id}.parquet`
+      const outPath = path.join(this.history.dir, filename)
+      await this.duck.exportParquet(views, datasetId, outPath)
+      return this.history.attachParquet(entry, filename)
+    }
+    catch {
+      return undefined
+    }
   }
 
   /** Runs read-only SQL, loads the result as a dataset, saves it and records the step. */

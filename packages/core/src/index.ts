@@ -131,17 +131,21 @@ export type { HeatmapSeriesData, ScatterPoint, ScatterSeriesData } from './chart
 export {
   buildGridWorkbook,
   buildPivotWorkbook,
+  coerceReadCell,
   copyToClipboard,
+  detectXlsxHeaderFromRows,
   exportPivotToCSV,
   exportPivotToXLSX,
   exportToCSV,
   exportToXLSX,
+  extractReadmeLines,
   formatSelectionForClipboard,
   inspectXlsxBuffer,
+  isReadmeSheetName,
   readXlsxBuffer,
   resolveExcelJS,
 } from './export'
-export type { PivotExportData, SourceData, XlsxInspectResult, XlsxReadResult } from './export'
+export type { PivotExportData, SourceData, XlsxInspectResult, XlsxReadResult, XlsxSampleRow, XlsxSheetSummary } from './export'
 
 // Layout
 export { FILL_SNAP_PX, heightToFill, measureFill, snapToFill } from './layout'

@@ -479,15 +479,26 @@ export interface XlsxReadResult {
   sheetName: string
   sheetNames: string[]
   headerRow?: number
+  headerless?: boolean
   notes?: string[]
 }
 
 export interface XlsxSheetSummary {
   name: string
   rowCount: number
+  /** True when the workbook was stream-sampled and rowCount is a lower bound (e.g. 20+). */
+  approxRows?: boolean
   headerRow: number
+  headerless?: boolean
   columns: string[]
   notes: string[]
+  readmeLines?: string[]
+}
+
+export interface XlsxSampleRow {
+  rowNum: number
+  cells: unknown[]
+  firstCellBold?: boolean
 }
 
 export interface XlsxInspectResult {
@@ -502,10 +513,133 @@ export interface XlsxInspectResult {
 
 const UNIT_ONLY_RE = /^(?:\([^)]{1,24}\)|\[[^\]]{1,24}\])$/
 const PURE_NUM_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i
+const README_SHEET_RE = /^(?:read[_ -]?me|notes?|info|legend|overview|description|metadata|contents|index|dictionary|data[_ -]?dict)$/i
+const MAX_INSPECTED_SHEETS = 24
+const COMMON_SINGLE_COL_HEADERS = new Set([
+  'account',
+  'category',
+  'city',
+  'class',
+  'code',
+  'col',
+  'col1',
+  'column',
+  'country',
+  'date',
+  'description',
+  'email',
+  'feature',
+  'file',
+  'gene',
+  'gene_id',
+  'gene_name',
+  'gene_symbol',
+  'genes',
+  'group',
+  'id',
+  'ids',
+  'idx',
+  'item',
+  'items',
+  'key',
+  'label',
+  'metric',
+  'name',
+  'names',
+  'path',
+  'peptide',
+  'product',
+  'protein',
+  'region',
+  'sample',
+  'sample_id',
+  'sku',
+  'status',
+  'symbol',
+  'tag',
+  'title',
+  'type',
+  'url',
+  'user',
+  'value',
+  'values',
+])
+
+export function isReadmeSheetName(sheetName: string): boolean {
+  return README_SHEET_RE.test(sheetName.trim())
+}
+
+export function extractReadmeLines(sampleRows: XlsxSampleRow[], maxLines = 10, maxChars = 500): string[] {
+  const lines: string[] = []
+  let total = 0
+  for (const row of sampleRows) {
+    if (lines.length >= maxLines || total >= maxChars)
+      break
+    const parts = row.cells
+      .map(c => (c === null || c === undefined ? '' : String(c).trim()))
+      .filter(Boolean)
+    if (parts.length === 0)
+      continue
+    const raw = parts.length === 2 ? `${parts[0]}: ${parts[1]}` : parts.slice(0, 4).join(' · ')
+    const remaining = maxChars - total
+    const line = raw.length > Math.min(140, remaining) ? `${raw.slice(0, Math.max(0, Math.min(137, remaining - 3)))}...` : raw
+    if (line.length <= 3)
+      break
+    lines.push(line)
+    total += line.length + 2
+  }
+  return lines
+}
 
 function extractRowValues(row: ExcelRow): unknown[] {
   const rawVals = Array.isArray(row.values) ? row.values.slice(1) : []
   return rawVals.map(coerceReadCell)
+}
+
+function isPureNumericValue(value: unknown): boolean {
+  if (typeof value === 'number')
+    return Number.isFinite(value)
+  if (typeof value !== 'string')
+    return false
+  const trimmed = value.trim()
+  return trimmed.length > 0 && PURE_NUM_RE.test(trimmed.replace(/,/g, ''))
+}
+
+function firstNonEmptyCell(cells: unknown[]): unknown {
+  return cells.find(c => c !== null && c !== undefined && String(c).trim().length > 0)
+}
+
+/**
+ * Detect 1-column data lists that have no header row (e.g. gene lists like `BRD8`, `DHX15`, ...
+ * or raw numeric columns). Returns true only when row 1 looks like data rather than a column label.
+ */
+function isSingleColumnHeaderless(sampleRows: XlsxSampleRow[]): boolean {
+  const nonEmpty = sampleRows
+    .map(r => ({ row: r, val: firstNonEmptyCell(r.cells) }))
+    .filter(item => item.val !== undefined)
+  if (nonEmpty.length < 2)
+    return false
+
+  const first = nonEmpty[0]
+  const rest = nonEmpty.slice(1, 10)
+  if (first.row.firstCellBold && rest.some(r => !r.row.firstCellBold))
+    return false
+  if (isPureNumericValue(first.val))
+    return true
+  if (typeof first.val !== 'string')
+    return false
+  if (rest.every(r => isPureNumericValue(r.val) || typeof r.val === 'boolean'))
+    return false
+
+  const headerText = first.val.trim()
+  if (COMMON_SINGLE_COL_HEADERS.has(headerText.toLowerCase()))
+    return false
+  const firstHasSpace = /\s/.test(headerText)
+  const restAllSingleToken = rest.every(r => typeof r.val === 'string' && !/\s/.test(r.val.trim()))
+  if (firstHasSpace && restAllSingleToken)
+    return false
+
+  return rest.every(r => typeof r.val === 'string')
 }
 
 function scoreHeaderCandidate(cells: unknown[]): number {
@@ -539,17 +673,17 @@ function scoreHeaderCandidate(cells: unknown[]): number {
   return distinct.size * 3 + stringCount - numericCount * 1.5 - unitOnlyCount * 0.5
 }
 
-function detectWorksheetHeader(ws: ExcelWorksheet): { headerRow: number, rawHeaders: string[], notes: string[] } {
-  const scanLimit = Math.min(ws.rowCount, 20)
+export function detectXlsxHeaderFromRows(
+  sampleRows: XlsxSampleRow[],
+): { headerRow: number, rawHeaders: string[], notes: string[], headerless: boolean } {
   const candidates: Array<{ rowNum: number, cells: unknown[], score: number }> = []
-  for (let r = 1; r <= scanLimit; r++) {
-    const cells = extractRowValues(ws.getRow(r))
-    const score = scoreHeaderCandidate(cells)
+  for (const row of sampleRows) {
+    const score = scoreHeaderCandidate(row.cells)
     if (score >= 0)
-      candidates.push({ rowNum: r, cells, score })
+      candidates.push({ rowNum: row.rowNum, cells: row.cells, score })
   }
   if (candidates.length === 0)
-    return { headerRow: 1, rawHeaders: [], notes: [] }
+    return { headerRow: 1, rawHeaders: [], notes: [], headerless: false }
 
   let best = candidates[0]
   for (const cand of candidates) {
@@ -575,8 +709,29 @@ function detectWorksheetHeader(ws: ExcelWorksheet): { headerRow: number, rawHead
   while (lastIdx >= 0 && (best.cells[lastIdx] === null || best.cells[lastIdx] === ''))
     lastIdx--
   const trimmed = best.cells.slice(0, lastIdx + 1)
+
+  if (trimmed.length === 1 && best.rowNum === 1 && isSingleColumnHeaderless(sampleRows)) {
+    return { headerRow: 0, rawHeaders: ['value'], notes: [], headerless: true }
+  }
+
   const rawHeaders = sanitizeColumns(trimmed.map(cell => (cell === null || cell === undefined ? '' : String(cell))))
-  return { headerRow: best.rowNum, rawHeaders, notes: notes.slice(0, 4) }
+  return { headerRow: best.rowNum, rawHeaders, notes: notes.slice(0, 4), headerless: false }
+}
+
+function sampleWorksheetRows(ws: ExcelWorksheet, limit = 20): XlsxSampleRow[] {
+  const scanLimit = Math.min(ws.rowCount, limit)
+  const out: XlsxSampleRow[] = []
+  for (let r = 1; r <= scanLimit; r++) {
+    const row = ws.getRow(r)
+    const cells = extractRowValues(row)
+    const firstCellBold = Boolean(row.getCell(1)?.font?.bold)
+    out.push({ rowNum: r, cells, firstCellBold })
+  }
+  return out
+}
+
+function detectWorksheetHeader(ws: ExcelWorksheet): { headerRow: number, rawHeaders: string[], notes: string[], headerless: boolean } {
+  return detectXlsxHeaderFromRows(sampleWorksheetRows(ws, 20))
 }
 
 function toArrayBuffer(input: ArrayBuffer | Uint8Array): ArrayBuffer {
@@ -585,7 +740,7 @@ function toArrayBuffer(input: ArrayBuffer | Uint8Array): ArrayBuffer {
   return input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength) as ArrayBuffer
 }
 
-function coerceReadCell(value: unknown): unknown {
+export function coerceReadCell(value: unknown): unknown {
   if (value === null || value === undefined)
     return null
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
@@ -607,25 +762,31 @@ function coerceReadCell(value: unknown): unknown {
 }
 
 /**
- * Inspect an XLSX buffer's sheets, auto-detected header rows, preamble notes, and column names
- * without materializing every row.
+ * Inspect an XLSX buffer's sheets, auto-detected header rows, preamble notes, README tabs,
+ * and column names without materializing every row.
  */
 export async function inspectXlsxBuffer(input: ArrayBuffer | Uint8Array): Promise<XlsxInspectResult> {
   const ExcelJS = await loadExcelJS()
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.load(toArrayBuffer(input))
   const sheetNames = workbook.worksheets.map(ws => ws.name)
-  const sheets: XlsxSheetSummary[] = workbook.worksheets.slice(0, 6).map((ws) => {
-    const detected = detectWorksheetHeader(ws)
+  const sheets: XlsxSheetSummary[] = workbook.worksheets.slice(0, MAX_INSPECTED_SHEETS).map((ws) => {
+    const samples = sampleWorksheetRows(ws, 20)
+    const detected = detectXlsxHeaderFromRows(samples)
+    const readmeLines = isReadmeSheetName(ws.name) ? extractReadmeLines(samples) : undefined
     return {
       name: ws.name,
       rowCount: Math.max(0, ws.rowCount - detected.headerRow),
       headerRow: detected.headerRow,
+      ...(detected.headerless ? { headerless: true } : {}),
       columns: detected.rawHeaders,
       notes: detected.notes,
+      ...(readmeLines && readmeLines.length > 0 ? { readmeLines } : {}),
     }
   })
-  const first = sheets.find(s => s.rowCount > 0 || s.columns.length > 0) ?? sheets[0]
+  const first = sheets.find(s => !s.readmeLines?.length && (s.rowCount > 0 || s.columns.length > 0))
+    ?? sheets.find(s => s.rowCount > 0 || s.columns.length > 0)
+    ?? sheets[0]
   return {
     sheetNames,
     firstSheetName: first?.name ?? '',
@@ -639,7 +800,8 @@ export async function inspectXlsxBuffer(input: ArrayBuffer | Uint8Array): Promis
 
 /**
  * Read a worksheet from an XLSX buffer into plain row objects, auto-detecting preamble title/note
- * rows above the real header row. Defaults to the first non-empty worksheet when `requestedSheet` is omitted.
+ * rows above the real header row as well as headerless single-column lists.
+ * Defaults to the first non-empty worksheet when `requestedSheet` is omitted.
  */
 export async function readXlsxBuffer(
   input: ArrayBuffer | Uint8Array,
@@ -659,7 +821,7 @@ export async function readXlsxBuffer(
   if (!target)
     throw new Error(`Sheet "${requestedSheet}" not found. Available sheets: ${sheetNames.join(', ')}`)
 
-  const { headerRow, rawHeaders: headers, notes } = detectWorksheetHeader(target)
+  const { headerRow, rawHeaders: headers, notes, headerless } = detectWorksheetHeader(target)
   const rows: Record<string, unknown>[] = []
   target.eachRow({ includeEmpty: false }, (row, rowNumber) => {
     if (rowNumber <= headerRow || headers.length === 0)
@@ -677,7 +839,7 @@ export async function readXlsxBuffer(
       rows.push(record)
   })
 
-  return { rows, sheetName: target.name, sheetNames, headerRow, notes }
+  return { rows, sheetName: target.name, sheetNames, headerRow, ...(headerless ? { headerless: true } : {}), notes }
 }
 
 // ============================================================================

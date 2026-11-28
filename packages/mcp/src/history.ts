@@ -30,6 +30,8 @@ export interface HistoryEntry {
   where?: RowFilter[]
   /** Saved rows, gzipped JSON lines, for pulls that cannot be re-read from a file. */
   rowsFile?: string
+  /** Optional materialized Parquet file for fast DuckDB/Python handoff. */
+  parquetFile?: string
   chartConfig?: Partial<ChartConfig>
   pivotConfig?: Partial<PivotConfig>
   /** Counted source rows before filtering/aggregation when known. */
@@ -173,6 +175,21 @@ export class HistoryStore {
   /** Full path of an entry's saved rows, for reading back or querying with SQL. */
   rowsPath(entry: HistoryEntry): string | undefined {
     return entry.rowsFile ? path.join(this.dir, entry.rowsFile) : undefined
+  }
+
+  /** Full path of an entry's materialized Parquet handoff file, if written. */
+  parquetPath(entry: HistoryEntry): string | undefined {
+    return entry.parquetFile ? path.join(this.dir, entry.parquetFile) : undefined
+  }
+
+  /** Records a materialized Parquet filename on an existing history entry and persists its metadata. */
+  attachParquet(entry: HistoryEntry, parquetFile: string): string {
+    entry.parquetFile = parquetFile
+    try {
+      fs.writeFileSync(path.join(this.dir, `${entry.id}.json`), `${JSON.stringify(entry, null, 2)}\n`)
+    }
+    catch {}
+    return path.join(this.dir, parquetFile)
   }
 
   readRows(entry: HistoryEntry): Record<string, unknown>[] {
@@ -352,6 +369,9 @@ export class HistoryStore {
       const rows = this.rowsPath(entry)
       if (rows)
         fs.rmSync(rows, { force: true })
+      const parquet = this.parquetPath(entry)
+      if (parquet)
+        fs.rmSync(parquet, { force: true })
       fs.rmSync(path.join(this.dir, `${entry.id}.json`), { force: true })
       removed++
     }

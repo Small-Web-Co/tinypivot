@@ -1,11 +1,16 @@
 import type { PivotExportData } from '../../packages/core/src/export'
+import { createRequire } from 'node:module'
+import path from 'node:path'
 /**
  * Unit tests for XLSX export functions
  * Uses buildGridWorkbook / buildPivotWorkbook directly to avoid triggering downloads.
  */
 import { describe, expect, it } from 'vitest'
-import { buildGridWorkbook, buildPivotWorkbook, resolveExcelJS } from '../../packages/core/src/export/xlsx'
+import { buildGridWorkbook, buildPivotWorkbook, inspectXlsxBuffer, readXlsxBuffer, resolveExcelJS } from '../../packages/core/src/export/xlsx'
 import { canUseXlsxExport, getFreeLicenseInfo } from '../../packages/core/src/license'
+
+const coreRequire = createRequire(path.resolve(process.cwd(), 'packages/core/package.json'))
+const ExcelJS = coreRequire('exceljs') as typeof import('exceljs')
 
 // ---------------------------------------------------------------------------
 // exceljs interop resolution (browser vs Node module shapes)
@@ -563,5 +568,94 @@ describe('canUseXlsxExport', () => {
       },
     }
     expect(canUseXlsxExport(customInfo)).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// XLSX read & inspect tests (multi-sheet, README, headerless 1-column sheets)
+// ---------------------------------------------------------------------------
+
+describe('inspectXlsxBuffer & readXlsxBuffer', () => {
+  it('inspects all sheets beyond 6 and extracts README sheet lines', async () => {
+    const wb = new ExcelJS.Workbook()
+    const readme = wb.addWorksheet('README')
+    readme.addRow(['Sheet', 'Description'])
+    readme.addRow(['D-SE-acetyl', 'Significant acetylproteomics genes'])
+    readme.addRow(['F-SS-phospho', 'Phospho FDR by gene'])
+    for (let i = 1; i <= 7; i++) {
+      const ws = wb.addWorksheet(`Sheet_${i}`)
+      ws.addRow(['gene', 'fdr'])
+      ws.addRow([`G${i}`, 0.01 * i])
+    }
+    const buf = new Uint8Array(await wb.xlsx.writeBuffer())
+    const info = await inspectXlsxBuffer(buf)
+
+    expect(info.sheetNames).toHaveLength(8)
+    expect(info.sheets).toHaveLength(8)
+    expect(info.sheets?.[0].name).toBe('README')
+    expect(info.sheets?.[0].readmeLines?.join(' ')).toContain('D-SE-acetyl: Significant acetylproteomics genes')
+    expect(info.sheets?.[7].name).toBe('Sheet_7')
+    expect(info.sheets?.[7].columns).toEqual(['gene', 'fdr'])
+  })
+
+  it('keeps all rows on headerless 1-column identifier and numeric sheets', async () => {
+    const wb = new ExcelJS.Workbook()
+    const genes = wb.addWorksheet('D-SE-acetyl')
+    const expected = ['BRD8', 'DHX15', 'CBX3', 'TP53', 'PLK1', 'CHEK2']
+    for (const g of expected)
+      genes.addRow([g])
+
+    const nums = wb.addWorksheet('Scores')
+    nums.addRow([10])
+    nums.addRow([20])
+    nums.addRow([30])
+
+    const buf = new Uint8Array(await wb.xlsx.writeBuffer())
+
+    const geneRes = await readXlsxBuffer(buf, 'D-SE-acetyl')
+    expect(geneRes.headerless).toBe(true)
+    expect(geneRes.headerRow).toBe(0)
+    expect(geneRes.rows).toHaveLength(expected.length)
+    expect(geneRes.rows.map(r => r.value)).toEqual(expected)
+
+    const numRes = await readXlsxBuffer(buf, 'Scores')
+    expect(numRes.headerless).toBe(true)
+    expect(numRes.rows).toHaveLength(3)
+    expect(numRes.rows.map(r => r.value)).toEqual([10, 20, 30])
+  })
+
+  it('preserves row 1 as header on 1-column sheets with a real header', async () => {
+    const wb = new ExcelJS.Workbook()
+
+    const named = wb.addWorksheet('Named')
+    named.addRow(['Gene'])
+    named.addRow(['BRD8'])
+    named.addRow(['DHX15'])
+
+    const boldHdr = wb.addWorksheet('BoldHdr')
+    const r1 = boldHdr.addRow(['AlphaCode'])
+    r1.getCell(1).font = { bold: true }
+    boldHdr.addRow(['BRD8'])
+    boldHdr.addRow(['DHX15'])
+
+    const multiWord = wb.addWorksheet('MultiWord')
+    multiWord.addRow(['Significant Gene'])
+    multiWord.addRow(['BRD8'])
+    multiWord.addRow(['DHX15'])
+
+    const strToNum = wb.addWorksheet('StrToNum')
+    strToNum.addRow(['Measurement'])
+    strToNum.addRow([1.5])
+    strToNum.addRow([2.5])
+
+    const buf = new Uint8Array(await wb.xlsx.writeBuffer())
+
+    for (const [sheet, col] of [['Named', 'Gene'], ['BoldHdr', 'AlphaCode'], ['MultiWord', 'Significant Gene'], ['StrToNum', 'Measurement']] as const) {
+      const res = await readXlsxBuffer(buf, sheet)
+      expect(res.headerless, sheet).toBeUndefined()
+      expect(res.headerRow, sheet).toBe(1)
+      expect(res.rows, sheet).toHaveLength(2)
+      expect(Object.keys(res.rows[0]), sheet).toEqual([col])
+    }
   })
 })

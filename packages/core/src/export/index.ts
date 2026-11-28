@@ -227,10 +227,14 @@ export function formatSelectionForClipboard<T extends Record<string, unknown>>(
 export {
   buildGridWorkbook,
   buildPivotWorkbook,
+  coerceReadCell,
+  detectXlsxHeaderFromRows,
   exportPivotToXLSX,
   exportToXLSX,
+  extractReadmeLines,
   inspectXlsxBuffer,
+  isReadmeSheetName,
   readXlsxBuffer,
   resolveExcelJS,
 } from './xlsx'
-export type { SourceData, XlsxInspectResult, XlsxReadResult } from './xlsx'
+export type { SourceData, XlsxInspectResult, XlsxReadResult, XlsxSampleRow, XlsxSheetSummary } from './xlsx'
