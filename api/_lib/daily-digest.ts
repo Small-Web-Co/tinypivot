@@ -10,6 +10,8 @@ import { getSqlClient } from './telemetry-store.js'
 
 export interface McpSummary {
   uniqueAnons: number
+  activeAnons: number
+  initOnlyAnons: number
   proAnons: number
   events: number
   inits: number
@@ -104,24 +106,43 @@ export async function queryDailyDigest(options: {
 
   const queryMcpWindow = async (hours: number): Promise<McpSummary> => {
     const [row] = await sql`
+      WITH filtered AS (
+        SELECT anon_id, event, tier, outcome
+        FROM telemetry_events
+        WHERE ts >= now() - (${hours}::int * INTERVAL '1 hour')
+          AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
+          AND COALESCE(client, '') NOT LIKE '%-local'
+          AND COALESCE(client, '') NOT LIKE '%-probe'
+          AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+      ),
+      per_anon AS (
+        SELECT
+          anon_id,
+          BOOL_OR(event = 'tool_call') AS has_tool,
+          BOOL_OR(event = 'server_start') AS has_start,
+          BOOL_OR(event = 'init') AS has_init,
+          BOOL_OR(tier = 'pro') AS is_pro
+        FROM filtered
+        WHERE anon_id IS NOT NULL
+        GROUP BY anon_id
+      )
       SELECT
-        COUNT(DISTINCT anon_id)::int AS unique_anons,
-        COUNT(DISTINCT anon_id) FILTER (WHERE tier = 'pro')::int AS pro_anons,
+        (SELECT COUNT(*)::int FROM per_anon) AS unique_anons,
+        (SELECT COUNT(*) FILTER (WHERE has_tool)::int FROM per_anon) AS active_anons,
+        (SELECT COUNT(*) FILTER (WHERE has_init AND NOT has_tool AND NOT has_start)::int FROM per_anon) AS init_only_anons,
+        (SELECT COUNT(*) FILTER (WHERE is_pro)::int FROM per_anon) AS pro_anons,
         COUNT(*)::int AS events,
         COUNT(*) FILTER (WHERE event = 'init')::int AS inits,
         COUNT(*) FILTER (WHERE event = 'server_start')::int AS starts,
         COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls,
         COUNT(*) FILTER (WHERE event = 'tool_call' AND outcome = 'error')::int AS tool_errors,
         COUNT(*) FILTER (WHERE event = 'gate_hit')::int AS gate_hits
-      FROM telemetry_events
-      WHERE ts >= now() - (${hours}::int * INTERVAL '1 hour')
-        AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
-        AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+      FROM filtered
     ` as Array<Record<string, number>>
     return {
       uniqueAnons: row?.unique_anons ?? 0,
+      activeAnons: row?.active_anons ?? 0,
+      initOnlyAnons: row?.init_only_anons ?? 0,
       proAnons: row?.pro_anons ?? 0,
       events: row?.events ?? 0,
       inits: row?.inits ?? 0,
@@ -172,6 +193,7 @@ export async function queryDailyDigest(options: {
         AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
+        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
       GROUP BY 1
       ORDER BY calls DESC
       LIMIT 8
@@ -186,6 +208,8 @@ export async function queryDailyDigest(options: {
         AND event = 'gate_hit'
         AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
+        AND COALESCE(client, '') NOT LIKE '%-probe'
+        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
       GROUP BY 1
       ORDER BY hits DESC
       LIMIT 8
@@ -200,6 +224,8 @@ export async function queryDailyDigest(options: {
         AND error_code IS NOT NULL
         AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
+        AND COALESCE(client, '') NOT LIKE '%-probe'
+        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
       GROUP BY 1, 2
       ORDER BY hits DESC
       LIMIT 8
@@ -347,7 +373,7 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
   const reactPart = react?.curWkdayAvg != null
     ? `React ${react.curWkdayAvg}/wkday${reactPct ? ` (${reactPct})` : ''}`
     : 'React —'
-  const mcpPart = `${data.mcp24h.uniqueAnons} MCP ext (24h)`
+  const mcpPart = `${data.mcp24h.activeAnons} MCP active (24h)`
   const starPart = mainRepo
     ? `${mainRepo.stars}★${mainRepo.starDelta > 0 ? ` (+${mainRepo.starDelta})` : ''}`
     : ''
@@ -371,14 +397,28 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     `
   }).join('')
 
-  const recentUsersHtml = data.recentExternalUsers24h.length > 0
-    ? data.recentExternalUsers24h.map(u => `
-        <li style="margin:0 0 6px;font-size:13px;color:#1f1d1a;">
-          <code style="background:#f2eee6;padding:1px 5px;border-radius:4px;">${esc(u.anonPrefix)}</code>
-          <strong>${esc(u.country)}</strong> · ${esc(u.os)} · ${esc(u.client)} · ${u.events} ev${u.toolCalls > 0 ? ` (<strong>${u.toolCalls} tools</strong>)` : ''}
-        </li>
-      `).join('')
-    : `<p style="margin:0;font-size:13px;color:#6d665a;">No external MCP activity in the last 24h.</p>`
+  const formatUserItem = (u: ExternalUserActivity) => `
+    <li style="margin:0 0 6px;font-size:13px;color:#1f1d1a;">
+      <code style="background:#f2eee6;padding:1px 5px;border-radius:4px;">${esc(u.anonPrefix)}</code>
+      <strong>${esc(u.country)}</strong> · ${esc(u.os)} · ${esc(u.client)} · ${u.events} ev${u.toolCalls > 0 ? ` (<strong>${u.toolCalls} tools</strong>)` : ''}
+    </li>
+  `
+
+  const activeUsers24h = data.recentExternalUsers24h.filter(u => u.toolCalls > 0)
+  const passiveUsers24h = data.recentExternalUsers24h.filter(u => u.toolCalls === 0)
+
+  const activeUsersHtml = activeUsers24h.length > 0
+    ? `<ul style="margin:0;padding-left:18px;">${activeUsers24h.map(formatUserItem).join('')}</ul>`
+    : `<p style="margin:0;font-size:13px;color:#6d665a;">No active external tool usage in the last 24h.</p>`
+
+  const passiveUsersHtml = passiveUsers24h.length > 0
+    ? `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed #e6e0d4;">
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#777064;margin-bottom:4px;">Init-only / No Tool Calls (${passiveUsers24h.length})</div>
+        <ul style="margin:0;padding-left:18px;color:#6d665a;">
+          ${passiveUsers24h.map(u => `<li style="margin:0 0 3px;font-size:12px;color:#6d665a;"><code style="background:#f2eee6;padding:1px 4px;border-radius:3px;">${esc(u.anonPrefix)}</code> ${esc(u.country)} · ${esc(u.os)} · ${esc(u.client)} · ${u.events} ev</li>`).join('')}
+        </ul>
+      </div>`
+    : ''
 
   const toolsHtml = data.topTools7d.length > 0
     ? `<div style="margin-top:14px;">
@@ -426,9 +466,9 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
       <tr>
         <td width="50%" style="padding:0 5px 8px 0;">
           <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:10px 12px;">
-            <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#6d665a;font-weight:700;">MCP External (24h / 7d)</div>
-            <div style="font-size:20px;font-weight:800;color:#141311;margin:2px 0;">${data.mcp24h.uniqueAnons} <span style="font-size:13px;font-weight:600;color:#6d665a;">/ ${data.mcp7d.uniqueAnons} anons</span></div>
-            <div style="font-size:11px;color:#5e584e;">${data.mcp24h.inits} init · ${data.mcp24h.starts} start · ${data.mcp24h.toolCalls} tools</div>
+            <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#6d665a;font-weight:700;">MCP Active (24h / 7d)</div>
+            <div style="font-size:20px;font-weight:800;color:#141311;margin:2px 0;">${data.mcp24h.activeAnons} <span style="font-size:13px;font-weight:600;color:#6d665a;">/ ${data.mcp7d.activeAnons} active</span></div>
+            <div style="font-size:11px;color:#5e584e;">${data.mcp24h.toolCalls} tools · ${data.mcp24h.starts} start · ${data.mcp24h.initOnlyAnons} init-only</div>
           </div>
         </td>
         <td width="50%" style="padding:0 0 8px 5px;">
@@ -443,7 +483,8 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
 
     <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:12px 14px;margin-bottom:12px;">
       <div style="font-size:13px;font-weight:700;margin-bottom:8px;color:#141311;">External MCP Activity (Last 24h)</div>
-      ${data.recentExternalUsers24h.length > 0 ? `<ul style="margin:0;padding-left:18px;">${recentUsersHtml}</ul>` : recentUsersHtml}
+      ${activeUsersHtml}
+      ${passiveUsersHtml}
       ${data.crawlerHits24h > 0 ? `<p style="margin:8px 0 0;font-size:11.5px;color:#6d665a;">Excluded ${data.crawlerHits24h} automated registry probe hit${data.crawlerHits24h === 1 ? '' : 's'} (e.g. mcpwatch-probe).</p>` : ''}
       ${toolsHtml}
       ${gatesHtml}
@@ -479,8 +520,8 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
   const textLines = [
     `TinyPivot Daily Usage Summary (${dateLabel})`,
     '',
-    `MCP External (24h): ${data.mcp24h.uniqueAnons} anons | ${data.mcp24h.inits} inits, ${data.mcp24h.starts} starts, ${data.mcp24h.toolCalls} tools, ${data.mcp24h.gateHits} gates`,
-    `MCP External (7d):  ${data.mcp7d.uniqueAnons} anons | ${data.mcp7d.toolCalls} tools, ${data.mcp7d.gateHits} gates`,
+    `MCP Active (24h): ${data.mcp24h.activeAnons} active (${data.mcp24h.initOnlyAnons} init-only) | ${data.mcp24h.toolCalls} tools, ${data.mcp24h.starts} starts, ${data.mcp24h.inits} inits, ${data.mcp24h.gateHits} gates`,
+    `MCP Active (7d):  ${data.mcp7d.activeAnons} active (${data.mcp7d.initOnlyAnons} init-only) | ${data.mcp7d.toolCalls} tools, ${data.mcp7d.gateHits} gates`,
     ...(data.crawlerHits24h > 0 ? [`Excluded crawlers (24h): ${data.crawlerHits24h}`] : []),
     '',
     'npm (latest day / 30d clean weekday avg):',

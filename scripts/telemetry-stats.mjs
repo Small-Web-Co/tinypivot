@@ -261,26 +261,53 @@ async function runStats(sql, { days, includeSelf }) {
   const excludeLocal = !includeSelf
 
   const [totals] = await sql`
+    WITH filtered AS (
+      SELECT anon_id, event, tier, outcome
+      FROM telemetry_events
+      WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
+        AND (${excludeLocal} = false OR (
+          COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
+          AND COALESCE(client, '') NOT LIKE '%-local'
+          AND COALESCE(client, '') NOT LIKE '%-probe'
+          AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        ))
+    ),
+    per_anon AS (
+      SELECT
+        anon_id,
+        BOOL_OR(event = 'tool_call') AS has_tool,
+        BOOL_OR(event = 'server_start') AS has_start,
+        BOOL_OR(event = 'init') AS has_init,
+        BOOL_OR(tier = 'pro') AS is_pro
+      FROM filtered
+      WHERE anon_id IS NOT NULL
+      GROUP BY anon_id
+    )
     SELECT
       COUNT(*)::int AS total_events,
-      COUNT(DISTINCT anon_id)::int AS unique_anons,
+      (SELECT COUNT(*)::int FROM per_anon) AS unique_anons,
+      (SELECT COUNT(*) FILTER (WHERE has_tool)::int FROM per_anon) AS active_anons,
+      (SELECT COUNT(*) FILTER (WHERE has_init AND NOT has_tool AND NOT has_start)::int FROM per_anon) AS init_only_anons,
       COUNT(*) FILTER (WHERE event = 'init')::int AS inits,
       COUNT(*) FILTER (WHERE event = 'server_start')::int AS starts,
       COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls,
       COUNT(*) FILTER (WHERE event = 'tool_call' AND outcome = 'error')::int AS tool_errors,
       COUNT(*) FILTER (WHERE event = 'gate_hit')::int AS gate_hits,
-      COUNT(DISTINCT anon_id) FILTER (WHERE tier = 'pro')::int AS pro_anons
+      (SELECT COUNT(*) FILTER (WHERE is_pro)::int FROM per_anon) AS pro_anons
+    FROM filtered
+  `
+
+  const [probes] = await sql`
+    SELECT COUNT(*)::int AS hits
     FROM telemetry_events
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
-      AND (${excludeLocal} = false OR (
-        COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
-        AND COALESCE(client, '') NOT LIKE '%-local'
-      ))
+      AND (COALESCE(client, '') LIKE '%-probe' OR COALESCE(client, '') LIKE 'mcpwatch%')
   `
 
   const daily = await sql`
     SELECT
       to_char(date_trunc('day', ts AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
+      COUNT(DISTINCT anon_id) FILTER (WHERE event = 'tool_call')::int AS active_anons,
       COUNT(DISTINCT anon_id)::int AS anons,
       COUNT(*)::int AS events,
       COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls,
@@ -290,6 +317,8 @@ async function runStats(sql, { days, includeSelf }) {
       AND (${excludeLocal} = false OR (
         COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
         AND COALESCE(client, '') NOT LIKE '%-local'
+        AND COALESCE(client, '') NOT LIKE '%-probe'
+        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
       ))
     GROUP BY 1
     ORDER BY 1 DESC
@@ -299,6 +328,7 @@ async function runStats(sql, { days, includeSelf }) {
   const byClient = await sql`
     SELECT
       COALESCE(client, '(unknown)') AS client,
+      COUNT(DISTINCT anon_id) FILTER (WHERE event = 'tool_call')::int AS active_anons,
       COUNT(DISTINCT anon_id)::int AS anons,
       COUNT(*)::int AS events
     FROM telemetry_events
@@ -306,9 +336,11 @@ async function runStats(sql, { days, includeSelf }) {
       AND (${excludeLocal} = false OR (
         COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
         AND COALESCE(client, '') NOT LIKE '%-local'
+        AND COALESCE(client, '') NOT LIKE '%-probe'
+        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
       ))
     GROUP BY 1
-    ORDER BY anons DESC, events DESC
+    ORDER BY active_anons DESC, anons DESC, events DESC
     LIMIT 15
   `
 
@@ -325,6 +357,8 @@ async function runStats(sql, { days, includeSelf }) {
       AND (${excludeLocal} = false OR (
         COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
         AND COALESCE(client, '') NOT LIKE '%-local'
+        AND COALESCE(client, '') NOT LIKE '%-probe'
+        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
       ))
     GROUP BY 1
     ORDER BY calls DESC
@@ -342,6 +376,8 @@ async function runStats(sql, { days, includeSelf }) {
       AND (${excludeLocal} = false OR (
         COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
         AND COALESCE(client, '') NOT LIKE '%-local'
+        AND COALESCE(client, '') NOT LIKE '%-probe'
+        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
       ))
     GROUP BY 1, 2
     ORDER BY hits DESC
@@ -359,6 +395,8 @@ async function runStats(sql, { days, includeSelf }) {
       AND (${excludeLocal} = false OR (
         COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
         AND COALESCE(client, '') NOT LIKE '%-local'
+        AND COALESCE(client, '') NOT LIKE '%-probe'
+        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
       ))
     GROUP BY 1
     ORDER BY hits DESC
@@ -368,6 +406,7 @@ async function runStats(sql, { days, includeSelf }) {
   const byCountry = await sql`
     SELECT
       COALESCE(country, '(unknown)') AS country,
+      COUNT(DISTINCT anon_id) FILTER (WHERE event = 'tool_call')::int AS active_anons,
       COUNT(DISTINCT anon_id)::int AS anons,
       COUNT(*)::int AS events
     FROM telemetry_events
@@ -375,9 +414,11 @@ async function runStats(sql, { days, includeSelf }) {
       AND (${excludeLocal} = false OR (
         COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
         AND COALESCE(client, '') NOT LIKE '%-local'
+        AND COALESCE(client, '') NOT LIKE '%-probe'
+        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
       ))
     GROUP BY 1
-    ORDER BY anons DESC, events DESC
+    ORDER BY active_anons DESC, anons DESC, events DESC
     LIMIT 15
   `
 
@@ -414,19 +455,20 @@ async function runStats(sql, { days, includeSelf }) {
     ORDER BY metric, day DESC
   `.catch(() => [])
 
-  const scopeLabel = includeSelf ? 'ALL (including local dev/bench)' : 'EXTERNAL ONLY (excluding local anonId & *-local)'
+  const scopeLabel = includeSelf ? 'ALL (including local dev/bench & probes)' : 'EXTERNAL ONLY (excluding local anonId, *-local & *-probe)'
+  const probeNote = excludeLocal && probes.hits > 0 ? ` | ${probes.hits} probe hits excluded` : ''
   console.log(`\nTinyPivot MCP Telemetry — Last ${days}d [${scopeLabel}]`)
-  console.log(`Totals: ${totals.unique_anons} unique anonIds (${totals.pro_anons} pro) | ${totals.total_events} events (${totals.inits} inits, ${totals.starts} starts, ${totals.tool_calls} tools [${totals.tool_errors} err], ${totals.gate_hits} gates)`)
+  console.log(`Totals: ${totals.active_anons} active anons (${totals.pro_anons} pro) | ${totals.init_only_anons} init-only (${totals.unique_anons} total anons) | ${totals.total_events} events (${totals.inits} inits, ${totals.starts} starts, ${totals.tool_calls} tools [${totals.tool_errors} err], ${totals.gate_hits} gates)${probeNote}`)
 
   if (daily.length > 0) {
     console.log('\nDaily (UTC):')
     for (const r of daily)
-      console.log(`  ${r.day}  anons=${String(r.anons).padStart(4)}  events=${String(r.events).padStart(5)}  tools=${String(r.tool_calls).padStart(5)}  gates=${String(r.gates).padStart(4)}`)
+      console.log(`  ${r.day}  active=${String(r.active_anons).padStart(4)}  anons=${String(r.anons).padStart(4)}  events=${String(r.events).padStart(5)}  tools=${String(r.tool_calls).padStart(5)}  gates=${String(r.gates).padStart(4)}`)
   }
   if (byClient.length > 0) {
     console.log('\nBy Client:')
     for (const r of byClient)
-      console.log(`  ${r.client.padEnd(24)} anons=${String(r.anons).padStart(4)}  events=${String(r.events).padStart(5)}`)
+      console.log(`  ${r.client.padEnd(24)} active=${String(r.active_anons).padStart(4)}  anons=${String(r.anons).padStart(4)}  events=${String(r.events).padStart(5)}`)
   }
   if (byTool.length > 0) {
     console.log('\nTop Tools:')
@@ -446,7 +488,7 @@ async function runStats(sql, { days, includeSelf }) {
   if (byCountry.length > 0) {
     console.log('\nBy Country:')
     for (const r of byCountry)
-      console.log(`  ${r.country.padEnd(10)} anons=${String(r.anons).padStart(4)}  events=${String(r.events).padStart(5)}`)
+      console.log(`  ${r.country.padEnd(10)} active=${String(r.active_anons).padStart(4)}  anons=${String(r.anons).padStart(4)}  events=${String(r.events).padStart(5)}`)
   }
   if (npmTrend.length > 0) {
     console.log('\nnpm Clean Weekday Avg (excluding publish-day mirrors):')
