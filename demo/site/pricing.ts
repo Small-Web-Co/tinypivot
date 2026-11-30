@@ -129,7 +129,7 @@ export const plans: Record<Product, Plan[]> = {
   ],
 }
 
-export const licenseNote = 'Already have a React/Vue library key (TP-PRO…)? It keeps working in your apps. The agent sidecar uses its own keys (TP-MCP…).'
+export const licenseNote = 'Already have a React/Vue library key (TP-PRO…)? It keeps working in your apps. TinyPivot MCP uses its own keys (TP-MCP…).'
 
 /** Objections a buyer has before paying for the agent sidecar. Every answer is backed by the docs or the product. */
 export const mcpFaq = [

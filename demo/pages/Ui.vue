@@ -304,7 +304,7 @@ const galleryConfig = computed(() => ({
         </router-link>
         <router-link to="/" class="sidecar-link">
           <span class="label">Analysing data yourself, with an AI agent?</span>
-          <span class="sidecar-title">TinyPivot’s agent sidecar brings the same engine to Claude, Cursor and Codex, with checks on every query →</span>
+          <span class="sidecar-title">TinyPivot MCP brings the same engine and Studio to Claude, Cursor, Codex, Antigravity, OpenCode and pi, with checks on every query →</span>
         </router-link>
       </div>
     </section>

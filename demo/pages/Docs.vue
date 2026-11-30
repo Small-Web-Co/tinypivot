@@ -41,7 +41,7 @@ const { copiedKey, copy } = useCopy()
       <div class="docs-body">
         <header class="docs-head">
           <p class="label">
-            Docs · the agent sidecar
+            Docs · TinyPivot MCP
           </p>
           <h1 class="display">
             Set up TinyPivot <em>in a minute.</em>

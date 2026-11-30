@@ -89,14 +89,14 @@ const capabilities = [
           <div class="hero-grid">
             <div class="hero-copy">
               <p class="label">
-                TinyPivot · the data-analysis sidecar for AI agents
+                TinyPivot MCP · data analysis &amp; studio for AI agents
               </p>
               <h1 class="display hero-title">
                 Ask your AI about your data. <em>Get answers you can <RotatingWord :words="heroWords" /></em>
               </h1>
               <p class="lede">
-                TinyPivot runs alongside Claude, Cursor, Codex and other AI agents as a sidecar for data work. It works with any data
-                your agent can reach: spreadsheets and files, Snowflake, BigQuery, Postgres, APIs or another MCP server. It catches
+                TinyPivot is an MCP server and local Studio for Claude, Cursor, Codex, Antigravity, OpenCode and pi. It works with any data
+                your agent can reach: spreadsheets and files, Snowflake, BigQuery, Postgres, Databricks, ClickHouse, MySQL or another MCP server. It catches
                 the math mistakes AI quietly makes and shows the SQL behind every number.
               </p>
               <ul class="hero-proof">

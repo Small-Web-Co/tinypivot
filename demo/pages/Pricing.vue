@@ -11,7 +11,7 @@ const route = useRoute()
 const router = useRouter()
 
 const products = [
-  { value: 'mcp', label: 'AI agent sidecar' },
+  { value: 'mcp', label: 'TinyPivot MCP' },
   { value: 'ui', label: 'React & Vue library' },
 ] as const
 
@@ -35,7 +35,7 @@ const { pendingPlan, error, startCheckout } = useCheckout()
           Free to start. <em>Pro when the numbers have to be right.</em>
         </h1>
         <p v-if="product === 'mcp'" class="lede">
-          Free is the full sidecar on your files and warehouses: no row limit, no signup, no trial clock.
+          Free is the full MCP server and Studio on your files and warehouses: no row limit, no signup, no trial clock.
           Pro adds the deep trap checks and one-step statistics that took every model in our tests to 100% correct.
           <router-link to="/whitepaper" class="wp-inline-link">
             See the results →

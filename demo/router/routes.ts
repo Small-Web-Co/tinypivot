@@ -99,8 +99,8 @@ export const routeDefinitions = [
     name: 'home',
     component: () => import('../pages/Home.vue'),
     meta: {
-      title: 'TinyPivot — The Data-Analysis Sidecar for AI Agents',
-      description: `TinyPivot runs alongside Claude, Cursor, Codex and other AI agents as a sidecar for data work: it works with any data your agent can reach, from spreadsheets to Snowflake, catches the math mistakes AI quietly makes, and shows the SQL behind every number. ${NPM_DOWNLOADS_ROUNDED} npm downloads.`,
+      title: 'TinyPivot MCP — Data Analysis, Charts & SQL Studio for AI Agents',
+      description: `TinyPivot MCP is a local data-analysis MCP server and Studio for Claude, Cursor, Codex, Antigravity, OpenCode and pi: query spreadsheets to Snowflake directly, catch silent SQL math traps, inspect query lineage, and cut token spend. ${NPM_DOWNLOADS_ROUNDED} npm downloads.`,
     },
   },
   {
@@ -135,8 +135,8 @@ export const routeDefinitions = [
     name: 'pricing',
     component: () => import('../pages/Pricing.vue'),
     meta: {
-      title: 'TinyPivot Pricing — AI Agent Sidecar & React/Vue Library',
-      description: 'TinyPivot Free: unlimited rows, charts, pivots and the Studio, with no signup. Pro adds deep checks, one-step statistics, memory, Excel export and Postgres, from $149/year or $399 once. React & Vue library licenses from $49.',
+      title: 'TinyPivot Pricing — MCP Server & React/Vue Library',
+      description: 'TinyPivot MCP Free: unlimited local rows, direct warehouses, charts, pivots and Studio with no signup. Pro adds deep checks, one-step statistics, memory and Excel export from $149/year or $399 once. React & Vue library licenses from $49.',
     },
   },
   {
