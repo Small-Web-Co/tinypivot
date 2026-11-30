@@ -308,5 +308,5 @@ export function drawSmallMultiples(ctx: DrawContext): void {
   })
 
   if (seriesNames.length > 1)
-    ctx.key = seriesNames.slice(0, 8).map((label, i) => ({ label, fill: seriesFill(ctx, i) }))
+    ctx.key = seriesNames.slice(0, 16).map((label, i) => ({ label, fill: seriesFill(ctx, i) }))
 }

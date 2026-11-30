@@ -760,6 +760,15 @@ export function ChartBuilder({
       options.legend = { ...options.legend, show: chartConfig.options?.showLegend === true }
     }
 
+    const neededColors = Math.max(
+      16,
+      Array.isArray(chartSeries) ? chartSeries.length : 0,
+      chartConfig.type === 'pie' || chartConfig.type === 'donut' ? chartLabels.length : 0,
+    )
+    if ((!chartConfig.options?.colors || chartConfig.options.colors.length === 0) && chartConfig.type !== 'heatmap') {
+      options.colors = getChartThemeColors(activeChartTheme, neededColors)
+    }
+
     return options
   }, [chartOptions, chartConfig, chartLabels, chartSeries, activeChartTheme, theme])
 

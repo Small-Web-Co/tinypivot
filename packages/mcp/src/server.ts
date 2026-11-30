@@ -631,7 +631,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.21',
+      version: '0.9.22',
     },
     {
       capabilities: {

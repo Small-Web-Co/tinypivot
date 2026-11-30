@@ -70,48 +70,48 @@ export const CHART_THEME_PRESETS: Record<ChartThemePreset, { label: string, desc
   },
   'phosphor': {
     label: 'Phosphor',
-    description: 'Terminal emerald and teal monochrome-accent ramp',
-    colors: ['#22c55e', '#34d399', '#2dd4bf', '#a3e635', '#06b6d4', '#10b981', '#84cc16', '#4ade80'],
+    description: 'Terminal emerald primary with distinct high-contrast companion accents',
+    colors: ['#22c55e', '#06b6d4', '#eab308', '#a855f7', '#f97316', '#ec4899', '#38bdf8', '#84cc16'],
   },
   'nord': {
     label: 'Nord',
     description: 'Calm frost, glacier, and aurora editorial palette',
-    colors: ['#88c0d0', '#81a1c1', '#a3be8c', '#ebcb8b', '#d08770', '#b48ead', '#5e81ac', '#bf616a'],
+    colors: ['#88c0d0', '#bf616a', '#a3be8c', '#ebcb8b', '#b48ead', '#d08770', '#5e81ac', '#8fbcbb'],
   },
   'thermal': {
     label: 'Thermal',
     description: 'High-contrast quantitative coral, rose, gold, and sky',
-    colors: ['#f97316', '#f43f5e', '#eab308', '#d946ef', '#38bdf8', '#10b981', '#ef4444', '#fb923c'],
+    colors: ['#f97316', '#e11d48', '#eab308', '#38bdf8', '#a855f7', '#10b981', '#06b6d4', '#ec4899'],
   },
   'mono': {
     label: 'Mono',
-    description: 'Minimal print ink ramp with a single electric accent',
-    colors: ['#6366f1', '#94a3b8', '#64748b', '#cbd5e1', '#475569', '#a5b4fc', '#334155', '#e2e8f0'],
+    description: 'Clean indigo lead with crisp muted-editorial secondary hues',
+    colors: ['#6366f1', '#0d9488', '#d97706', '#e11d48', '#475569', '#0284c7', '#7c3aed', '#65a30d'],
   },
   'daylight': {
     label: 'Daylight',
     description: 'Clean white canvas, crisp slate ink, high-legibility blue & teal',
-    colors: ['#2563eb', '#0d9488', '#7c3aed', '#d97706', '#e11d48', '#0284c7', '#4f46e5', '#059669'],
+    colors: ['#2563eb', '#0d9488', '#d97706', '#e11d48', '#7c3aed', '#0891b2', '#65a30d', '#db2777'],
   },
   'sand': {
     label: 'Sand',
     description: 'Soft warm off-white surface to cut glare, calm cobalt & sage',
-    colors: ['#1d4ed8', '#0f766e', '#c2410c', '#6d28d9', '#be123c', '#0369a1', '#4d7c0f', '#b45309'],
+    colors: ['#1d4ed8', '#0f766e', '#c2410c', '#7c3aed', '#be123c', '#0284c7', '#4d7c0f', '#d97706'],
   },
   'graphite': {
     label: 'Graphite',
     description: 'Low-glare neutral charcoal dark mode with soft off-white text',
-    colors: ['#60a5fa', '#34d399', '#a78bfa', '#fbbf24', '#fb7185', '#38bdf8', '#c084fc', '#4ade80'],
+    colors: ['#60a5fa', '#34d399', '#fbbf24', '#fb7185', '#a78bfa', '#f97316', '#2dd4bf', '#e879f9'],
   },
   'paper': {
     label: 'Paper',
     description: 'Warm paper, black ink and one orange accent',
-    colors: ['#e8502a', '#1c1c1c', '#8fae9a', '#c98a1a', '#5f7f9e', '#b35a6b', '#7d776c', '#d9c9a3'],
+    colors: ['#e8502a', '#1c1c1c', '#2f855a', '#c98a1a', '#2b6cb0', '#9b2c6b', '#0d9488', '#6b46c1'],
   },
   'greenbar': {
     label: 'Greenbar',
     description: 'Ledger-paper greens with ink and brass accents',
-    colors: ['#0f7a4f', '#17201a', '#86c5a2', '#b58a1a', '#3f7f8f', '#a8371a', '#6c7a70', '#cfe6d2'],
+    colors: ['#0f7a4f', '#17201a', '#c2410c', '#2563eb', '#b58a1a', '#9333ea', '#0891b2', '#be123c'],
   },
   'onebit': {
     label: '1-Bit',
@@ -120,13 +120,13 @@ export const CHART_THEME_PRESETS: Record<ChartThemePreset, { label: string, desc
   },
   'crt-amber': {
     label: 'Amber CRT',
-    description: 'Glowing amber phosphor on a dark screen',
-    colors: ['#ffb000', '#ff7a1a', '#fff0c9', '#c89628', '#ff5a3c', '#ffd27a', '#b37a00', '#ffe2a6'],
+    description: 'Glowing amber phosphor lead with distinct retro terminal accents',
+    colors: ['#ffb000', '#ff5a3c', '#38d9a9', '#74c0fc', '#da77f2', '#a9e34b', '#ffe066', '#ff8787'],
   },
   'crt-green': {
     label: 'Green CRT',
-    description: 'Glowing green phosphor on a dark screen',
-    colors: ['#35d689', '#a3e635', '#2dd4bf', '#8ff0bd', '#e6e66a', '#10b981', '#5fe0d4', '#c8e66a'],
+    description: 'Glowing green phosphor lead with distinct retro terminal accents',
+    colors: ['#35d689', '#38bdf8', '#facc15', '#f472b6', '#fb923c', '#a78bfa', '#2dd4bf', '#ef4444'],
   },
   ...(Object.fromEntries(
     Object.values(EXTENDED_THEMES).map(t => [
@@ -143,11 +143,199 @@ export const CHART_THEME_PRESETS: Record<ChartThemePreset, { label: string, desc
 /** Every chart preset id, in menu order. */
 export const CHART_THEME_IDS = Object.keys(CHART_THEME_PRESETS) as ChartThemePreset[]
 
+interface HslColor {
+  h: number
+  s: number
+  l: number
+}
+
+function hexToHsl(color: string): HslColor | null {
+  const hex = color.trim().replace(/^#/, '')
+  if (!/^[0-9a-f]{3}$|^[0-9a-f]{6}$/i.test(hex))
+    return null
+  const full = hex.length === 3 ? hex.split('').map(c => c + c).join('') : hex
+  const r = Number.parseInt(full.slice(0, 2), 16) / 255
+  const g = Number.parseInt(full.slice(2, 4), 16) / 255
+  const b = Number.parseInt(full.slice(4, 6), 16) / 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const l = (max + min) / 2
+  const d = max - min
+  if (d === 0)
+    return { h: 0, s: 0, l: l * 100 }
+  const s = d / (1 - Math.abs(2 * l - 1))
+  let h = 0
+  if (max === r)
+    h = ((g - b) / d + (g < b ? 6 : 0)) * 60
+  else if (max === g)
+    h = ((b - r) / d + 2) * 60
+  else
+    h = ((r - g) / d + 4) * 60
+  return { h, s: s * 100, l: l * 100 }
+}
+
+function hslToHex(h: number, s: number, l: number): string {
+  const hh = ((h % 360) + 360) % 360
+  const ss = Math.max(0, Math.min(100, s)) / 100
+  const ll = Math.max(0, Math.min(100, l)) / 100
+  const c = (1 - Math.abs(2 * ll - 1)) * ss
+  const x = c * (1 - Math.abs(((hh / 60) % 2) - 1))
+  const m = ll - c / 2
+  let r = 0
+  let g = 0
+  let b = 0
+  if (hh < 60)
+    [r, g, b] = [c, x, 0]
+  else if (hh < 120)
+    [r, g, b] = [x, c, 0]
+  else if (hh < 180)
+    [r, g, b] = [0, c, x]
+  else if (hh < 240)
+    [r, g, b] = [0, x, c]
+  else if (hh < 300)
+    [r, g, b] = [x, 0, c]
+  else
+    [r, g, b] = [c, 0, x]
+  const toHex = (v: number) => Math.round((v + m) * 255).toString(16).padStart(2, '0')
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`
+}
+
+function hueDistance(a: number, b: number): number {
+  const diff = Math.abs(a - b) % 360
+  return diff > 180 ? 360 - diff : diff
+}
+
+function colorSeparation(a: HslColor, b: HslColor): number {
+  const aChromatic = a.s >= 14
+  const bChromatic = b.s >= 14
+  if (!aChromatic && !bChromatic)
+    return Math.abs(a.l - b.l) * 1.6
+  if (!aChromatic || !bChromatic)
+    return 40 + Math.abs(a.l - b.l)
+  const dh = hueDistance(a.h, b.h)
+  const dl = Math.abs(a.l - b.l)
+  const ds = Math.abs(a.s - b.s)
+  return dh + dl * 1.35 + ds * 0.2
+}
+
+const DARK_CHART_PRESETS = new Set<string>([
+  'code',
+  'phosphor',
+  'nord',
+  'thermal',
+  'graphite',
+  'crt-amber',
+  'crt-green',
+  ...Object.values(EXTENDED_THEMES).filter(t => t.appearance === 'dark').map(t => t.id),
+])
+
+/**
+ * Expands a theme's anchor colors into a perceptually differentiated categorical palette
+ * of `targetCount` distinct colors so multi-category charts & legends do not repeat hues.
+ */
+export function expandDistinctPalette(baseColors: readonly string[], targetCount = 16, isDark = false): string[] {
+  const wanted = Math.max(1, Math.round(targetCount))
+  if (baseColors.length === 0)
+    return Array.from({ length: wanted }, (_, i) => hslToHex((i * 137.508) % 360, 68, isDark ? 62 : 44))
+
+  // Preserve intentional single-ink themes (e.g. 1-Bit pattern mode)
+  const uniqueBase = new Set(baseColors.map(c => c.toLowerCase()))
+  if (uniqueBase.size === 1)
+    return Array.from<string>({ length: wanted }).fill(baseColors[0])
+
+  const out: string[] = []
+  const hsls: HslColor[] = []
+  const seen = new Set<string>()
+
+  // Keep signature lead colors when distinct, then subsequent anchors only if visually distinct
+  baseColors.forEach((hex, idx) => {
+    const key = hex.trim().toLowerCase()
+    const parsed = hexToHsl(hex)
+    if (!parsed || seen.has(key))
+      return
+    if ((idx === 0 || (idx === 1 && colorSeparation(parsed, hsls[0]) >= 10)) || hsls.every(prev => colorSeparation(parsed, prev) >= 28)) {
+      seen.add(key)
+      out.push(hex)
+      hsls.push(parsed)
+    }
+  })
+
+  const bands: Array<{ s: number, l: number }> = isDark
+    ? [
+        { s: 74, l: 62 },
+        { s: 80, l: 76 },
+        { s: 66, l: 47 },
+        { s: 58, l: 69 },
+      ]
+    : [
+        { s: 68, l: 43 },
+        { s: 74, l: 31 },
+        { s: 66, l: 55 },
+        { s: 52, l: 38 },
+      ]
+
+  const minBandGap = [36, 26, 20, 14]
+
+  while (out.length < wanted) {
+    let bestHex = ''
+    let bestHsl: HslColor | null = null
+    let bestScore = -1
+
+    for (let bIdx = 0; bIdx < bands.length; bIdx++) {
+      const band = bands[bIdx]
+      let bandBestScore = -1
+      let bandBestHsl: HslColor | null = null
+      for (let h = 0; h < 360; h += 5) {
+        const candHex = hslToHex(h, band.s, band.l).toLowerCase()
+        if (seen.has(candHex))
+          continue
+        const cand: HslColor = { h, s: band.s, l: band.l }
+        const minSep = hsls.reduce((acc, prev) => Math.min(acc, colorSeparation(cand, prev)), Number.POSITIVE_INFINITY)
+        if (minSep > bandBestScore) {
+          bandBestScore = minSep
+          bandBestHsl = cand
+        }
+      }
+      if (bandBestHsl && bandBestScore >= minBandGap[bIdx]) {
+        bestScore = bandBestScore
+        bestHsl = bandBestHsl
+        bestHex = hslToHex(bandBestHsl.h, bandBestHsl.s, bandBestHsl.l)
+        break
+      }
+      if (bandBestHsl && bandBestScore > bestScore) {
+        bestScore = bandBestScore
+        bestHsl = bandBestHsl
+        bestHex = hslToHex(bandBestHsl.h, bandBestHsl.s, bandBestHsl.l)
+      }
+    }
+
+    if (!bestHsl || !bestHex)
+      break
+    seen.add(bestHex.toLowerCase())
+    out.push(bestHex)
+    hsls.push(bestHsl)
+  }
+
+  return out.slice(0, wanted)
+}
+
+const EXPANDED_PALETTE_CACHE = new Map<string, string[]>()
+
 /**
  * Resolve palette colors for a named chart theme preset (defaults to 'code').
+ * Returns at least 16 perceptually distinct theme-harmonized colors (or `count` if higher)
+ * so multi-category charts and legends avoid repeating colors.
  */
-export function getChartThemeColors(preset: ChartThemePreset = 'code'): string[] {
-  return CHART_THEME_PRESETS[preset]?.colors ?? CHART_THEME_PRESETS.code.colors
+export function getChartThemeColors(preset: ChartThemePreset = 'code', count = 16): string[] {
+  const wanted = Math.max(8, Math.round(count))
+  const cacheKey = `${preset}:${wanted}`
+  const cached = EXPANDED_PALETTE_CACHE.get(cacheKey)
+  if (cached)
+    return cached
+  const base = CHART_THEME_PRESETS[preset]?.colors ?? CHART_THEME_PRESETS.code.colors
+  const expanded = expandDistinctPalette(base, wanted, DARK_CHART_PRESETS.has(preset))
+  EXPANDED_PALETTE_CACHE.set(cacheKey, expanded)
+  return expanded
 }
 
 /**

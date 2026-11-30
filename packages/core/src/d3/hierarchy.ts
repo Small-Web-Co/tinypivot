@@ -115,7 +115,7 @@ export function drawTreemap(ctx: DrawContext): void {
     .text(d => truncate(short(d.data.name), d.x1 - d.x0 - 10))
   labelled.filter(d => d.y1 - d.y0 > 40).append('text').call(sel => styleText(sel, ctx, { mono: true, size: 10 })).attr('fill', d => labelColorOn(ctx, nodeFill(ctx, d, nested))).attr('x', 5).attr('y', 29).attr('stroke', halo).attr('stroke-width', 3).attr('paint-order', 'stroke').attr('pointer-events', 'none').text(d => compact(ctx, d.value ?? 0))
 
-  ctx.key = (laid.children ?? []).slice(0, 8).map(child => ({
+  ctx.key = (laid.children ?? []).slice(0, 16).map(child => ({
     label: child.data.name,
     fill: nodeFill(ctx, child, nested),
   }))
@@ -162,7 +162,7 @@ export function drawSunburst(ctx: DrawContext): void {
     .attr('dy', '1.4em')
     .text(truncate(ctx.config.yAxis?.label || measureLabel(ctx.config.yAxis), ring * 2 - 12, 10))
 
-  ctx.key = (laid.children ?? []).slice(0, 8).map(child => ({
+  ctx.key = (laid.children ?? []).slice(0, 16).map(child => ({
     label: child.data.name,
     fill: fillOf(child),
   }))

@@ -69,6 +69,7 @@ export {
   describeUnmatchedRegions,
   detectFieldRole,
   detectGeography,
+  expandDistinctPalette,
   extractSeriesYValues,
   formatChartValue,
   formatCompactChartValue,

@@ -79,7 +79,7 @@ const SEQUENTIAL_STEPS = [0.14, 0.34, 0.55, 0.77, 1]
  * (`ChartOptions.colors`), as it does for ApexCharts.
  */
 export function getD3ChartTheme(look: ChartLook, preset: ChartThemePreset, colors?: string[]): D3ChartTheme {
-  const palette = colors && colors.length > 0 ? colors : getChartThemeColors(preset)
+  const palette = colors && colors.length > 0 ? colors : getChartThemeColors(preset, 16)
   const accent = palette[0]
   const surface = look.surfaceColor
   const ink = look.foreColor

@@ -647,6 +647,15 @@ const chartOptionsWithCategories = computed<ApexOptions>(() => {
     options.legend = { show: false }
   }
 
+  const neededColors = Math.max(
+    16,
+    Array.isArray(chartSeries.value) ? chartSeries.value.length : 0,
+    chartConfig.value.type === 'pie' || chartConfig.value.type === 'donut' ? chartLabels.value.length : 0,
+  )
+  if ((!chartConfig.value.options?.colors || chartConfig.value.options.colors.length === 0) && chartConfig.value.type !== 'heatmap') {
+    options.colors = getChartThemeColors(activeChartTheme.value, neededColors)
+  }
+
   return options
 })
 

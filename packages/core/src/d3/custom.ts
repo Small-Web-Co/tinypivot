@@ -273,7 +273,7 @@ async function drawGeoCustom(ctx: DrawContext, spec: CustomD3Spec): Promise<void
   })
 
   if (colorMap.size > 0)
-    ctx.key = [...colorMap.entries()].slice(0, 8).map(([label, fill]) => ({ label, fill }))
+    ctx.key = [...colorMap.entries()].slice(0, 16).map(([label, fill]) => ({ label, fill }))
 }
 
 function isNumericColumn(data: Record<string, unknown>[], field: string): boolean {
@@ -708,13 +708,13 @@ export async function drawCustomD3(ctx: DrawContext): Promise<void> {
   })
 
   if (colorMap.size > 0) {
-    ctx.key = [...colorMap.entries()].slice(0, 8).map(([label, fill]) => ({ label, fill }))
+    ctx.key = [...colorMap.entries()].slice(0, 16).map(([label, fill]) => ({ label, fill }))
   }
   else {
     const namedLayers = prepared
       .map((p, idx) => ({ label: p.layer.label, fill: seriesFill(ctx, idx) }))
       .filter((k): k is { label: string, fill: string } => Boolean(k.label))
     if (namedLayers.length > 1)
-      ctx.key = namedLayers.slice(0, 8)
+      ctx.key = namedLayers.slice(0, 16)
   }
 }

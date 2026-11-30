@@ -108,7 +108,7 @@ function drawAngleLabels(ctx: DrawContext, g: Group, labels: string[], prepared:
 function seriesKey(ctx: DrawContext, names: string[], fillFor: (i: number) => string): void {
   if (names.length < 2)
     return
-  ctx.key.push(...names.slice(0, 8).map((label, i) => ({ label, fill: fillFor(i) })))
+  ctx.key.push(...names.slice(0, 16).map((label, i) => ({ label, fill: fillFor(i) })))
 }
 
 /** In the house style the latest period (last in label order) is lit; the others are context. */
@@ -311,7 +311,7 @@ export function drawRadialArea(ctx: DrawContext): void {
   const seriesColour = (si: number): string => (ctx.theme.fillMode === 'pattern' || si === lit || !highlight ? ctx.theme.ink : ctx.theme.muted)
   labelSeries(ctx, center, chart, seriesLabelSpoke(chart.series, peakIndex), angleOf, radius, outer, si => (si === lit && highlight && ctx.theme.fillMode !== 'pattern' ? ctx.theme.accent : seriesColour(si)))
   drawAngleLabels(ctx, center, chart.categories, prepared, angleOf, outer)
-  ctx.key = chart.series.slice(0, 8).map((series, si) => ({
+  ctx.key = chart.series.slice(0, 16).map((series, si) => ({
     label: series.name,
     fill: highlight ? (si === lit ? seriesFill(ctx, 0) : ctx.theme.quiet[2]) : seriesFill(ctx, si),
   }))

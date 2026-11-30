@@ -7,6 +7,7 @@ import {
   chartGlowApplies,
   chartPatternFill,
   getChartLook,
+  getChartThemeColors,
   isDarkTheme,
   isUnifiedTheme,
   resolveChartTheme,
@@ -166,5 +167,21 @@ describe('theme stylesheets', () => {
     const css = read('vue')
     for (const id of UNIFIED_THEME_IDS)
       expect(css).toContain(`.vpg-data-grid.vpg-theme-${id}`)
+  })
+})
+
+describe('differentiated categorical palettes', () => {
+  it('provides at least 16 unique colors for every non-1-bit theme and scales cleanly to 24+ categories', () => {
+    for (const id of CHART_THEME_IDS) {
+      if (id === 'onebit')
+        continue
+      const colors16 = getChartThemeColors(id)
+      expect(colors16, `${id} default length`).toHaveLength(16)
+      expect(new Set(colors16.map(c => c.toLowerCase())).size, `${id} unique 16`).toBe(16)
+
+      const colors24 = getChartThemeColors(id, 24)
+      expect(colors24, `${id} expanded length`).toHaveLength(24)
+      expect(new Set(colors24.map(c => c.toLowerCase())).size, `${id} unique 24`).toBe(24)
+    }
   })
 })

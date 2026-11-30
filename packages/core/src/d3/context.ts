@@ -7,6 +7,7 @@ import type { D3ChartTheme } from '../chart/d3-theme'
 import type { ChartStory } from '../chart/story'
 import type { ChartPatternStyle } from '../theme'
 import type { ChartConfig } from '../types'
+import { expandDistinctPalette } from '../chart'
 import { formatChartValue, formatCompactChartValue, inferChartValueFormat, mixColor } from '../chart/d3-theme'
 import { formatFieldLabel } from '../chart/index'
 import { commonLabelPrefix } from '../chart/story'
@@ -140,12 +141,15 @@ export function writeDefs(ctx: DrawContext): void {
   ctx.svg.append('defs').html(parts.join(''))
 }
 
-/** Fill for series `i`: palette colour, or solid ink then patterns on the 1-bit look. */
+/** Fill for series `i`: palette colour (expanding dynamically past palette length so categories don't repeat), or solid ink then patterns on the 1-bit look. */
 export function seriesFill(ctx: DrawContext, i: number): string {
   const { theme } = ctx
   if (theme.fillMode === 'pattern')
     return i === 0 ? theme.ink : `url(#${ctx.uid}-p${(i - 1) % theme.patternStyles.length})`
-  return theme.palette[i % theme.palette.length]
+  if (i < theme.palette.length)
+    return theme.palette[i]
+  const expanded = expandDistinctPalette(theme.palette, i + 1, theme.isDark)
+  return expanded[i] ?? theme.palette[i % theme.palette.length]
 }
 
 /** Fill for class `step` (0..4) of a sequential scale. */

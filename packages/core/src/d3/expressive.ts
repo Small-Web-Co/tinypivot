@@ -386,5 +386,5 @@ export function drawMarimekko(ctx: DrawContext): void {
     }
   }
 
-  ctx.key = mk.seriesNames.slice(0, 8).map((label, i) => ({ label, fill: seriesFill(ctx, i) }))
+  ctx.key = mk.seriesNames.slice(0, 16).map((label, i) => ({ label, fill: seriesFill(ctx, i) }))
 }

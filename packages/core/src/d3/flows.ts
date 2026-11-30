@@ -248,7 +248,7 @@ export function drawSankey(ctx: DrawContext): void {
 
   ctx.key = layoutNodes
     .filter(n => n.stage === 0)
-    .slice(0, 8)
+    .slice(0, 16)
     .map(n => ({ label: n.label, fill: n.color }))
 }
 
@@ -449,5 +449,5 @@ export function drawNetwork(ctx: DrawContext): void {
     })
   }
 
-  ctx.key = simNodes.slice(0, 8).map(n => ({ label: n.label, fill: n.color }))
+  ctx.key = simNodes.slice(0, 16).map(n => ({ label: n.label, fill: n.color }))
 }

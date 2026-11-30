@@ -145,7 +145,7 @@ export function drawStreamgraph(ctx: DrawContext): void {
       .text(truncate(cat, 68, 10))
   })
 
-  ctx.key = sg.seriesNames.slice(0, 8).map((label, i) => ({ label, fill: seriesFill(ctx, i) }))
+  ctx.key = sg.seriesNames.slice(0, 16).map((label, i) => ({ label, fill: seriesFill(ctx, i) }))
 }
 
 // ---------------------------------------------------------------------------
@@ -402,7 +402,7 @@ export function drawBump(ctx: DrawContext): void {
     }
   })
 
-  ctx.key = bp.series.slice(0, 8).map((s, idx) => ({ label: s.name, fill: seriesFill(ctx, idx) }))
+  ctx.key = bp.series.slice(0, 16).map((s, idx) => ({ label: s.name, fill: seriesFill(ctx, idx) }))
 }
 
 // ---------------------------------------------------------------------------
