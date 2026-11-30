@@ -3,6 +3,7 @@ import BenchmarkTable from '../components/site/BenchmarkTable.vue'
 import CodeBlock from '../components/site/CodeBlock.vue'
 import InstallBox from '../components/site/InstallBox.vue'
 import SavingsCalculator from '../components/site/SavingsCalculator.vue'
+import StudioShowcase from '../components/site/StudioShowcase.vue'
 import TokenReceipt from '../components/site/TokenReceipt.vue'
 import { benchmarkHeadline } from '../site/benchmark'
 import { edges, harnesses, prompts, telemetryEnvVars, tools } from '../site/docs'
@@ -129,6 +130,9 @@ const { copiedKey, copy } = useCopy()
             A Studio tab left open from an earlier session reconnects instead.
             Need headless mode for CI, SSH, or benchmarks? Pass <code>--no-studio</code> (or set <code>TINYPIVOT_NO_STUDIO=1</code>) to disable the Studio server completely (zero ports bound, zero browser popups), or pass <code>--no-open</code> (<code>TINYPIVOT_OPEN_STUDIO=0</code> / <code>TINYPIVOT_NO_OPEN=1</code>) to keep the Studio URL available without auto-opening a tab.
           </p>
+          <div class="docs-studio-preview">
+            <StudioShowcase />
+          </div>
           <ul class="docs-text studio-list">
             <li><strong>Questions.</strong> Each question you ask, with every step that answered it: the source, the SQL, the rows, the chart and the agent's answer. Each step carries the agent's reason (the <code>why</code> it passes on every data tool); <em>Rows</em> and <em>Chart</em> show the data as it was right after that step.</li>
             <li><strong>SQL workbench.</strong> Edit a step's SQL, or start from the SQL behind any loaded table, with completion for tables, columns and DuckDB functions. It runs read-only with DuckDB on your machine, and the result becomes your own step, keeping the step's chart when its fields still exist. SQL is laid out by <a href="https://sqlfluff.com" target="_blank" rel="noopener">SQLFluff</a> when it is installed (<code>uv tool install sqlfluff</code>), and by a built-in formatter otherwise.</li>
@@ -428,6 +432,10 @@ const { copiedKey, copy } = useCopy()
 
 .prompt-copy {
   padding-top: 3px;
+}
+
+.docs-studio-preview {
+  margin: 8px 0 12px;
 }
 
 .tools {

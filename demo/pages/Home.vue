@@ -9,6 +9,7 @@ import ModelComparisonChart from '../components/site/ModelComparisonChart.vue'
 import RetroWindow from '../components/site/RetroWindow.vue'
 import RotatingWord from '../components/site/RotatingWord.vue'
 import StatHighlights from '../components/site/StatHighlights.vue'
+import StudioShowcase from '../components/site/StudioShowcase.vue'
 import TestimonialCarousel from '../components/site/TestimonialCarousel.vue'
 import { benchmarkHeadline } from '../site/benchmark'
 import { modelChartHighlights } from '../site/modelChart'
@@ -158,18 +159,25 @@ const capabilities = [
     </section>
 
     <section id="studio" class="block reel" aria-labelledby="reel-title">
-      <div class="wrap">
+      <div class="wrap studio-stack">
         <header class="section-head">
           <p class="label">
-            See it work · recorded sessions
+            TinyPivot Studio · live beside your agent
           </p>
           <h2 id="reel-title" class="heading">
             Answers in the chat, <em>the proof one click away.</em>
           </h2>
           <p class="lede">
-            Real sessions in each agent. The Studio opens beside the terminal with every step and its SQL, and checks each number in the answer against the data.
+            The first TinyPivot step opens a local 4-pane Studio in your browser: every verified answer on the left, the
+            multi-CTE SQL and visual table-and-column lineage on top, and the interactive chart and data frame below.
           </p>
         </header>
+        <StudioShowcase />
+        <div class="reel-subhead">
+          <p class="label">
+            Recorded sessions · Claude Code, pi, OpenCode &amp; Antigravity
+          </p>
+        </div>
         <RetroWindow title="tinypivot — recorded sessions" flush>
           <HarnessReel />
         </RetroWindow>
@@ -435,6 +443,24 @@ const capabilities = [
   gap: 12px;
   max-width: 40rem;
   margin-bottom: 32px;
+}
+
+.studio-stack {
+  display: grid;
+  gap: 28px;
+}
+
+.studio-stack .section-head {
+  margin-bottom: 0;
+  max-width: 48rem;
+}
+
+.reel-subhead {
+  margin-top: 8px;
+}
+
+.reel-subhead .label {
+  margin: 0;
 }
 
 .savings {

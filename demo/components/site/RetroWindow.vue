@@ -36,6 +36,8 @@ defineProps<{
   height: 28px;
   padding: 0 8px;
   border-bottom: var(--line);
+  min-width: 0;
+  overflow: hidden;
 }
 
 .window-box {
@@ -47,14 +49,15 @@ defineProps<{
 }
 
 .window-stripes {
-  flex: 1;
+  flex: 1 1 8px;
+  min-width: 0;
   height: 12px;
   background: repeating-linear-gradient(var(--ink) 0 2px, transparent 2px 4px);
 }
 
 .window-title {
-  flex: none;
-  max-width: 70%;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: 0.7rem;
