@@ -36,6 +36,7 @@ export {
   getChartTypeInfo,
   getChartZoneLabels,
   getEffectiveChartOptions,
+  isD3ChartConfig,
   isD3ChartType,
   resolveChartType,
 } from './registry'
@@ -364,7 +365,15 @@ export function isChartConfigValid(config: ChartConfig): boolean {
   if (!getChartTypeInfo(config.type))
     return false
   if (config.type === 'custom')
-    return Boolean(config.options?.customSpec?.layers?.length || (config.xAxis && config.yAxis))
+    return Boolean(config.options?.customSpec?.code?.trim() || config.options?.customSpec?.layers?.length || (config.xAxis && config.yAxis))
+  if (config.type === 'boxplot')
+    return Boolean(config.yAxis)
+  if (config.type === 'network')
+    return Boolean(config.xAxis && (config.seriesField || config.colorField))
+  if (config.type === 'sankey')
+    return Boolean(config.xAxis && config.yAxis && (config.seriesField || config.colorField))
+  if (config.type === 'bump')
+    return Boolean(config.xAxis && config.yAxis && config.seriesField)
   if (!config.xAxis || !config.yAxis)
     return false
   // Heatmap needs a measure for colour intensity; a slope chart needs periods to compare

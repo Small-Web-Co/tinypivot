@@ -412,6 +412,12 @@ export type ChartType
     | 'waterfall'
     | 'lollipop'
     | 'marimekko'
+    | 'sankey'
+    | 'streamgraph'
+    | 'boxplot'
+    | 'bump'
+    | 'calendar'
+    | 'network'
     | 'bullet'
     | 'radialBar'
     | 'radialArea'
@@ -423,6 +429,9 @@ export type ChartType
 /** One declarative mark layer inside a `custom` D3 Grammar-of-Graphics chart. */
 export type CustomD3Mark = 'bar' | 'line' | 'area' | 'point' | 'rule' | 'rect' | 'tick' | 'text' | 'spike'
 
+/** Built-in statistical transform for a `custom` D3 layer. */
+export type CustomD3Transform = 'bin' | 'density' | 'movingAvg' | 'cumulative'
+
 export interface CustomD3Layer {
   mark: CustomD3Mark
   x?: string
@@ -432,24 +441,54 @@ export interface CustomD3Layer {
   color?: string
   size?: string
   label?: string
-  /** Constant Y reference value (for `rule` or horizontal benchmark lines). */
+  /** Bind this layer to the primary `'left'` Y-axis (default) or a secondary `'right'` Y-axis (dual-axis combos). */
+  yAxis?: 'left' | 'right'
+  /** Stack bars or areas by `color` (`'zero'` for counts/totals, `'normalize'` for 100% shares). */
+  stack?: 'zero' | 'normalize'
+  /** Built-in statistical transform applied before drawing (`bin` histogram, `density` KDE, `movingAvg` rolling mean, `cumulative` running sum). */
+  transform?: CustomD3Transform
+  /** Bin count for `transform: 'bin'` (default: auto Sturges/12). */
+  bins?: number
+  /** Rolling window size for `transform: 'movingAvg'` (default: 3). */
+  window?: number
+  /** Constant Y reference value (for `rule` or horizontal benchmark lines / band start). */
   yValue?: number
-  /** Constant X reference value (for vertical `rule` lines). */
+  /** Optional upper Y value for shaded reference bands (`mark: 'rect'`). */
+  yValue2?: number
+  /** Constant X reference value (for vertical `rule` lines / band start). */
   xValue?: string | number
+  /** Optional end X value for vertical shaded reference bands (`mark: 'rect'`). */
+  xValue2?: string | number
+  /** Draw directional arrowheads along `line` trajectories (connected scatterplots). */
+  arrow?: boolean
   opacity?: number
   dashed?: boolean
   strokeWidth?: number
 }
 
-/** Declarative multi-layer D3 visualization spec (safe JSON, unlimited visual compositions). */
+/** Declarative multi-layer D3 visualization spec (safe JSON, unlimited visual compositions) or sandboxed custom D3 code. */
 export interface CustomD3Spec {
   /** Optional geographic basemap (`world` | `us-states` | `auto`); overlays layers at region centroids. */
   geography?: ChartGeography
   /** Column holding country, US state, or sales-region names when `geography` is set. */
   geoField?: string
+  /** Optional facet column to repeat this multi-layer spec as small multiples. */
+  facet?: string
+  /** Number of columns in the small-multiples grid (default: auto 2–4). */
+  facetColumns?: number
+  /** Share identical Y-axis scales across faceted panels (default: true). */
+  sharedYAxis?: boolean
+  /** Optional title for the secondary right Y-axis when any layer sets `yAxis: 'right'`. */
+  rightYTitle?: string
   /** Start Y-axis at 0 by default when all values are non-negative. */
   startAtZero?: boolean
-  layers: CustomD3Layer[]
+  /** Declarative Grammar-of-Graphics layers (default safe JSON mode). */
+  layers?: CustomD3Layer[]
+  /**
+   * Sandboxed custom D3/SVG script escape hatch. Runs inside a CSP-locked `<iframe sandbox="allow-scripts">`
+   * with zero parent DOM/cookie/network access and receives `({ svg, d3, data, width, height, theme })`.
+   */
+  code?: string
 }
 
 /** Where a choropleth draws. `'auto'` picks from the region names in the data. */
@@ -503,8 +542,10 @@ export interface ChartConfig {
   sizeField?: ChartField
   /** Field for color encoding */
   colorField?: ChartField
-  /** Comparative target measure (bullet charts) */
+  /** Comparative target measure (bullet & lollipop/dumbbell charts) */
   targetField?: ChartField
+  /** Optional facet dimension: splits any chart into a small-multiples trellis grid with shared Y-axes */
+  facetField?: ChartField
   /** Additional configuration options */
   options?: ChartOptions
 }
@@ -553,6 +594,12 @@ export interface ChartOptions {
   yAxisTitle?: string
   /** Stacking mode for bar/area charts */
   stacked?: boolean
+  /** Streamgraph / stacked-area mode: `'normalize'` (100% share, default), `'zero'`, or `'wiggle'` silhouette */
+  stackMode?: 'normalize' | 'zero' | 'wiggle'
+  /** Number of columns when `facetField` small multiples are active (default: auto 2–4) */
+  facetColumns?: number
+  /** Share identical Y-axis scales across small-multiple facets (default: true) */
+  sharedYAxis?: boolean
   /** Show grid lines */
   showGrid?: boolean
   /** Start numeric Y-axis at 0 when all values are non-negative (default: true, best-practice baseline) */

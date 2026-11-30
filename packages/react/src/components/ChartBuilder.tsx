@@ -35,7 +35,7 @@ import {
   getChartZoneLabels,
   getD3ChartTheme,
   isChartConfigValid,
-  isD3ChartType,
+  isD3ChartConfig,
   processChartData,
   processChartDataForHeatmap,
   processChartDataForPie,
@@ -182,7 +182,7 @@ export function ChartBuilder({
 
   // Drop-zone labels and slots come from the chart type registry
   const zoneLabels = useMemo(() => getChartZoneLabels(chartConfig.type), [chartConfig.type])
-  const isD3Type = isD3ChartType(chartConfig.type)
+  const isD3Type = isD3ChartConfig(chartConfig)
 
   // X and Y always; then the type's optional grouping and numeric zones
   const dropZones = useMemo(() => {

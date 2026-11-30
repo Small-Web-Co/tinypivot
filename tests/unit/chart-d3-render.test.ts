@@ -281,4 +281,157 @@ describe('expressive D3 charts & custom layered specs', () => {
     expect(called).toBe(true)
     handle.destroy()
   })
+
+  it('renders sankey, streamgraph, boxplot, bump, calendar, network, small multiples, dual-axis + transforms, and sandboxed custom code', async () => {
+    const theme = getD3ChartTheme(getChartLook('light', 'paper'), 'paper')
+    const cases: Array<{ name: string, config: ChartConfig, rows: Record<string, unknown>[], expectSelector: string }> = [
+      {
+        name: 'sankey',
+        config: { type: 'sankey', xAxis: { field: 'src', role: 'dimension' }, seriesField: { field: 'dst', role: 'dimension' }, yAxis: { field: 'v', role: 'measure', aggregation: 'sum' } },
+        rows: [
+          { src: 'Lantus', dst: 'Semglee', v: 420 },
+          { src: 'Lantus', dst: 'Basaglar', v: 310 },
+          { src: 'Semglee', dst: 'Retained', v: 360 },
+        ],
+        expectSelector: '.vpg-d3-sankey-links path.vpg-d3-mark',
+      },
+      {
+        name: 'streamgraph',
+        config: { type: 'streamgraph', xAxis: { field: 'm', role: 'dimension' }, yAxis: { field: 'v', role: 'measure', aggregation: 'sum' }, seriesField: { field: 'seg', role: 'dimension' } },
+        rows: [
+          { m: '2026-01', seg: 'Orig', v: 70 },
+          { m: '2026-01', seg: 'Bio', v: 30 },
+          { m: '2026-02', seg: 'Orig', v: 60 },
+          { m: '2026-02', seg: 'Bio', v: 40 },
+        ],
+        expectSelector: '.vpg-d3-stream path.vpg-d3-mark',
+      },
+      {
+        name: 'boxplot',
+        config: { type: 'boxplot', xAxis: { field: 'payer', role: 'dimension' }, yAxis: { field: 'days', role: 'measure', aggregation: 'avg' } },
+        rows: [
+          { payer: 'CVS', days: 11 },
+          { payer: 'CVS', days: 14 },
+          { payer: 'CVS', days: 18 },
+          { payer: 'CVS', days: 42 },
+          { payer: 'Optum', days: 8 },
+          { payer: 'Optum', days: 12 },
+          { payer: 'Optum', days: 16 },
+        ],
+        expectSelector: '.vpg-d3-boxplot rect.vpg-d3-mark',
+      },
+      {
+        name: 'bump',
+        config: { type: 'bump', xAxis: { field: 'q', role: 'dimension' }, yAxis: { field: 'v', role: 'measure', aggregation: 'sum' }, seriesField: { field: 'b', role: 'dimension' } },
+        rows: [
+          { q: 'Q1', b: 'CVS', v: 50 },
+          { q: 'Q1', b: 'Optum', v: 40 },
+          { q: 'Q2', b: 'CVS', v: 42 },
+          { q: 'Q2', b: 'Optum', v: 55 },
+        ],
+        expectSelector: '.vpg-d3-bump path.vpg-d3-mark',
+      },
+      {
+        name: 'calendar',
+        config: { type: 'calendar', xAxis: { field: 'dt', role: 'temporal' }, yAxis: { field: 'v', role: 'measure', aggregation: 'sum' } },
+        rows: [
+          { dt: '2026-01-05', v: 12 },
+          { dt: '2026-01-06', v: 24 },
+          { dt: '2026-01-09', v: 48 },
+        ],
+        expectSelector: '.vpg-d3-calendar rect.vpg-d3-mark',
+      },
+      {
+        name: 'network',
+        config: { type: 'network', xAxis: { field: 'a', role: 'dimension' }, seriesField: { field: 'b', role: 'dimension' }, yAxis: { field: 'w', role: 'measure', aggregation: 'sum' } },
+        rows: [
+          { a: 'CVS', b: 'Dupixent', w: 50 },
+          { a: 'CVS', b: 'Nemluvio', w: 30 },
+          { a: 'Optum', b: 'Nemluvio', w: 25 },
+        ],
+        expectSelector: '.vpg-d3-net-nodes circle.vpg-d3-mark',
+      },
+      {
+        name: 'smallMultiples',
+        config: {
+          type: 'line',
+          xAxis: { field: 'm', role: 'dimension' },
+          yAxis: { field: 'v', role: 'measure', aggregation: 'sum' },
+          facetField: { field: 'indication', role: 'dimension' },
+        },
+        rows: [
+          { m: 'Jan', indication: 'AD', v: 64 },
+          { m: 'Feb', indication: 'AD', v: 66 },
+          { m: 'Jan', indication: 'COPD', v: 48 },
+          { m: 'Feb', indication: 'COPD', v: 52 },
+        ],
+        expectSelector: '.vpg-d3-small-multiples path.vpg-d3-mark',
+      },
+      {
+        name: 'customDualAxisAndTransforms',
+        config: {
+          type: 'custom',
+          xAxis: { field: 'm', role: 'dimension' },
+          yAxis: { field: 'trx', role: 'measure', aggregation: 'sum' },
+          options: {
+            customSpec: {
+              rightYTitle: 'Share %',
+              layers: [
+                { mark: 'bar', x: 'm', y: 'trx', yAxis: 'left', label: 'TRx' },
+                { mark: 'line', x: 'm', y: 'share', yAxis: 'right', label: 'Share %' },
+                { mark: 'line', x: 'm', y: 'trx', transform: 'movingAvg', window: 2, dashed: true },
+              ],
+            },
+          },
+        },
+        rows: [
+          { m: 'Jan', trx: 520, share: 21.4 },
+          { m: 'Feb', trx: 560, share: 23.2 },
+          { m: 'Mar', trx: 610, share: 25.1 },
+        ],
+        expectSelector: 'rect.vpg-d3-mark',
+      },
+      {
+        name: 'customHistogramAndDensity',
+        config: {
+          type: 'custom',
+          options: {
+            customSpec: {
+              layers: [
+                { mark: 'bar', x: 'val', transform: 'bin', bins: 5, label: 'Count' },
+              ],
+            },
+          },
+        },
+        rows: [10, 12, 14, 15, 19, 22, 24, 25, 31, 35].map(val => ({ val })),
+        expectSelector: 'rect.vpg-d3-mark',
+      },
+    ]
+
+    for (const c of cases) {
+      const { host, handle, statuses } = await mount({ config: c.config, data: c.rows, theme, animate: false })
+      expect(host.querySelectorAll(c.expectSelector).length, `${c.name} (notes: ${JSON.stringify(statuses)})`).toBeGreaterThan(0)
+      handle.destroy()
+    }
+
+    // Sandboxed custom D3 code escape hatch mounts CSP-isolated iframe
+    const { host, handle } = await mount({
+      config: {
+        type: 'custom',
+        options: {
+          customSpec: {
+            code: 'svg.append("circle").attr("cx", width / 2).attr("cy", height / 2).attr("r", 40).attr("fill", theme.accent);',
+          },
+        },
+      },
+      data: [{ a: 1 }],
+      theme,
+      animate: false,
+    })
+    const iframe = host.querySelector('iframe.vpg-d3-sandbox-frame')
+    expect(iframe).not.toBeNull()
+    expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(iframe?.getAttribute('srcdoc')).toContain('default-src \'none\'')
+    handle.destroy()
+  })
 })

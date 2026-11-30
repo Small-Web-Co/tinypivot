@@ -6,12 +6,18 @@
  */
 import type { ChartConfig } from '../types'
 import {
+  processChartDataForBoxplot,
   processChartDataForBullet,
+  processChartDataForBump,
+  processChartDataForCalendar,
   processChartDataForChoropleth,
   processChartDataForHierarchy,
   processChartDataForLollipop,
   processChartDataForMarimekko,
+  processChartDataForNetwork,
+  processChartDataForSankey,
   processChartDataForSlope,
+  processChartDataForStreamgraph,
   processChartDataForWaterfall,
 } from './d3-data'
 import { formatCompactChartValue } from './d3-theme'
@@ -294,6 +300,103 @@ function marimekkoStory(data: Record<string, unknown>[], config: ChartConfig): S
   }
 }
 
+function sankeyStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const sk = processChartDataForSankey(data, config)
+  if (sk.links.length === 0)
+    return null
+  const [top] = sk.links
+  const pct = sk.totalFlow > 0 ? Math.round((top.value / sk.totalFlow) * 100) : 0
+  return {
+    headline: `Largest flow: ${top.source} → ${top.target} (${compact(config, top.value)}, ${pct}% of ${compact(config, sk.totalFlow)})`,
+    dek: `Ribbon thickness is proportional to ${measureNoun(config)} across ${sk.stages} stages.`,
+    callouts: [top.source, top.target],
+  }
+}
+
+function streamgraphStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const sg = processChartDataForStreamgraph(data, config)
+  if (sg.categories.length === 0 || sg.seriesNames.length === 0)
+    return null
+  const lastIdx = sg.categories.length - 1
+  const lastTotal = sg.totals[lastIdx] || 1
+  const ranked = sg.seriesNames
+    .map(name => ({ name, val: sg.matrix[lastIdx]?.[name] ?? 0 }))
+    .sort((a, b) => b.val - a.val)
+  const top = ranked[0]
+  const pct = Math.round((top.val / lastTotal) * 100)
+  const modeDesc = sg.mode === 'normalize'
+    ? 'Bands always sum to 100% of each period.'
+    : sg.mode === 'wiggle'
+      ? 'Symmetric stream silhouette showing volume and mix shifts over time.'
+      : 'Stacked areas rise from 0 showing cumulative volume.'
+  return {
+    headline: `${top.name} holds ${pct}% share in ${sg.categories[lastIdx]}`,
+    dek: modeDesc,
+    callouts: [top.name],
+  }
+}
+
+function boxplotStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const bp = processChartDataForBoxplot(data, config)
+  if (bp.groups.length === 0)
+    return null
+  const [top] = bp.groups
+  const outliers = bp.groups.reduce((s, g) => s + g.outliers.length, 0)
+  return {
+    headline: bp.groups.length === 1
+      ? `Median ${measureNoun(config)}: ${compact(config, top.median)} (IQR ${compact(config, top.q1)}–${compact(config, top.q3)})`
+      : `${top.label} has the highest median at ${compact(config, top.median)} (IQR ${compact(config, top.q1)}–${compact(config, top.q3)})`,
+    dek: `Box shows 25th–75th percentile with median bar; ${outliers > 0 ? `${outliers} outlier${outliers === 1 ? '' : 's'} flagged outside 1.5×IQR` : 'whiskers span 1.5×IQR'}.`,
+    callouts: [top.label],
+  }
+}
+
+function bumpStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const bp = processChartDataForBump(data, config)
+  if (bp.series.length === 0)
+    return null
+  const leader = bp.series[0]
+  const riser = [...bp.series].sort((a, b) => b.rankGain - a.rankGain)[0]
+  const headline = riser && riser.rankGain > 0 && riser.name !== leader.name
+    ? `${leader.name} finishes #1; ${riser.name} climbed ${riser.rankGain} spot${riser.rankGain === 1 ? '' : 's'} to #${riser.endRank}`
+    : `${leader.name} finishes #1 across ${bp.periods.length} periods`
+  return {
+    headline,
+    dek: `Rank 1 sits at the top in each period (${bp.periods[0]} → ${bp.periods[bp.periods.length - 1]}).`,
+    callouts: [leader.name, ...(riser && riser.rankGain > 0 ? [riser.name] : [])],
+  }
+}
+
+function calendarStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const cal = processChartDataForCalendar(data, config)
+  if (cal.years.length === 0)
+    return null
+  const allCells = cal.years.flatMap(y => y.cells)
+  const peak = [...allCells].sort((a, b) => b.value - a.value)[0]
+  const missing = cal.years.reduce((s, y) => s + y.missingDays, 0)
+  return {
+    headline: peak
+      ? `Peak day: ${peak.iso} at ${compact(config, peak.value)} ${measureNoun(config)}`
+      : `${cal.totalDays} active days plotted`,
+    dek: missing > 0
+      ? `Daily intensity across ${cal.totalDays} days; ${missing} gap day${missing === 1 ? '' : 's'} shown in light tint.`
+      : `Daily intensity across ${cal.totalDays} days with no calendar gaps.`,
+    callouts: peak ? [peak.iso] : [],
+  }
+}
+
+function networkStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const net = processChartDataForNetwork(data, config)
+  if (net.nodes.length === 0)
+    return null
+  const hub = net.nodes[0]
+  return {
+    headline: `${hub.label} is the central hub (${hub.degree} connections)`,
+    dek: `${net.nodes.length} nodes and ${net.links.length} weighted links; node size reflects total connection strength.`,
+    callouts: [hub.label],
+  }
+}
+
 const STORIES: Partial<Record<ChartConfig['type'], (data: Record<string, unknown>[], config: ChartConfig) => StoryBody | null>> = {
   choropleth: choroplethStory,
   geoSpike: geoOverlayStory,
@@ -301,6 +404,12 @@ const STORIES: Partial<Record<ChartConfig['type'], (data: Record<string, unknown
   waterfall: waterfallStory,
   lollipop: lollipopStory,
   marimekko: marimekkoStory,
+  sankey: sankeyStory,
+  streamgraph: streamgraphStory,
+  boxplot: boxplotStory,
+  bump: bumpStory,
+  calendar: calendarStory,
+  network: networkStory,
   bullet: bulletStory,
   radialBar: radialBarStory,
   radialArea: radialAreaStory,
@@ -317,18 +426,27 @@ const fieldName = (field: ChartConfig['xAxis']): string => (field ? field.label 
 export function chartKicker(config: ChartConfig): string {
   const measure = fieldName(config.yAxis)
   const dimension = fieldName(config.xAxis).toLowerCase()
+  if (config.facetField)
+    return `${measure || 'Values'} by ${dimension || 'category'} · faceted by ${fieldName(config.facetField).toLowerCase()}`
+  if (config.type === 'network')
+    return `${fieldName(config.xAxis)} ↔ ${fieldName(config.seriesField ?? config.colorField)}`
+  if (config.type === 'sankey')
+    return `${fieldName(config.xAxis)} → ${fieldName(config.seriesField ?? config.colorField)} (${measure.toLowerCase()})`
+  if (config.type === 'boxplot' && !config.xAxis)
+    return `${measure} distribution`
   if (config.type === 'bullet' && config.targetField)
     return `${measure} vs ${fieldName(config.targetField).toLowerCase()} by ${dimension}`
   if ((config.type === 'treemap' || config.type === 'sunburst') && config.seriesField)
     return `${measure} by ${fieldName(config.seriesField).toLowerCase()} and ${dimension}`
-  return `${measure} by ${dimension}`
+  return dimension ? `${measure} by ${dimension}` : measure
 }
 
 /** How the numbers were computed, in one line: "Bookings: sum of bookings · Quota: sum of quota". */
 export function chartFootnote(config: ChartConfig): string {
   const parts: string[] = []
   const describe = (field: ChartConfig['yAxis']): string => `${fieldName(field)}: ${field!.aggregation ?? 'sum'} of ${field!.field}`
-  parts.push(describe(config.yAxis))
+  if (config.yAxis)
+    parts.push(describe(config.yAxis))
   if (config.targetField)
     parts.push(describe(config.targetField))
   return parts.join(' · ')
@@ -340,7 +458,27 @@ export function chartFootnote(config: ChartConfig): string {
  * title in deck terms); the kicker and footnote stay computed.
  */
 export function buildChartStory(data: Record<string, unknown>[], config: ChartConfig): ChartStory | null {
-  if (!config.xAxis || !config.yAxis || data.length === 0)
+  if (data.length === 0)
+    return null
+  if (config.facetField) {
+    const facets = new Set(data.map(r => String(r[config.facetField!.field] ?? '(empty)')))
+    const headline = config.options?.title || `${fieldName(config.yAxis) || 'Metric'} across ${facets.size} ${fieldName(config.facetField).toLowerCase()} panels`
+    return {
+      kicker: chartKicker(config),
+      headline,
+      dek: config.options?.sharedYAxis === false
+        ? 'Each panel uses its own vertical scale.'
+        : 'All panels share an identical vertical scale starting at 0 for direct visual comparison.',
+      footnote: chartFootnote(config),
+      callouts: [],
+    }
+  }
+  const hasMinFields = config.type === 'boxplot'
+    ? Boolean(config.yAxis)
+    : config.type === 'network'
+      ? Boolean(config.xAxis && (config.seriesField || config.colorField))
+      : Boolean(config.xAxis && config.yAxis)
+  if (!hasMinFields)
     return null
   const body = STORIES[config.type]?.(data, config) ?? null
   if (!body)

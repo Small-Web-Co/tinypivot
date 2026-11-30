@@ -16,15 +16,20 @@ import { drawChoropleth } from './choropleth'
 import { createChrome } from './chrome'
 import { createTooltip, writeDefs } from './context'
 import { drawCustomD3 } from './custom'
+import { drawBoxplot, drawBump, drawCalendar, drawStreamgraph } from './distributions'
 import { drawLollipop, drawMarimekko, drawWaterfall } from './expressive'
+import { drawNetwork, drawSankey } from './flows'
 import { drawGeoBubble, drawGeoSpike } from './geo-overlays'
 import { drawSunburst, drawTreemap } from './hierarchy'
 import { drawRadialArea, drawRadialBar } from './radial'
+import { mountSandboxedD3 } from './sandbox'
 import { drawSlope } from './slope'
+import { drawSmallMultiples } from './small-multiples'
 import 'd3-transition'
 
 export { loadMapShapes } from './choropleth'
 export type { DrawContext } from './context'
+export { buildSandboxSrcdoc } from './sandbox'
 
 export interface D3ChartSpec {
   config: ChartConfig
@@ -54,6 +59,12 @@ const DRAWERS: Record<string, D3Drawer> = {
   waterfall: drawWaterfall,
   lollipop: drawLollipop,
   marimekko: drawMarimekko,
+  sankey: drawSankey,
+  streamgraph: drawStreamgraph,
+  boxplot: drawBoxplot,
+  bump: drawBump,
+  calendar: drawCalendar,
+  network: drawNetwork,
   radialBar: drawRadialBar,
   radialArea: drawRadialArea,
   treemap: drawTreemap,
@@ -87,12 +98,18 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
   container.classList.add('vpg-d3-chart')
   const chrome = createChrome()
   const svgNode = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  container.append(chrome.header, svgNode, chrome.footer)
+  const sandboxHost = document.createElement('div')
+  sandboxHost.className = 'vpg-d3-sandbox-host'
+  sandboxHost.style.display = 'none'
+  sandboxHost.style.width = '100%'
+  sandboxHost.style.flex = '1 1 auto'
+  container.append(chrome.header, svgNode, sandboxHost, chrome.footer)
   const tooltip = createTooltip(container)
   const svg = select(svgNode)
   let spec = initial
   let generation = 0
   let hasDrawn = false
+  let unmountSandbox: (() => void) | null = null
 
   const storyFor = (next: D3ChartSpec): ChartStory | null =>
     next.config.options?.annotations === false ? null : buildChartStory(next.data, next.config)
@@ -101,14 +118,42 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
 
   function render(): void {
     chrome.renderHeader(story, spec.theme, spec.config.options?.variant)
-    const width = svgNode.clientWidth || container.clientWidth
-    const height = svgNode.clientHeight || container.clientHeight
+    const width = svgNode.clientWidth || sandboxHost.clientWidth || container.clientWidth
+    const height = svgNode.clientHeight || sandboxHost.clientHeight || container.clientHeight
     // A hidden or collapsed container keeps the last drawing; the resize observer redraws when it opens.
     if (width <= 0 || height <= 0)
       return
     const current = ++generation
+    unmountSandbox?.()
+    unmountSandbox = null
     svg.selectAll('*').remove()
     tooltip.hide()
+
+    const customCode = spec.config.type === 'custom' ? spec.config.options?.customSpec?.code?.trim() : undefined
+    if (customCode) {
+      svgNode.style.display = 'none'
+      sandboxHost.style.display = 'block'
+      const notes: string[] = []
+      unmountSandbox = mountSandboxedD3(sandboxHost, {
+        code: customCode,
+        data: spec.data,
+        width,
+        height,
+        theme: spec.theme,
+        onError: (msg) => {
+          notes.push(`Custom D3 sandbox error: ${msg}`)
+          onStatus?.({ notes })
+        },
+      })
+      const options = spec.config.options ?? {}
+      chrome.renderKey([], spec.theme)
+      chrome.renderFooter({ story, source: options.source, footnote: options.footnote, rows: spec.data.length, notes, variant: options.variant }, spec.theme)
+      onStatus?.({ notes })
+      return
+    }
+
+    svgNode.style.display = ''
+    sandboxHost.style.display = 'none'
     svg.attr('viewBox', `0 0 ${width} ${height}`)
       .attr('role', 'img')
       .attr('aria-label', spec.config.options?.title || `${spec.config.type} chart`)
@@ -138,7 +183,7 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
       chrome.renderFooter({ story, source: options.source, footnote: options.footnote, rows: spec.data.length, notes: ctx.notes, variant: options.variant }, spec.theme)
       onStatus?.({ notes: ctx.notes })
     }
-    const drawer = DRAWERS[spec.config.type]
+    const drawer = spec.config.facetField ? drawSmallMultiples : DRAWERS[spec.config.type]
     if (!drawer) {
       ctx.notes.push(`"${spec.config.type}" is not a D3 chart type.`)
       finish()
@@ -167,7 +212,7 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
 
   return {
     update(next) {
-      const typeOrDataChanged = next.config.type !== spec.config.type || next.data !== spec.data
+      const typeOrDataChanged = next.config.type !== spec.config.type || next.data !== spec.data || next.config.facetField?.field !== spec.config.facetField?.field
       spec = next
       story = storyFor(next)
       if (typeOrDataChanged)
@@ -178,8 +223,11 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
       generation++
       cancelAnimationFrame(frame)
       observer?.disconnect()
+      unmountSandbox?.()
+      unmountSandbox = null
       chrome.header.remove()
       svgNode.remove()
+      sandboxHost.remove()
       chrome.footer.remove()
       container.querySelector('.vpg-d3-tooltip')?.remove()
       container.classList.remove('vpg-d3-chart')

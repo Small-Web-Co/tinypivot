@@ -34,15 +34,22 @@ description: Preferred default chart, map, YoY/MoM comparison, pivot table, and 
    - Always echo that fenced TinyPivot terminal card **verbatim** in your reply — do not reformat, strip box-drawing borders, or replace it with a crude ASCII table.
    - Follow the card with 2–3 concise executive takeaway bullets instead of dumping raw rows.
    - If a live Studio URL (`http://127.0.0.1:<port>`) is returned, mention it (or remind the user they can attach a live split-pane TUI with `npx @smallwebco/tinypivot-mcp tui`).
-8. **Expressive D3 charts, geographic overlays, scatter plots & unlimited `custom` layered specs:**
-   - Chart `type` accepts loose names too (`map`, `spike map`, `columns on map`, `bubble map`, `waterfall`, `bridge`, `lollipop`, `dumbbell`, `marimekko`, `mosaic`, `scatter`, `bubble`, `gauge`, `actual vs target`, `slopegraph`, `custom`, `combo`, `ribbon`); unknown names come back with the full list.
-   - `choropleth`, `geoSpike` (vertical columns rising from 0 on top of US/world maps), and `geoBubble` (area-proportional bubbles on maps): put country names, ISO codes, US state names/postal codes, or sales regions (`EMEA`, `APAC`, `LATAM`, `DACH`…) in `xAxisField`. `geography` (`auto`, `world`, `us-states`) is optional.
-   - `waterfall`: ordered bridge steps (`xAxisField`) + signed delta values (`yAxisField`) for GTN, revenue, or MRR bridges.
-   - `lollipop`: ranked stems from 0; add `targetField` or a 2-value `seriesField` to draw a before/after dumbbell gap plot.
-   - `marimekko`: variable-width 100% stacked mosaic (`xAxisField` columns sized by volume, `seriesField` stacked share mix).
-   - `scatter` / `bubble`: numeric `xAxisField` + `yAxisField` + optional `seriesField` color + `sizeField` bubble size (Y starts at 0 by default).
-   - `bullet`: pass `targetField`. `slope`: pass 2-period `seriesField`. `treemap`/`sunburst`: `seriesField` is the parent group.
-   - **Unlimited visuals via `type: "custom"` + `customSpec` (on `configure_chart`)**: combine any `layers: [{ mark: "bar" | "line" | "area" | "point" | "rule" | "rect" | "tick" | "text" | "spike", x?, x2?, y?, y2?, color?, size?, label?, yValue?, xValue?, dashed?, opacity? }]` on shared zero-based scales OR over a `geography` basemap (e.g. combo bar+target line, confidence ribbon + median line, Gantt timeline, custom geo overlays).
+8. **Expressive D3 charts, Small Multiples, Grammar of Graphics & Sandboxed Custom D3:**
+   - Chart `type` accepts loose names too (`map`, `spike map`, `bubble map`, `waterfall`, `lollipop`, `dumbbell`, `marimekko`, `sankey`, `alluvial`, `streamgraph`, `100% area`, `boxplot`, `violin`, `beeswarm`, `bump`, `rank`, `calendar`, `network`, `force`, `scatter`, `bubble`, `bullet`, `slope`, `custom`, `dual axis`, `histogram`, `density`, `combo`, `ribbon`); unknown names return the full list.
+   - **Layout-algorithm D3 types**:
+     - `geoSpike` (columns rising from 0 on US/world maps), `geoBubble` (area bubbles on maps), `choropleth` (shaded regions).
+     - `sankey`: proportional flow ribbons (`xAxisField` source → `seriesField` target, weighted by `yAxisField`; supports multi-stage switching & funnels).
+     - `streamgraph`: 100% stacked share area (`stackMode: "normalize"`, default), stacked volume (`"zero"`), or silhouette stream (`"wiggle"`).
+     - `boxplot`: Tukey quartiles, median, whiskers, outliers & beeswarm points (`yAxisField` raw numeric column, optional `xAxisField` group).
+     - `bump`: brand/payer/rep rank trajectories over time (`xAxisField` period, `yAxisField` metric, `seriesField` entity).
+     - `calendar`: daily calendar heatmap grid (`xAxisField` date, `yAxisField` value) that visibly flags missing feed days.
+     - `network`: force-directed relationship graph (`xAxisField` source ↔ `seriesField` target, optional `yAxisField` weight).
+     - `waterfall` (GTN/MRR bridge), `lollipop` (ranked stems or dumbbell with `targetField` / 2-value `seriesField`), `marimekko` (variable-width 100% mosaic).
+   - **Universal Small Multiples (`facetField` on `configure_chart`)**: add `facetField` to *any* chart (`line`, `bar`, `stackedBar`, `area`, `scatter`, etc.) to split it into a responsive trellis grid with shared zero-based Y-axes.
+   - **Composable Grammar of Graphics (`type: "custom"` + `customSpec`)**:
+     - `layers: [{ mark: "bar" | "line" | "area" | "point" | "rule" | "rect" | "tick" | "text" | "spike", x?, x2?, y?, y2?, color?, size?, label?, yAxis?: "left" | "right", stack?: "zero" | "normalize", transform?: "bin" | "density" | "movingAvg" | "cumulative", bins?, window?, yValue?, yValue2?, xValue?, xValue2?, arrow?, dashed?, opacity? }]`
+     - Supports **dual Y-axes** (e.g. volume `bar` on `left` + share `%` `line` on `right` + `rightYTitle`), **histograms** (`transform: "bin"`), **density curves** (`transform: "density"`), **moving averages**, **shaded target bands**, **connected scatter arrows**, **faceting** (`customSpec.facet`), and **geo basemaps** (`customSpec.geography`).
+   - **Unbounded Sandboxed D3 Escape Hatch (`type: "custom"` + `customSpec: { code: "..." }`)**: for truly bespoke one-off visuals (chord diagrams, custom clinical/org visuals), pass JS code receiving `({ svg, d3, data, width, height, theme })`; it runs offline inside a CSP-locked `<iframe sandbox="allow-scripts">` with zero parent DOM/cookie/network access.
    - D3 charts carry a computed takeaway line ("Takeaway (computed from the data): …"). Quote it rather than restating numbers yourself.
 9. **Respect Free-tier truncation transparency:**
    - If TinyPivot emits an `[AUDIT]` warning on a query (join fan-out, unweighted rate average, partial trailing period, silent NULL drop, or extreme outlier distortion), fix the SQL or report the audited caveat explicitly before answering.

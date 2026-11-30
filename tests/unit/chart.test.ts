@@ -469,5 +469,118 @@ describe('zero-baseline Y-axis default & expressive chart registry', () => {
       type: 'custom',
       options: { customSpec: { layers: [{ mark: 'bar', x: 'm', y: 'rev' }, { mark: 'rule', yValue: 500 }] } },
     })).toBe(true)
+    expect(isChartConfigValid({
+      type: 'custom',
+      options: { customSpec: { code: 'svg.append("circle").attr("r", 10)' } },
+    })).toBe(true)
+  })
+
+  it('shapes sankey, streamgraph, boxplot, bump, calendar, network, and small-multiples configs cleanly', async () => {
+    const {
+      isD3ChartConfig,
+      processChartDataForBoxplot,
+      processChartDataForBump,
+      processChartDataForCalendar,
+      processChartDataForNetwork,
+      processChartDataForSankey,
+      processChartDataForStreamgraph,
+      resolveChartType,
+    } = await import('../../packages/core/src/chart')
+
+    expect(resolveChartType('alluvial')).toBe('sankey')
+    expect(resolveChartType('100% area')).toBe('streamgraph')
+    expect(resolveChartType('beeswarm')).toBe('boxplot')
+    expect(resolveChartType('rank')).toBe('bump')
+    expect(resolveChartType('calendar heatmap')).toBe('calendar')
+    expect(resolveChartType('force graph')).toBe('network')
+    expect(resolveChartType('dual axis')).toBe('custom')
+    expect(isD3ChartConfig({
+      type: 'line',
+      xAxis: { field: 'm', role: 'dimension' },
+      yAxis: { field: 'v', role: 'measure', aggregation: 'sum' },
+      facetField: { field: 'indication', role: 'dimension' },
+    })).toBe(true)
+
+    const sk = processChartDataForSankey([
+      { src: 'Lantus', dst: 'Semglee', pts: 420 },
+      { src: 'Lantus', dst: 'Basaglar', pts: 310 },
+      { src: 'Semglee', dst: 'Retained', pts: 350 },
+      { src: 'Basaglar', dst: 'Retained', pts: 280 },
+    ], {
+      type: 'sankey',
+      xAxis: { field: 'src', role: 'dimension' },
+      seriesField: { field: 'dst', role: 'dimension' },
+      yAxis: { field: 'pts', role: 'measure', aggregation: 'sum' },
+    })
+    expect(sk.stages).toBe(3)
+    expect(sk.nodes.find(n => n.id === 'Lantus')?.stage).toBe(0)
+    expect(sk.nodes.find(n => n.id === 'Retained')?.stage).toBe(2)
+
+    const sg = processChartDataForStreamgraph([
+      { m: '2026-01', seg: 'Orig', v: 70 },
+      { m: '2026-01', seg: 'Bio', v: 30 },
+      { m: '2026-02', seg: 'Orig', v: 60 },
+      { m: '2026-02', seg: 'Bio', v: 40 },
+    ], {
+      type: 'streamgraph',
+      xAxis: { field: 'm', role: 'dimension' },
+      yAxis: { field: 'v', role: 'measure', aggregation: 'sum' },
+      seriesField: { field: 'seg', role: 'dimension' },
+    })
+    expect(sg.mode).toBe('normalize')
+    expect(sg.totals).toEqual([100, 100])
+
+    const bp = processChartDataForBoxplot([
+      { payer: 'CVS', days: 10 },
+      { payer: 'CVS', days: 12 },
+      { payer: 'CVS', days: 14 },
+      { payer: 'CVS', days: 15 },
+      { payer: 'CVS', days: 16 },
+      { payer: 'CVS', days: 65 }, // outlier
+    ], {
+      type: 'boxplot',
+      xAxis: { field: 'payer', role: 'dimension' },
+      yAxis: { field: 'days', role: 'measure', aggregation: 'avg' },
+    })
+    expect(bp.groups).toHaveLength(1)
+    expect(bp.groups[0].median).toBe(14.5)
+    expect(bp.groups[0].outliers).toEqual([65])
+
+    const bump = processChartDataForBump([
+      { q: 'Q1', b: 'A', v: 10 },
+      { q: 'Q1', b: 'B', v: 30 },
+      { q: 'Q2', b: 'A', v: 45 },
+      { q: 'Q2', b: 'B', v: 25 },
+    ], {
+      type: 'bump',
+      xAxis: { field: 'q', role: 'dimension' },
+      yAxis: { field: 'v', role: 'measure', aggregation: 'sum' },
+      seriesField: { field: 'b', role: 'dimension' },
+    })
+    expect(bump.series[0]).toMatchObject({ name: 'A', startRank: 2, endRank: 1, rankGain: 1 })
+
+    const cal = processChartDataForCalendar([
+      { dt: '2026-03-01', rx: 120 },
+      { dt: '2026-03-02', rx: 150 },
+      { dt: '2026-03-05', rx: 95 }, // 2 missing days between Mar 2 and Mar 5
+    ], {
+      type: 'calendar',
+      xAxis: { field: 'dt', role: 'temporal' },
+      yAxis: { field: 'rx', role: 'measure', aggregation: 'sum' },
+    })
+    expect(cal.years).toHaveLength(1)
+    expect(cal.years[0].missingDays).toBe(2)
+
+    const net = processChartDataForNetwork([
+      { a: 'CVS', b: 'Dupixent', w: 50 },
+      { a: 'CVS', b: 'Nemluvio', w: 30 },
+      { a: 'Optum', b: 'Nemluvio', w: 20 },
+    ], {
+      type: 'network',
+      xAxis: { field: 'a', role: 'dimension' },
+      seriesField: { field: 'b', role: 'dimension' },
+      yAxis: { field: 'w', role: 'measure', aggregation: 'sum' },
+    })
+    expect(net.nodes[0]).toMatchObject({ id: 'CVS', degree: 2, weight: 80 })
   })
 })

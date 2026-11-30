@@ -74,17 +74,17 @@ export function buildInstructions({
   warehouses?: Pick<WarehouseConnector, 'id' | 'label' | 'toolName'>[]
 } = {}): string {
   const cards = reprintCards
-    ? 'In a terminal, show the ```text card verbatim with the Studio link only when a chart/pivot was asked for (never in pi or inline views); else give concise findings and the Studio link.'
-    : 'Do not reprint the ```text card: the user sees it in TinyPivot. Reply with the takeaways and the Studio link.'
+    ? 'In terminals, show the ```text card verbatim with the Studio link when a chart/pivot was asked (never in pi/inline views); else give concise findings + Studio link.'
+    : 'Do not reprint the ```text card: the user sees it in TinyPivot. Reply with takeaways and the Studio link.'
   const warehouseLine = warehouses.length > 0 && hasFeature(isPro, 'direct_warehouses')
     ? `For ${warehouses.map(w => `${w.label} (\`${w.toolName}\`)`).join(', ')}: call \`profile(warehouse="${warehouses[0].id}", tables=["<dataset_or_table>"] or query="<keywords>")\` ONCE first (get exact schemas, row counts${hasFeature(isPro, 'profile_relational') ? ', distinct values, date ranges, and NULL/fan-out/currency traps' : ''} — skip INFORMATION_SCHEMA and SELECT * LIMIT probes), then answer in 1 call via \`${warehouses[0].toolName}\` using one self-contained CTE (\`WITH ... AS (...) SELECT ...\`) (supports \`sql\` or \`queries[]\` up to 6 SELECTs) or \`analyze(method, warehouse="${warehouses[0].id}", table="...")\`. Fix any [AUDIT] warnings before answering.`
     : ''
   return [
-    'Show figures via TinyPivot (any ranking, breakdown, comparison, trend, map, chart, pivot) instead of Markdown tables/HTML/SVG/matplotlib, with chartConfig/pivotConfig in one call.',
-    `Use 1 workup CTE via query/query_* with db.schema.table (no LIMIT, no SELECT * on final tables); load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) accept workup sql; history reopens pulls.`,
-    'D3 charts: choropleth, geoSpike, geoBubble, bullet, waterfall, lollipop, marimekko, radialBar, radialArea, treemap, sunburst, slope, custom (customSpec.layers).',
-    'Totals exact. Pre-compute numerator / denominator shares/rates (1 row/point); never sum % or use percentOfTotal for within-period share.',
-    'keepExisting: true only to compare; clear_datasets resets. Pass why (Studio) and ask (verbatim) on loads/queries.',
+    'Use TinyPivot for any ranking, breakdown, comparison, trend, map, chart, or pivot instead of Markdown tables/SVG/matplotlib; pass chartConfig/pivotConfig in one call.',
+    `Use 1 CTE via query/query_* with db.schema.table (no LIMIT); load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) take workup sql; history reopens pulls.`,
+    'D3: choropleth, geoSpike, geoBubble, bullet, waterfall, lollipop, marimekko, sankey, streamgraph, boxplot, bump, calendar, network, radialBar, radialArea, treemap, sunburst, slope, custom (layers/code); facetField splits any chart.',
+    'Totals exact. Pre-compute numerator / denominator shares (1 row/pt); never sum % or use percentOfTotal within-period.',
+    'keepExisting: true only to compare; clear_datasets resets. Pass why + ask on loads/queries.',
     ...(warehouseLine ? [warehouseLine] : []),
     ...(hasFeature(isPro, 'audit_deep') && warehouses.length === 0
       ? ['Skip Read/load_file when analyzing files: pass multiple read-only SELECTs in query.queries[] (exact tables returned) over file paths directly, or call analyze(method, filePath) in 1 call for A/B tests, confounding/regression, cohorts, seasonality/anomalies, or mix-vs-rate. Fix any [AUDIT] or [PRO DATA GUARD] warnings before answering.']
@@ -173,8 +173,10 @@ const chartFieldShape = {
  */
 const chartStyleShape = {
   sizeField: z.string().optional(),
+  facetField: z.string().optional(),
   geography: z.enum(GEOGRAPHY_VALUES).optional(),
   startAtZero: z.boolean().optional(),
+  stackMode: z.enum(['normalize', 'zero', 'wiggle']).optional(),
   customSpec: z.record(z.string(), z.unknown()).optional(),
   annotations: z.boolean().optional(),
   variant: z.enum(['editorial', 'deck']).optional(),
@@ -187,8 +189,10 @@ const loadChartSchema = z.object(chartFieldShape)
 /** Every chart field, for converting either tool's input. */
 type ChartInput = z.infer<typeof loadChartSchema> & {
   sizeField?: string
+  facetField?: string
   geography?: typeof GEOGRAPHY_VALUES[number]
   startAtZero?: boolean
+  stackMode?: 'normalize' | 'zero' | 'wiggle'
   customSpec?: Record<string, unknown>
   annotations?: boolean
   variant?: 'editorial' | 'deck'
@@ -317,6 +321,7 @@ function toCoreChartConfig(input: ChartInput, source?: string): Partial<ChartCon
   // The schema already rejected unknown names, so this always resolves.
   const type = resolveChartType(input.type ?? 'bar') ?? 'bar'
   const aggregation = input.aggregation as ChartAggregation
+  const hasCustomSpec = Boolean(input.customSpec && (Array.isArray(input.customSpec.layers) || typeof input.customSpec.code === 'string'))
   return {
     type,
     xAxis: { field: input.xAxisField, role: type === 'scatter' || type === 'bubble' ? 'measure' : 'dimension' },
@@ -324,6 +329,7 @@ function toCoreChartConfig(input: ChartInput, source?: string): Partial<ChartCon
     seriesField: input.seriesField ? { field: input.seriesField, role: 'dimension' } : undefined,
     sizeField: input.sizeField ? { field: input.sizeField, role: 'measure', aggregation } : undefined,
     targetField: input.targetField ? { field: input.targetField, role: 'measure', aggregation } : undefined,
+    facetField: input.facetField ? { field: input.facetField, role: 'dimension' } : undefined,
     options: {
       title: input.title ?? '',
       showLegend: true,
@@ -332,7 +338,8 @@ function toCoreChartConfig(input: ChartInput, source?: string): Partial<ChartCon
       stacked: type === 'stackedBar',
       ...(input.geography ? { geography: input.geography } : {}),
       ...(input.startAtZero === undefined ? {} : { startAtZero: input.startAtZero }),
-      ...(input.customSpec && Array.isArray(input.customSpec.layers) ? { customSpec: input.customSpec as unknown as CustomD3Spec } : {}),
+      ...(input.stackMode ? { stackMode: input.stackMode } : {}),
+      ...(hasCustomSpec ? { customSpec: input.customSpec as unknown as CustomD3Spec } : {}),
       ...(input.annotations === undefined ? {} : { annotations: input.annotations }),
       ...(source ? { source } : {}),
       ...(input.variant ? { variant: input.variant } : {}),
@@ -572,7 +579,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.12',
+      version: '0.9.13',
     },
     {
       capabilities: {

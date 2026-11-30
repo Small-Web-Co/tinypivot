@@ -36,7 +36,7 @@ import {
   getChartZoneLabels,
   getD3ChartTheme,
   isChartConfigValid,
-  isD3ChartType,
+  isD3ChartConfig,
   processChartData,
   processChartDataForHeatmap,
   processChartDataForPie,
@@ -167,7 +167,7 @@ const selectedChartType = computed(() =>
 // Drop-zone labels and slots come from the chart type registry
 const zoneLabels = computed(() => getChartZoneLabels(chartConfig.value.type))
 const isScatterType = computed(() => chartConfig.value.type === 'scatter' || chartConfig.value.type === 'bubble')
-const isD3Type = computed(() => isD3ChartType(chartConfig.value.type))
+const isD3Type = computed(() => isD3ChartConfig(chartConfig.value))
 
 // X and Y always; then the type's optional grouping and numeric zones
 const dropZones = computed(() => {
