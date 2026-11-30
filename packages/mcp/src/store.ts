@@ -40,8 +40,7 @@ export function loadSavedVisualTheme(): ChartThemePreset | undefined {
   }
 }
 
-/** Saves the theme for every TinyPivot process on the machine. Returns false when the file cannot be written. */
-export function saveVisualThemePreference(theme: ChartThemePreset): boolean {
+function mergePreferences(patch: Record<string, unknown>): boolean {
   try {
     const prefPath = getPreferencesPath()
     fsSync.mkdirSync(path.dirname(prefPath), { recursive: true })
@@ -50,12 +49,33 @@ export function saveVisualThemePreference(theme: ChartThemePreset): boolean {
       existing = JSON.parse(fsSync.readFileSync(prefPath, 'utf8')) as Record<string, unknown>
     }
     catch {}
-    fsSync.writeFileSync(prefPath, `${JSON.stringify({ ...existing, visualTheme: theme }, null, 2)}\n`, 'utf8')
+    fsSync.writeFileSync(prefPath, `${JSON.stringify({ ...existing, ...patch }, null, 2)}\n`, 'utf8')
     return true
   }
   catch {
     return false
   }
+}
+
+/** Saves the theme for every TinyPivot process on the machine. Returns false when the file cannot be written. */
+export function saveVisualThemePreference(theme: ChartThemePreset): boolean {
+  return mergePreferences({ visualTheme: theme })
+}
+
+export function hasPromptedForUpdates(): boolean {
+  try {
+    const raw = fsSync.readFileSync(getPreferencesPath(), 'utf8')
+    const parsed = JSON.parse(raw) as { updatesPrompted?: unknown }
+    return parsed.updatesPrompted === true
+  }
+  catch {
+    return false
+  }
+}
+
+/** Records that this machine has already seen the optional release-updates prompt. Never stores an email. */
+export function markUpdatesPrompted(): boolean {
+  return mergePreferences({ updatesPrompted: true })
 }
 
 export interface SessionSavingsSnapshot {

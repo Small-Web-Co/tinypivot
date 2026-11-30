@@ -6,6 +6,10 @@ import path from 'node:path'
 const DEFAULT_TELEMETRY_URL = 'https://tiny-pivot.com/api/telemetry'
 const PACKAGE_VERSION = '0.9.9'
 
+export function getPackageVersion(): string {
+  return PACKAGE_VERSION
+}
+
 export type TelemetryErrorCode
   = | 'duckdb_init'
     | 'file_not_found'

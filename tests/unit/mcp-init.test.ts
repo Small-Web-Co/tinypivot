@@ -418,3 +418,117 @@ describe('init --license validation and env preservation', () => {
     expect(codexResult?.detail).toContain('add TINYPIVOT_LICENSE_KEY')
   })
 })
+
+describe('init optional release-updates email prompt', () => {
+  let home: string
+
+  beforeEach(async () => {
+    home = await fs.mkdtemp(path.join(os.tmpdir(), 'tinypivot-init-email-'))
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    vi.stubEnv('XDG_CONFIG_HOME', path.join(home, '.config'))
+    vi.stubEnv('APPDATA', path.join(home, 'AppData', 'Roaming'))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+    await fs.rm(home, { recursive: true, force: true })
+  })
+
+  it('prompts once on interactive TTY, subscribes, persists updatesPrompted (not email), and never re-prompts', async () => {
+    const promptLine = vi.fn(async () => 'Dev@Example.COM')
+    const subscribe = vi.fn(async () => ({ ok: true, alreadySubscribed: false }))
+
+    const first = await runInitCommand(['--targets=cursor', '--no-rules'], {
+      isInteractive: () => true,
+      promptLine,
+      subscribe,
+    })
+
+    expect(first?.ok).toBe(true)
+    expect(first?.updates).toEqual({ status: 'subscribed', alreadySubscribed: false })
+    expect(promptLine).toHaveBeenCalledOnce()
+    expect(subscribe).toHaveBeenCalledWith('dev@example.com', 'free')
+
+    const prefsRaw = await fs.readFile(path.join(home, '.config', 'tinypivot', 'preferences.json'), 'utf8')
+    const prefs = JSON.parse(prefsRaw)
+    expect(prefs.updatesPrompted).toBe(true)
+    expect(prefsRaw).not.toContain('dev@example.com')
+
+    // Second interactive run does not prompt again
+    promptLine.mockClear()
+    subscribe.mockClear()
+    const second = await runInitCommand(['--targets=cursor', '--no-rules'], {
+      isInteractive: () => true,
+      promptLine,
+      subscribe,
+    })
+    expect(second?.updates).toBeUndefined()
+    expect(promptLine).not.toHaveBeenCalled()
+    expect(subscribe).not.toHaveBeenCalled()
+  })
+
+  it('skips cleanly on empty Enter and allows one retry on invalid input', async () => {
+    const promptSkip = vi.fn(async () => '')
+    const subscribe = vi.fn(async () => ({ ok: true }))
+
+    const skipped = await runInitCommand(['--targets=cursor', '--no-rules'], {
+      isInteractive: () => true,
+      promptLine: promptSkip,
+      subscribe,
+    })
+    expect(skipped?.updates).toEqual({ status: 'skipped' })
+    expect(subscribe).not.toHaveBeenCalled()
+
+    // Reset preferences to test invalid -> retry flow
+    await fs.rm(path.join(home, '.config', 'tinypivot', 'preferences.json'), { force: true })
+    const promptRetry = vi.fn()
+      .mockResolvedValueOnce('not-an-email')
+      .mockResolvedValueOnce('retry@example.com')
+
+    const retried = await runInitCommand(['--targets=cursor', '--no-rules'], {
+      isInteractive: () => true,
+      promptLine: promptRetry,
+      subscribe,
+    })
+    expect(promptRetry).toHaveBeenCalledTimes(2)
+    expect(subscribe).toHaveBeenCalledWith('retry@example.com', 'free')
+    expect(retried?.updates).toEqual({ status: 'subscribed', alreadySubscribed: undefined })
+  })
+
+  it('skips prompt for --no-email, -y, --json, --dry-run, and non-interactive runs', async () => {
+    const promptLine = vi.fn(async () => 'never@example.com')
+    const subscribe = vi.fn(async () => ({ ok: true }))
+
+    await runInitCommand(['--targets=cursor', '--no-rules', '--no-email'], { isInteractive: () => true, promptLine, subscribe })
+    await runInitCommand(['--targets=cursor', '--no-rules', '-y'], { isInteractive: () => true, promptLine, subscribe })
+    await runInitCommand(['--targets=cursor', '--no-rules', '--json'], { isInteractive: () => true, promptLine, subscribe })
+    await runInitCommand(['--targets=cursor', '--no-rules', '--dry-run'], { isInteractive: () => true, promptLine, subscribe })
+    await runInitCommand(['--targets=cursor', '--no-rules'], { isInteractive: () => false, promptLine, subscribe })
+
+    expect(promptLine).not.toHaveBeenCalled()
+    expect(subscribe).not.toHaveBeenCalled()
+  })
+
+  it('supports --email=<addr>, rejects invalid --email, and does not fail init when offline', async () => {
+    const bad = await runInitCommand(['--targets=cursor', '--email=bogus', '--no-rules', '--json'])
+    expect(bad).toMatchObject({ ok: false, exitCode: 1 })
+    expect(bad?.error).toContain('Invalid email address')
+
+    const subscribeOk = vi.fn(async () => ({ ok: true, alreadySubscribed: true }))
+    const okRes = await runInitCommand(['--targets=cursor', '--email=Alice@Example.com', '--no-rules', '--json'], {
+      subscribe: subscribeOk,
+    })
+    expect(okRes).toMatchObject({ ok: true, exitCode: 0, updates: { status: 'subscribed', alreadySubscribed: true } })
+    expect(subscribeOk).toHaveBeenCalledWith('alice@example.com', 'free')
+
+    const subscribeFail = vi.fn(async () => ({ ok: false }))
+    const offlineRes = await runInitCommand(['--targets=cursor', '--email=offline@example.com', '--no-rules'], {
+      subscribe: subscribeFail,
+    })
+    expect(offlineRes).toMatchObject({ ok: true, exitCode: 0, updates: { status: 'failed' } })
+  })
+})
