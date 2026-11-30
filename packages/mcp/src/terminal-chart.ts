@@ -1,7 +1,7 @@
 import type { ChartConfig, TerminalPalette } from '@smallwebco/tinypivot-core'
 import type { TerminalFormatOptions } from './card.js'
 import type { StoredDataset } from './store.js'
-import { getChartTypeInfo, processChartData, processChartDataForScatter } from '@smallwebco/tinypivot-core'
+import { getChartTypeInfo, inferChartValueFormat, processChartData, processChartDataForScatter } from '@smallwebco/tinypivot-core'
 import { ansiFg, ansiFgBold, BRAILLE_BITS, CARD_DIVIDER, formatCompactNumber, padEndVisual, padStartVisual, renderPreciseBar, renderSpacedBar, resolveTerminalPalette, SERIES_GLYPHS, truncateVisual, visualWidth, wrapInCard } from './card.js'
 
 /**
@@ -62,6 +62,7 @@ function renderBrailleLineBody(
   seriesList: BrailleSeries[],
   filledArea = false,
   nonAdditive = false,
+  valueFormat: 'number' | 'percent' | 'currency' = 'number',
 ): BraillePlot {
   const chartCols = 58
   const chartRows = 8
@@ -148,9 +149,9 @@ function renderBrailleLineBody(
     }
   }
 
-  const topLabel = formatCompactNumber(maxVal)
-  const midLabel = formatCompactNumber(minVal + span / 2)
-  const botLabel = formatCompactNumber(minVal)
+  const topLabel = formatCompactNumber(maxVal, valueFormat)
+  const midLabel = formatCompactNumber(minVal + span / 2, valueFormat)
+  const botLabel = formatCompactNumber(minVal, valueFormat)
   const yWidth = Math.max(visualWidth(topLabel), visualWidth(midLabel), visualWidth(botLabel), 6)
   const midRow = Math.floor(chartRows / 2)
 
@@ -160,8 +161,8 @@ function renderBrailleLineBody(
       const finite = s.values.filter((v): v is number => v !== null && Number.isFinite(v))
       const seriesSum = finite.reduce<number>((acc, v) => acc + v, 0)
       const statLabel = nonAdditive && finite.length > 0
-        ? `avg ${formatCompactNumber(seriesSum / finite.length)}`
-        : formatCompactNumber(seriesSum)
+        ? `avg ${formatCompactNumber(seriesSum / finite.length, valueFormat)}`
+        : formatCompactNumber(seriesSum, valueFormat)
       return `${LINE_SERIES_STYLES[idx]} ${truncateVisual(s.name, 14)} (${statLabel})`
     })
     if (seriesList.length > LINE_SERIES_STYLES.length)
@@ -237,6 +238,7 @@ interface ChartContext {
   processed: ReturnType<typeof processChartData>
   title: string
   nonAdditive: boolean
+  valueFormat: 'number' | 'percent' | 'currency'
   totalsPerCat: number[]
   grandTotal: number
   pal?: TerminalPalette
@@ -246,6 +248,10 @@ interface ChartContext {
   note?: string
   footerLeft: string
   raw?: boolean
+}
+
+function fmt(ctx: ChartContext, val: number): string {
+  return formatCompactNumber(val, ctx.valueFormat)
 }
 
 function paint(ctx: ChartContext, rgb: keyof Omit<TerminalPalette, 'label' | 'series'>, text: string): string {
@@ -268,8 +274,8 @@ function frame(ctx: ChartContext, badge: string, body: string[], kind: string, s
 function totalBadge(ctx: ChartContext): string {
   const avg = ctx.grandTotal / Math.max(1, ctx.totalsPerCat.length)
   return ctx.nonAdditive
-    ? `Avg ${formatCompactNumber(avg)} · ${ctx.processed.categories.length} pts`
-    : `Total ${formatCompactNumber(ctx.grandTotal)}`
+    ? `Avg ${fmt(ctx, avg)} · ${ctx.processed.categories.length} pts`
+    : `Total ${fmt(ctx, ctx.grandTotal)}`
 }
 
 /** One braille plot row with each cell in the colour of the series that drew it. */
@@ -293,11 +299,11 @@ function lineBadge(ctx: ChartContext, series: BrailleSeries[]): string {
     return series.length === 1 && formatTrendDelta(ctx.totalsPerCat) ? `${totalBadge(ctx)} · ${formatTrendDelta(ctx.totalsPerCat)}` : totalBadge(ctx)
   const points = series.flatMap(s => s.values.filter((v): v is number => v !== null))
   if (series.length === 1)
-    return `Avg ${formatCompactNumber(points.reduce((a, b) => a + b, 0) / Math.max(1, points.length))} · ${ctx.processed.categories.length} pts`
-  return `Range ${formatCompactNumber(Math.min(...points))}–${formatCompactNumber(Math.max(...points))} · ${ctx.processed.categories.length} pts`
+    return `Avg ${fmt(ctx, points.reduce((a, b) => a + b, 0) / Math.max(1, points.length))} · ${ctx.processed.categories.length} pts`
+  return `Range ${fmt(ctx, Math.min(...points))}–${fmt(ctx, Math.max(...points))} · ${ctx.processed.categories.length} pts`
 }
 
-function seriesPeaks(series: BrailleSeries[], categories: string[]): string {
+function seriesPeaks(ctx: ChartContext, series: BrailleSeries[], categories: string[]): string {
   const peaks = series.slice(0, 3).map((s) => {
     let best = -1
     s.values.forEach((v, i) => {
@@ -305,7 +311,7 @@ function seriesPeaks(series: BrailleSeries[], categories: string[]): string {
         best = i
     })
     return best >= 0
-      ? `${truncateVisual(s.name, 10)} peak: ${truncateVisual(categories[best], 8)} (${formatCompactNumber(s.values[best]!)})`
+      ? `${truncateVisual(s.name, 10)} peak: ${truncateVisual(categories[best], 8)} (${fmt(ctx, s.values[best]!)})`
       : `${truncateVisual(s.name, 10)}: —`
   })
   return `▲ ${peaks.join('  ·  ')}`
@@ -320,7 +326,7 @@ function lineCard(ctx: ChartContext): string {
     values: s.data.map(val => (val !== null && Number.isFinite(val) ? val : null)),
   }))
   const multi = series.length > 1
-  const plot = renderBrailleLineBody(categories, series, ctx.config.type === 'area', ctx.nonAdditive)
+  const plot = renderBrailleLineBody(categories, series, ctx.config.type === 'area', ctx.nonAdditive, ctx.valueFormat)
   const body = plot.lines.map((row, i) => {
     if (!ctx.pal)
       return row
@@ -331,7 +337,7 @@ function lineCard(ctx: ChartContext): string {
       return row.split('   ').map((item, s) => paintSeries(ctx, s, item)).join('   ')
     return paint(ctx, row.includes('└') ? 'border' : 'muted', row)
   })
-  const stats = multi ? seriesPeaks(series, categories) : ctx.statsLine
+  const stats = multi ? seriesPeaks(ctx, series, categories) : ctx.statsLine
   return frame(ctx, lineBadge(ctx, series), body, ctx.config.type === 'area' ? 'Area' : 'Line', stats)
 }
 
@@ -340,7 +346,7 @@ const BAR_WIDTH = 34
 
 function barRow(ctx: ChartContext, label: string, labelWidth: number, bar: string, barPlainWidth: number, value: number, valWidth: number, pct?: number): string {
   const labelText = paint(ctx, 'text', padEndVisual(truncateVisual(label, labelWidth), labelWidth))
-  const valueText = padStartVisual(formatCompactNumber(value), valWidth)
+  const valueText = padStartVisual(fmt(ctx, value), valWidth)
   const pctText = pct === undefined ? '' : `  ${paint(ctx, 'muted', `${pct.toFixed(1).padStart(5)}%`)}`
   return `${labelText} ${paint(ctx, 'border', '│')} ${bar}${' '.repeat(Math.max(0, BAR_WIDTH - barPlainWidth))} ${ctx.pal ? ansiFgBold(ctx.pal.text, valueText) : valueText}${pctText}`
 }
@@ -366,7 +372,7 @@ function stackedCard(ctx: ChartContext): string {
   }))
   const maxVal = Math.max(...entries.map(e => Math.abs(e.total)), 1)
   const labelWidth = Math.min(20, Math.max(...entries.map(e => visualWidth(e.label)), 6))
-  const valWidth = Math.max(...entries.map(e => visualWidth(formatCompactNumber(e.total))), 5)
+  const valWidth = Math.max(...entries.map(e => visualWidth(fmt(ctx, e.total))), 5)
   const body = [seriesLegend(ctx), '']
   for (const entry of entries) {
     const width = entry.total === 0 ? 0 : Math.max(1, Math.round((Math.abs(entry.total) / maxVal) * BAR_WIDTH))
@@ -397,11 +403,11 @@ function groupedStats(ctx: ChartContext, bars: Array<{ label: string, value: num
   const low = bars.reduce((worst, bar) => (bar.value < worst.value ? bar : worst), bars[0])
   const avg = values.reduce((sum, v) => sum + v, 0) / Math.max(1, values.length)
   const badge = ctx.nonAdditive
-    ? `Range ${formatCompactNumber(Math.min(...values))}–${formatCompactNumber(Math.max(...values))} · ${bars.length} bars`
-    : `Total ${formatCompactNumber(ctx.grandTotal)}`
-  const stats = `▲ Peak: ${truncateVisual(peak.label, 20)} (${formatCompactNumber(peak.value)})`
-    + `  ·  ▼ Low: ${truncateVisual(low.label, 20)} (${formatCompactNumber(low.value)})`
-    + `  ·  ◆ Avg: ${formatCompactNumber(avg)}`
+    ? `Range ${fmt(ctx, Math.min(...values))}–${fmt(ctx, Math.max(...values))} · ${bars.length} bars`
+    : `Total ${fmt(ctx, ctx.grandTotal)}`
+  const stats = `▲ Peak: ${truncateVisual(peak.label, 20)} (${fmt(ctx, peak.value)})`
+    + `  ·  ▼ Low: ${truncateVisual(low.label, 20)} (${fmt(ctx, low.value)})`
+    + `  ·  ◆ Avg: ${fmt(ctx, avg)}`
   return { badge, stats }
 }
 
@@ -414,7 +420,7 @@ function groupedCard(ctx: ChartContext): string {
   const bars = categories.flatMap((cat, idx) => series.map(s => ({ label: `${cat} · ${s.name}`, value: Number(s.data[idx]) || 0 })))
   const maxVal = Math.max(...bars.map(bar => Math.abs(bar.value)), 1)
   const labelWidth = Math.min(18, Math.max(...series.map(s => visualWidth(s.name)), 6))
-  const valWidth = Math.max(...bars.map(bar => visualWidth(formatCompactNumber(bar.value))), 5)
+  const valWidth = Math.max(...bars.map(bar => visualWidth(fmt(ctx, bar.value))), 5)
   const body = [seriesLegend(ctx), '']
   categories.forEach((cat, idx) => {
     body.push(paint(ctx, 'text', truncateVisual(String(cat), 40)))
@@ -434,7 +440,7 @@ function barCard(ctx: ChartContext): string {
   const entries = ctx.processed.categories.slice(0, MAX_BAR_ENTRIES).map((cat, idx) => ({ label: String(cat), total: ctx.totalsPerCat[idx] }))
   const maxVal = Math.max(...entries.map(e => Math.abs(e.total)), 1)
   const labelWidth = Math.min(20, Math.max(...entries.map(e => visualWidth(e.label)), 6))
-  const valWidth = Math.max(...entries.map(e => visualWidth(formatCompactNumber(e.total))), 5)
+  const valWidth = Math.max(...entries.map(e => visualWidth(fmt(ctx, e.total))), 5)
   const body = entries.map((entry) => {
     const plain = renderSpacedBar(Math.abs(entry.total) / maxVal, BAR_WIDTH)
     const pct = !ctx.nonAdditive && ctx.grandTotal > 0 ? (entry.total / ctx.grandTotal) * 100 : undefined
@@ -457,14 +463,14 @@ function shareCard(ctx: ChartContext): string {
     shown.push({ label: `Other (${slices.length - MAX_SHARE_SLICES})`, value: rest })
   const total = shown.reduce((sum, s) => sum + s.value, 0) || 1
   const labelWidth = Math.min(20, Math.max(...shown.map(s => visualWidth(s.label)), 6))
-  const valWidth = Math.max(...shown.map(s => visualWidth(formatCompactNumber(s.value))), 5)
+  const valWidth = Math.max(...shown.map(s => visualWidth(fmt(ctx, s.value))), 5)
   const body = shown.map((slice, i) => {
     const plain = renderSpacedBar(slice.value / total, BAR_WIDTH)
     return barRow(ctx, slice.label, labelWidth, paintSeries(ctx, i, plain), visualWidth(plain), slice.value, valWidth, (slice.value / total) * 100)
   })
   const top = shown[0]
   const stats = `● Largest: ${truncateVisual(top.label, 16)} (${((top.value / total) * 100).toFixed(1)}%)  ·  ${slices.length} slices`
-  return frame(ctx, `Total ${formatCompactNumber(total)}`, body, ctx.config.type === 'donut' ? 'Donut' : 'Pie', stats)
+  return frame(ctx, `Total ${fmt(ctx, total)}`, body, ctx.config.type === 'donut' ? 'Donut' : 'Pie', stats)
 }
 
 const HEAT_SHADES = ['·', '░', '▒', '▓', '█']
@@ -489,7 +495,7 @@ function heatmapCard(ctx: ChartContext): string {
     })
     body.push(`${paint(ctx, 'text', padEndVisual(truncateVisual(row, labelWidth), labelWidth))} ${cells.join('')}`)
   })
-  body.push('', paint(ctx, 'muted', `· low ${formatCompactNumber(min)}   █ high ${formatCompactNumber(min + span)}`))
+  body.push('', paint(ctx, 'muted', `· low ${fmt(ctx, min)}   █ high ${fmt(ctx, min + span)}`))
   return frame(ctx, totalBadge(ctx), body, 'Heatmap')
 }
 
@@ -513,19 +519,20 @@ function scatterCard(ctx: ChartContext): string | null {
     grid[r][c] |= BRAILLE_BITS[py % 4][px % 2]
     owners[r][c] = p.series
   }
-  const yWidth = Math.max(visualWidth(formatCompactNumber(yMax)), visualWidth(formatCompactNumber(yMin)), 6)
+  const yWidth = Math.max(visualWidth(fmt(ctx, yMax)), visualWidth(fmt(ctx, yMin)), 6)
   const multi = data.series.length > 1
   const body = multi ? [data.series.slice(0, 4).map((s, i) => paintSeries(ctx, i, `● ${truncateVisual(s.name, 14)}`)).join('   '), ''] : []
   grid.forEach((cells, r) => {
-    const tick = r === 0 ? formatCompactNumber(yMax) : r === rows - 1 ? formatCompactNumber(yMin) : ''
+    const tick = r === 0 ? fmt(ctx, yMax) : r === rows - 1 ? fmt(ctx, yMin) : ''
     const row = `${padStartVisual(tick, yWidth)} ┤${cells.map(mask => String.fromCharCode(0x2800 + mask)).join('')}`
     body.push(ctx.pal ? paintPlotRow(ctx, row, owners[r], multi) : row)
   })
   body.push(paint(ctx, 'border', `${' '.repeat(yWidth)} └${'─'.repeat(cols)}`))
-  const xMinLabel = formatCompactNumber(xMin)
-  const xMaxLabel = formatCompactNumber(xMax)
+  const xFmt = inferChartValueFormat(ctx.config.xAxis?.field)
+  const xMinLabel = formatCompactNumber(xMin, xFmt)
+  const xMaxLabel = formatCompactNumber(xMax, xFmt)
   body.push(paint(ctx, 'muted', `${' '.repeat(yWidth + 2)}${xMinLabel}${' '.repeat(Math.max(1, cols - visualWidth(xMinLabel) - visualWidth(xMaxLabel)))}${xMaxLabel}`))
-  const stats = `${points.length.toLocaleString()} points  ·  ${ctx.config.xAxis?.field} ${formatCompactNumber(xMin)}–${formatCompactNumber(xMax)}  ·  ${ctx.config.yAxis?.field} ${formatCompactNumber(yMin)}–${formatCompactNumber(yMax)}`
+  const stats = `${points.length.toLocaleString()} points  ·  ${ctx.config.xAxis?.field} ${xMinLabel}–${xMaxLabel}  ·  ${ctx.config.yAxis?.field} ${fmt(ctx, yMin)}–${fmt(ctx, yMax)}`
   return frame(ctx, `${points.length.toLocaleString()} pts`, body, ctx.config.type === 'bubble' ? 'Bubble' : 'Scatter', stats)
 }
 
@@ -589,19 +596,21 @@ export function formatTerminalChart(
   })
   const pal = resolveTerminalPalette(options.colorTheme)
   const live = options.companionUrl ? `↗ Live: ${options.companionUrl}` : null
+  const valueFormat = chartConfig.options?.valueFormat ?? inferChartValueFormat(chartConfig.yAxis.field, chartConfig.options?.title)
   const ctx: ChartContext = {
     dataset,
     config,
     processed,
     title: chartConfig.options?.title || `${dataset.name} · ${chartConfig.yAxis.field} by ${chartConfig.xAxis.field}`,
     nonAdditive: isNonAdditiveMeasure(chartConfig.yAxis.field, chartConfig.yAxis.aggregation),
+    valueFormat,
     totalsPerCat,
     grandTotal,
     pal,
     liveRow: live && pal ? ansiFg(pal.accent, live) : live,
-    statsLine: `▲ Peak: ${truncateVisual(String(processed.categories[peak]), 14)} (${formatCompactNumber(totalsPerCat[peak])})`
-      + `  ·  ▼ Low: ${truncateVisual(String(processed.categories[low]), 14)} (${formatCompactNumber(totalsPerCat[low])})`
-      + `  ·  ◆ Avg: ${formatCompactNumber(grandTotal / totalsPerCat.length)}`,
+    statsLine: `▲ Peak: ${truncateVisual(String(processed.categories[peak]), 14)} (${formatCompactNumber(totalsPerCat[peak], valueFormat)})`
+      + `  ·  ▼ Low: ${truncateVisual(String(processed.categories[low]), 14)} (${formatCompactNumber(totalsPerCat[low], valueFormat)})`
+      + `  ·  ◆ Avg: ${formatCompactNumber(grandTotal / totalsPerCat.length, valueFormat)}`,
     note: fallback?.note,
     footerLeft: options.showBranding !== false ? 'tiny-pivot.com' : '',
     raw: options.raw,

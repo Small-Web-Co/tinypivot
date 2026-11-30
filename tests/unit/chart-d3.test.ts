@@ -23,6 +23,7 @@ import {
   getD3ChartTheme,
   getEffectiveChartOptions,
   HIERARCHY_MAX_LEAVES,
+  inferChartValueFormat,
   isChartConfigValid,
   isExtendedTheme,
   matchRegion,
@@ -475,9 +476,23 @@ describe('house style', () => {
   })
 
   it('formats compact values with currency, percent and sign', () => {
+    expect(formatCompactChartValue(4_240_000_000, 'currency')).toBe('$4.24B')
+    expect(formatCompactChartValue(1_000_000_000, 'currency')).toBe('$1B')
+    expect(formatChartValue(4_240_000_000, 'currency')).toBe('$4.24B')
     expect(formatCompactChartValue(1_250_000, 'currency')).toBe('$1.3M')
     expect(formatCompactChartValue(-4200, 'currency')).toBe('-$4.2K')
     expect(formatCompactChartValue(12.5, 'percent')).toBe('12.5%')
+  })
+
+  it('infers currency, percent, and count formats automatically from field names and titles', () => {
+    expect(inferChartValueFormat('NET_SALES')).toBe('currency')
+    expect(inferChartValueFormat('gross_revenue_usd')).toBe('currency')
+    expect(inferChartValueFormat('gtn_rebate_dollars')).toBe('currency')
+    expect(inferChartValueFormat('GROSS_MARGIN_PCT')).toBe('percent')
+    expect(inferChartValueFormat('trx_share')).toBe('percent')
+    expect(inferChartValueFormat('RX_UNITS')).toBe('number')
+    expect(inferChartValueFormat('patient_count')).toBe('number')
+    expect(inferChartValueFormat('amount', 'Quarterly Revenue ($)')).toBe('currency')
   })
 
   it('gives every theme muted context colours between surface and ink', () => {

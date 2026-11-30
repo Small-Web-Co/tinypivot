@@ -78,12 +78,112 @@ export function markUpdatesPrompted(): boolean {
   return mergePreferences({ updatesPrompted: true })
 }
 
+export function getSavingsPath(): string {
+  const base = process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), '.config')
+  return path.join(base, 'tinypivot', 'savings.json')
+}
+
+export function loadSavedModel(): string | undefined {
+  try {
+    const raw = fsSync.readFileSync(getPreferencesPath(), 'utf8')
+    const parsed = JSON.parse(raw) as { model?: string }
+    return typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
+export function saveModelPreference(modelId: string): boolean {
+  if (process.env.VITEST)
+    return false
+  return mergePreferences({ model: modelId })
+}
+
+export interface ModelSavingsSummary {
+  name: string
+  tokensSaved: number
+  usdSaved: number
+  turns: number
+}
+
+export interface LifetimeSavingsSnapshot {
+  since: string
+  turns: number
+  localActions: number
+  rowsAnalyzed: number
+  tokensSaved: number
+  usdSaved: number
+  byModel: Record<string, ModelSavingsSummary>
+}
+
+function emptyLifetimeSavings(): LifetimeSavingsSnapshot {
+  return {
+    since: new Date().toISOString(),
+    turns: 0,
+    localActions: 0,
+    rowsAnalyzed: 0,
+    tokensSaved: 0,
+    usdSaved: 0,
+    byModel: {},
+  }
+}
+
+export function loadLifetimeSavings(filePath = getSavingsPath()): LifetimeSavingsSnapshot {
+  try {
+    const raw = fsSync.readFileSync(filePath, 'utf8')
+    const parsed = JSON.parse(raw) as Partial<LifetimeSavingsSnapshot>
+    return {
+      since: typeof parsed.since === 'string' ? parsed.since : new Date().toISOString(),
+      turns: typeof parsed.turns === 'number' && Number.isFinite(parsed.turns) ? parsed.turns : 0,
+      localActions: typeof parsed.localActions === 'number' && Number.isFinite(parsed.localActions) ? parsed.localActions : 0,
+      rowsAnalyzed: typeof parsed.rowsAnalyzed === 'number' && Number.isFinite(parsed.rowsAnalyzed) ? parsed.rowsAnalyzed : 0,
+      tokensSaved: typeof parsed.tokensSaved === 'number' && Number.isFinite(parsed.tokensSaved) ? parsed.tokensSaved : 0,
+      usdSaved: typeof parsed.usdSaved === 'number' && Number.isFinite(parsed.usdSaved) ? parsed.usdSaved : 0,
+      byModel: parsed.byModel && typeof parsed.byModel === 'object' ? parsed.byModel : {},
+    }
+  }
+  catch {
+    return emptyLifetimeSavings()
+  }
+}
+
+function saveLifetimeSavings(snapshot: LifetimeSavingsSnapshot, filePath: string): void {
+  try {
+    fsSync.mkdirSync(path.dirname(filePath), { recursive: true })
+    fsSync.writeFileSync(filePath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8')
+  }
+  catch {
+    // Best-effort local persistence
+  }
+}
+
 export interface SessionSavingsSnapshot {
   model: ModelPricing
   turns: number
   localActions: number
   tokensSaved: number
   usdSaved: number
+  lifetime: LifetimeSavingsSnapshot
+}
+
+export function formatSavingsReport(savings: SessionSavingsSnapshot): string {
+  const fmtTok = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n)}`
+  const fmtUsd = (u: number) => u < 0.01 ? `$${u.toFixed(4)}` : u < 10 ? `$${u.toFixed(2)}` : `$${Math.round(u).toLocaleString('en-US')}`
+  const lt = savings.lifetime
+  const lines = [
+    `## TinyPivot Token & Cost Savings (${savings.model.name} @ $${savings.model.ratePerMillion.toFixed(2)}/1M in)`,
+    `- **This session**: ~${fmtTok(savings.tokensSaved)} tokens saved (${fmtUsd(savings.usdSaved)}) across ${savings.turns} turn${savings.turns === 1 ? '' : 's'}${savings.localActions > 0 ? ` + ${savings.localActions} local 0-token explore${savings.localActions === 1 ? '' : 's'}` : ''}.`,
+    `- **All-time (since ${lt.since.slice(0, 10)})**: ~${fmtTok(lt.tokensSaved)} tokens saved (${fmtUsd(lt.usdSaved)}) across ${lt.turns.toLocaleString('en-US')} turns, ${lt.localActions.toLocaleString('en-US')} local explores, and ${lt.rowsAnalyzed.toLocaleString('en-US')} rows analyzed.`,
+  ]
+  const models = Object.values(lt.byModel).sort((a, b) => b.tokensSaved - a.tokensSaved).slice(0, 6)
+  if (models.length > 0) {
+    lines.push(
+      `- **By model**: ${models.map(m => `${m.name}: ~${fmtTok(m.tokensSaved)} tok (${fmtUsd(m.usdSaved)})`).join(' · ')}`,
+    )
+  }
+  lines.push('_Conservative estimate: compares bypassing raw dataset rows vs. TinyPivot\'s ~150-token schema summary + local 0-token Studio clicks._')
+  return lines.join('\n')
 }
 
 export interface ColumnSummary {
@@ -768,17 +868,32 @@ export class DatasetStore {
   private sessionDatasetIds = new Map<string, string[]>()
   private sessionActiveId = new Map<string, string>()
   private activeId: string | null = null
-  private activeModel: ModelPricing = resolveModelPricing(process.env.TINYPIVOT_LLM_MODEL)
+  private activeModel: ModelPricing = resolveModelPricing(
+    process.env.TINYPIVOT_LLM_MODEL
+    ?? process.env.TINYPIVOT_MODEL
+    ?? process.env.ANTHROPIC_MODEL
+    ?? process.env.OPENAI_MODEL
+    ?? process.env.GEMINI_MODEL
+    ?? process.env.PI_MODEL
+    ?? (process.env.VITEST ? undefined : loadSavedModel()),
+  )
+
   /** TINYPIVOT_THEME pins this process's theme until the user picks one; otherwise the saved preference rules. */
   private pinnedTheme: ChartThemePreset | undefined = process.env.TINYPIVOT_THEME ? parseVisualTheme(process.env.TINYPIVOT_THEME) : undefined
 
   private sessionTurns = 0
   private sessionLocalActions = 0
   private sessionTokensSaved = 0
+  private readonly savingsPath: string | null
+  private lifetimeCache: LifetimeSavingsSnapshot
   private maxRowsPerDataset: number
 
-  constructor(options: { maxRowsPerDataset?: number } = {}) {
+  constructor(options: { maxRowsPerDataset?: number, savingsPath?: string | null } = {}) {
     this.maxRowsPerDataset = options.maxRowsPerDataset ?? Number.POSITIVE_INFINITY
+    this.savingsPath = options.savingsPath !== undefined
+      ? options.savingsPath
+      : (process.env.VITEST ? null : getSavingsPath())
+    this.lifetimeCache = this.savingsPath ? loadLifetimeSavings(this.savingsPath) : emptyLifetimeSavings()
     this.register({
       id: SAMPLE_DATASET_ID,
       name: 'Sample SaaS Sales (2026)',
@@ -1129,16 +1244,41 @@ export class DatasetStore {
   setActiveModel(modelInput?: string, customRatePerMillion?: number): ModelPricing {
     if (modelInput || customRatePerMillion !== undefined) {
       this.activeModel = resolveModelPricing(modelInput ?? this.activeModel.name, customRatePerMillion)
+      saveModelPreference(this.activeModel.id)
     }
     return this.activeModel
   }
 
-  recordTurnSavings(tokensSaved: number, modelInput?: string): SessionSavingsSnapshot {
+  private bumpLifetime(delta: { turns?: number, localActions?: number, rows?: number, tokensSaved: number }): void {
+    const lt = this.savingsPath ? loadLifetimeSavings(this.savingsPath) : this.lifetimeCache
+    const model = this.activeModel ?? DEFAULT_MODEL_PRICING
+    const addedTokens = Math.max(0, Math.round(delta.tokensSaved))
+    const addedUsd = tokensToUsd(addedTokens, model.ratePerMillion)
+    lt.turns += delta.turns ?? 0
+    lt.localActions += delta.localActions ?? 0
+    lt.rowsAnalyzed += Math.max(0, Math.round(delta.rows ?? 0))
+    lt.tokensSaved += addedTokens
+    lt.usdSaved = Number((lt.usdSaved + addedUsd).toFixed(6))
+    const bucket = lt.byModel[model.id] ?? { name: model.name, tokensSaved: 0, usdSaved: 0, turns: 0 }
+    bucket.name = model.name
+    bucket.tokensSaved += addedTokens
+    bucket.usdSaved = Number((bucket.usdSaved + addedUsd).toFixed(6))
+    bucket.turns += delta.turns ?? 0
+    lt.byModel[model.id] = bucket
+    this.lifetimeCache = lt
+    if (this.savingsPath)
+      saveLifetimeSavings(lt, this.savingsPath)
+  }
+
+  recordTurnSavings(tokensSaved: number, modelInput?: string, rowsAnalyzed = 0): SessionSavingsSnapshot {
     if (modelInput) {
       this.activeModel = resolveModelPricing(modelInput)
+      saveModelPreference(this.activeModel.id)
     }
+    const added = Math.max(0, Math.round(tokensSaved))
     this.sessionTurns++
-    this.sessionTokensSaved += Math.max(0, Math.round(tokensSaved))
+    this.sessionTokensSaved += added
+    this.bumpLifetime({ turns: 1, rows: rowsAnalyzed, tokensSaved: added })
     return this.getSessionSavings()
   }
 
@@ -1148,6 +1288,7 @@ export class DatasetStore {
     const addedTokens = ds ? Math.round(ds.estimatedDatasetTokens * 0.1) + 2500 : 0
     this.sessionLocalActions++
     this.sessionTokensSaved += addedTokens
+    this.bumpLifetime({ localActions: 1, tokensSaved: addedTokens })
     return {
       addedTokens,
       session: this.getSessionSavings(),
@@ -1156,12 +1297,14 @@ export class DatasetStore {
 
   getSessionSavings(): SessionSavingsSnapshot {
     const model = this.activeModel ?? DEFAULT_MODEL_PRICING
+    const lifetime = this.savingsPath ? loadLifetimeSavings(this.savingsPath) : this.lifetimeCache
     return {
       model,
       turns: this.sessionTurns,
       localActions: this.sessionLocalActions,
       tokensSaved: this.sessionTokensSaved,
       usdSaved: tokensToUsd(this.sessionTokensSaved, model.ratePerMillion),
+      lifetime,
     }
   }
 }

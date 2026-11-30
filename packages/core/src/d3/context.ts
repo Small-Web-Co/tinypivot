@@ -7,7 +7,7 @@ import type { D3ChartTheme } from '../chart/d3-theme'
 import type { ChartStory } from '../chart/story'
 import type { ChartPatternStyle } from '../theme'
 import type { ChartConfig } from '../types'
-import { formatChartValue, formatCompactChartValue, mixColor } from '../chart/d3-theme'
+import { formatChartValue, formatCompactChartValue, inferChartValueFormat, mixColor } from '../chart/d3-theme'
 import { formatFieldLabel } from '../chart/index'
 import { commonLabelPrefix } from '../chart/story'
 
@@ -289,15 +289,20 @@ export function bindTooltip<D>(
     })
 }
 
-/** A tight label value in the chart's format: "$1.2M", "34K", "12.5%". */
+/** Effective value format: explicit `options.valueFormat` or inferred from Y column/title. */
+export function resolvedValueFormat(config: ChartConfig): 'number' | 'percent' | 'currency' {
+  return config.options?.valueFormat ?? inferChartValueFormat(config.yAxis?.field, config.options?.title)
+}
+
+/** A tight label value in the chart's format: "$4.24B", "$1.3M", "34K", "12.5%". */
 export function compact(ctx: DrawContext, value: number): string {
-  return formatCompactChartValue(value, ctx.config.options?.valueFormat)
+  return formatCompactChartValue(value, resolvedValueFormat(ctx.config))
 }
 
 /** A value formatted with the chart's number format options. */
 export function formatValue(ctx: DrawContext, value: number): string {
   const options = ctx.config.options ?? {}
-  return formatChartValue(value, options.valueFormat, options.decimals)
+  return formatChartValue(value, resolvedValueFormat(ctx.config), options.decimals)
 }
 
 /** Measure label for tooltips: "Revenue (sum)". */

@@ -109,6 +109,35 @@ describe('parseTelemetryRecord', () => {
       client: 'claude,cursor',
       feature: 'postgres,bigquery',
     })
+
+    const localEv = parseTelemetryRecord(
+      {
+        event: 'local_action',
+        tier: 'pro',
+        model: 'claude-opus-5.5',
+        tokensSaved: 18_420.4,
+        usdSaved: 0.0736816,
+        outcome: 'ok',
+      },
+      'US',
+      fixedNow,
+    )
+    expect(localEv).toMatchObject({
+      event: 'local_action',
+      tier: 'pro',
+      model: 'claude-opus-5.5',
+      tokensSaved: 18420,
+      usdSaved: 0.073682,
+      outcome: 'ok',
+    })
+
+    const bounded = parseTelemetryRecord(
+      { event: 'tool_call', tier: 'free', tokensSaved: -5, usdSaved: 999_999 },
+      undefined,
+      fixedNow,
+    )
+    expect(bounded?.tokensSaved).toBeUndefined()
+    expect(bounded?.usdSaved).toBe(10_000)
   })
 
   it('rejects unknown events and defaults unknown tier / drops unknown bucket', () => {

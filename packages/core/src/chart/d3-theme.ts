@@ -116,6 +116,35 @@ export function getD3ChartTheme(look: ChartLook, preset: ChartThemePreset, color
   }
 }
 
+const PERCENT_FIELD_RE = /%|(?:^|[\s_-])(?:pct|percent|percentage|share|rate|ratio|margin|growth|yoy|mom|qoq|ctr|cvr|roi|retention|churn|conversion|attainment|penetration)(?:$|[\s_-])/i
+const CURRENCY_FIELD_RE = /\$|(?:^|[\s_-])(?:rev|revenue|sales|net[\s_-]?sales|gross[\s_-]?sales|gtn|mrr|arr|gmv|spend|cost|costs|price|amount|amt|usd|dollar|dollars|rebate|rebates|discount|discounts|profit|ebitda|income|expense|expenses|budget|payout|charge|charges|fee|fees|billing|invoice|invoices|ltv|cac|arpu|acv|tcv|bookings|payroll|salary|wage|wages|wac|asp|net[\s_-]?rev|gross[\s_-]?rev|net[\s_-]?amt|gross[\s_-]?amt|gross[\s_-]?to[\s_-]?net)(?:$|[\s_-])/i
+const COUNT_EXCLUSION_RE = /(?:^|[\s_-])(?:count|cnt|num|number|qty|quantity|units|packs|claims|patients|rx|scripts|orders|users|customers|rows|items|volume|trx|nrx)(?:$|[\s_-])/i
+
+/**
+ * Infers `'currency'`, `'percent'`, or `'number'` from a chart's Y-axis column name (or title)
+ * when `options.valueFormat` is not explicitly set.
+ */
+export function inferChartValueFormat(fieldName?: string, title?: string): 'number' | 'percent' | 'currency' {
+  const field = fieldName?.trim() ?? ''
+  const cleanField = field.replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+  if (cleanField) {
+    if (PERCENT_FIELD_RE.test(cleanField) && !CURRENCY_FIELD_RE.test(cleanField))
+      return 'percent'
+    if (CURRENCY_FIELD_RE.test(cleanField))
+      return 'currency'
+    if (COUNT_EXCLUSION_RE.test(cleanField))
+      return 'number'
+  }
+  const cleanTitle = title?.trim() ?? ''
+  if (cleanTitle) {
+    if (/%|\bpercent|\bshare\b|\brate\b/i.test(cleanTitle) && !/\$|\busd\b|\brevenue\b|\bsales\b/i.test(cleanTitle))
+      return 'percent'
+    if (/\$|\busd\b|\bdollars?\b|\brevenue\b|\bnet sales\b|\bgross sales\b|\bspend\b|\bprofit\b|\bmrr\b|\barr\b/i.test(cleanTitle))
+      return 'currency'
+  }
+  return 'number'
+}
+
 /** Format a chart value the same way in every renderer. */
 export function formatChartValue(val: unknown, format?: 'number' | 'percent' | 'currency', decimals?: number): string {
   if (val === null || val === undefined)
@@ -124,27 +153,33 @@ export function formatChartValue(val: unknown, format?: 'number' | 'percent' | '
     return String(val)
   if (Number.isNaN(val))
     return ''
+  if (decimals === undefined && format !== 'percent' && Math.abs(val) >= 1_000_000)
+    return formatCompactChartValue(val, format)
   const dec = decimals ?? 0
   if (format === 'percent')
     return `${val.toFixed(dec)}%`
-  if (format === 'currency')
-    return `$${val.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })}`
+  if (format === 'currency') {
+    const sign = val < 0 ? '-' : ''
+    return `${sign}$${Math.abs(val).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })}`
+  }
   if (Math.abs(val) >= 1000)
     return val.toLocaleString(undefined, { maximumFractionDigits: dec })
   return val.toFixed(dec)
 }
 
 /**
- * Compact value for tight labels: 1.2M, 34K, 950. Honours the chart's value
- * format so a deck reads "$1.2M" or "12.5%" everywhere, not just in tooltips.
+ * Compact value for tight labels: $4.24B, $1.3M, 34K, 950. Honours the chart's value
+ * format so a deck reads "$4.24B" or "12.5%" everywhere, not just in tooltips.
  */
 export function formatCompactChartValue(val: number, format?: 'number' | 'percent' | 'currency'): string {
   if (format === 'percent')
     return `${Number.isInteger(val) ? val : val.toFixed(1)}%`
   const abs = Math.abs(val)
   let text: string
-  if (abs >= 1e9)
-    text = `${(abs / 1e9).toFixed(1)}B`
+  if (abs >= 1e12)
+    text = `${Number((abs / 1e12).toFixed(2))}T`
+  else if (abs >= 1e9)
+    text = `${Number((abs / 1e9).toFixed(abs >= 100e9 ? 1 : 2))}B`
   else if (abs >= 1e6)
     text = `${(abs / 1e6).toFixed(1)}M`
   else if (abs >= 1e3)

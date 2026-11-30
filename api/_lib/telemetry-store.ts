@@ -14,6 +14,7 @@ const ALLOWED_EVENTS = new Set([
   'gate_hit',
   'init',
   'studio_open',
+  'local_action',
 ] as const)
 
 const ALLOWED_TIERS = new Set(['free', 'pro'] as const)
@@ -34,7 +35,7 @@ const ALLOWED_ERROR_CODES = new Set([
   'unknown',
 ] as const)
 
-export type TelemetryEventName = 'server_start' | 'tool_call' | 'gate_hit' | 'init' | 'studio_open'
+export type TelemetryEventName = 'server_start' | 'tool_call' | 'gate_hit' | 'init' | 'studio_open' | 'local_action'
 export type TelemetryTier = 'free' | 'pro'
 export type TelemetryRowBucket = '<100' | '100-1k' | '1k-2.5k' | '2.5k-10k' | '10k+'
 export type TelemetryOutcome = 'ok' | 'error'
@@ -62,6 +63,9 @@ export interface TelemetryRecord {
   outcome?: TelemetryOutcome
   errorCode?: TelemetryErrorCode
   feature?: string
+  model?: string
+  tokensSaved?: number
+  usdSaved?: number
   version?: string
   os?: string
   anonId?: string
@@ -90,6 +94,9 @@ export const TELEMETRY_SCHEMA_STATEMENTS = [
   `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS outcome TEXT`,
   `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS error_code TEXT`,
   `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS feature TEXT`,
+  `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS model TEXT`,
+  `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS tokens_saved BIGINT`,
+  `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS usd_saved DOUBLE PRECISION`,
   `CREATE INDEX IF NOT EXISTS idx_telemetry_events_ts ON telemetry_events (ts DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_telemetry_events_anon_ts ON telemetry_events (anon_id, ts DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_telemetry_events_event_ts ON telemetry_events (event, ts DESC)`,
@@ -131,6 +138,14 @@ export function parseTelemetryRecord(
     ? body.errorCode as TelemetryErrorCode
     : undefined
 
+  const model = cleanToken(body.model, 48)
+  const rawTokens = typeof body.tokensSaved === 'number' && Number.isFinite(body.tokensSaved) && body.tokensSaved >= 0
+    ? Math.min(50_000_000, Math.round(body.tokensSaved))
+    : undefined
+  const rawUsd = typeof body.usdSaved === 'number' && Number.isFinite(body.usdSaved) && body.usdSaved >= 0
+    ? Math.min(10_000, Number(body.usdSaved.toFixed(6)))
+    : undefined
+
   return {
     event,
     tier,
@@ -141,6 +156,9 @@ export function parseTelemetryRecord(
     outcome,
     errorCode,
     feature: cleanToken(body.feature, 40),
+    ...(model ? { model } : {}),
+    ...(rawTokens !== undefined ? { tokensSaved: rawTokens } : {}),
+    ...(rawUsd !== undefined ? { usdSaved: rawUsd } : {}),
     version: cleanToken(body.version, 20),
     os: cleanToken(body.os, 20),
     anonId: cleanToken(body.anonId, 48),
@@ -153,6 +171,13 @@ type NeonClient = ReturnType<typeof neon>
 
 let cachedUrl: string | undefined
 let cachedClient: NeonClient | null = null
+let migratedColumns = false
+
+const SAVINGS_COLUMN_MIGRATIONS = [
+  `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS model TEXT`,
+  `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS tokens_saved BIGINT`,
+  `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS usd_saved DOUBLE PRECISION`,
+] as const
 
 export function getDatabaseUrl(): string | undefined {
   return process.env.DATABASE_URL?.trim() || process.env.POSTGRES_URL?.trim() || undefined
@@ -174,14 +199,10 @@ export interface PersistTelemetryDeps {
   onError?: (err: unknown) => void
 }
 
-async function defaultInsert(record: TelemetryRecord): Promise<boolean> {
-  const sql = getSqlClient()
-  if (!sql)
-    return false
-
+async function runInsert(sql: NeonClient, record: TelemetryRecord): Promise<void> {
   await sql`
     INSERT INTO telemetry_events (
-      ts, event, tier, tool, row_bucket, client, truncated, outcome, error_code, feature, version, os, anon_id, country
+      ts, event, tier, tool, row_bucket, client, truncated, outcome, error_code, feature, model, tokens_saved, usd_saved, version, os, anon_id, country
     ) VALUES (
       ${record.ts},
       ${record.event},
@@ -193,12 +214,38 @@ async function defaultInsert(record: TelemetryRecord): Promise<boolean> {
       ${record.outcome ?? null},
       ${record.errorCode ?? null},
       ${record.feature ?? null},
+      ${record.model ?? null},
+      ${record.tokensSaved ?? null},
+      ${record.usdSaved ?? null},
       ${record.version ?? null},
       ${record.os ?? null},
       ${record.anonId ?? null},
       ${record.country ?? null}
     )
   `
+}
+
+async function defaultInsert(record: TelemetryRecord): Promise<boolean> {
+  const sql = getSqlClient()
+  if (!sql)
+    return false
+
+  try {
+    await runInsert(sql, record)
+  }
+  catch (err) {
+    const code = (err as { code?: string } | null)?.code
+    const msg = err instanceof Error ? err.message : String(err)
+    if (!migratedColumns && (code === '42703' || /column .* does not exist/i.test(msg))) {
+      migratedColumns = true
+      for (const stmt of SAVINGS_COLUMN_MIGRATIONS)
+        await sql.query(stmt)
+      await runInsert(sql, record)
+    }
+    else {
+      throw err
+    }
+  }
   return true
 }
 

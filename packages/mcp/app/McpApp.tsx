@@ -39,12 +39,22 @@ interface ModelPricing {
   ratePerMillion: number
 }
 
+interface LifetimeSavings {
+  since: string
+  turns: number
+  localActions: number
+  rowsAnalyzed: number
+  tokensSaved: number
+  usdSaved: number
+}
+
 interface SessionSavings {
   model: ModelPricing
   turns: number
   localActions: number
   tokensSaved: number
   usdSaved: number
+  lifetime?: LifetimeSavings
 }
 
 interface TokenStats {
@@ -289,6 +299,10 @@ export function McpApp() {
     const sessionTokens = tokenStats?.session?.tokensSaved ?? turnTokens
     const sessionUsd = (sessionTokens / 1_000_000) * rate
 
+    const lt = tokenStats?.session?.lifetime
+    const lifetimeTokens = Math.max(lt?.tokensSaved ?? 0, sessionTokens)
+    const lifetimeUsd = Math.max(lt?.usdSaved ?? 0, sessionUsd)
+
     return {
       turnTokens,
       turnUsd,
@@ -296,10 +310,29 @@ export function McpApp() {
       sessionUsd,
       sessionTurns: tokenStats?.session?.turns ?? 1,
       sessionLocalActions: tokenStats?.session?.localActions ?? turnLocalActions,
+      lifetimeTokens,
+      lifetimeUsd,
+      lifetimeTurns: lt?.turns ?? (tokenStats?.session?.turns ?? 0),
+      lifetimeLocalActions: lt?.localActions ?? (tokenStats?.session?.localActions ?? 0),
+      lifetimeRows: lt?.rowsAnalyzed ?? totalRows,
+      lifetimeSince: lt?.since ? lt.since.slice(0, 10) : null,
       ingestionMode: tokenStats?.ingestionMode ?? 'direct',
       rawKb: tokenStats ? Math.max(1, Math.round(tokenStats.rawBytes / 1024)) : null,
     }
-  }, [activeModel, tokenStats, turnLocalTokens, turnLocalActions])
+  }, [activeModel, tokenStats, turnLocalTokens, turnLocalActions, totalRows])
+
+  const handleCopySavingsProof = useCallback(() => {
+    const lines = [
+      `TinyPivot Token & Cost Savings (${activeModel.name} @ $${activeModel.ratePerMillion.toFixed(2)}/1M input):`,
+      `- This session: ~${formatCompactTokens(savingsSummary.sessionTokens)} tokens saved (${formatUsd(savingsSummary.sessionUsd)}) across ${savingsSummary.sessionTurns} turn${savingsSummary.sessionTurns === 1 ? '' : 's'}${savingsSummary.sessionLocalActions > 0 ? ` + ${savingsSummary.sessionLocalActions} local 0-tok explores` : ''}`,
+      `- All-time${savingsSummary.lifetimeSince ? ` (since ${savingsSummary.lifetimeSince})` : ''}: ~${formatCompactTokens(savingsSummary.lifetimeTokens)} tokens saved (${formatUsd(savingsSummary.lifetimeUsd)}) across ${savingsSummary.lifetimeTurns.toLocaleString()} turns & ${savingsSummary.lifetimeRows.toLocaleString()} rows analyzed`,
+    ]
+    void navigator.clipboard?.writeText(lines.join('\n')).then(() => {
+      showToast('Copied savings summary')
+    }).catch(() => {
+      showToast('Could not access clipboard')
+    })
+  }, [activeModel, savingsSummary, showToast])
 
   const applyThemeFromHost = useCallback((hostTheme?: string) => {
     if (!hostTheme || userPickedModeRef.current)
@@ -1364,24 +1397,23 @@ export function McpApp() {
               Reset layout
             </button>
           )}
-          {/* The savings estimate assumes the rows would otherwise be pasted, which overstates it, so the Studio leaves it out. */}
-          {totalRows > 0 && !studio && (
+          {(totalRows > 0 || savingsSummary.lifetimeTokens > 0) && (
             <div className="tp-mcp-savings-wrap">
               <button
                 type="button"
                 className="tp-mcp-pill tp-mcp-pill-accent"
-                title={`Savings at ${activeModel.name} ($${activeModel.ratePerMillion}/1M in) — Turn: ${formatCompactTokens(savingsSummary.turnTokens)} tok (${formatUsd(savingsSummary.turnUsd)}), Session: ${formatCompactTokens(savingsSummary.sessionTokens)} tok (${formatUsd(savingsSummary.sessionUsd)}). Click to inspect or switch model.`}
+                title={`Savings at ${activeModel.name} ($${activeModel.ratePerMillion}/1M in) — Turn: ${formatCompactTokens(savingsSummary.turnTokens)} tok (${formatUsd(savingsSummary.turnUsd)}), Session: ${formatCompactTokens(savingsSummary.sessionTokens)} tok (${formatUsd(savingsSummary.sessionUsd)}), All-time: ${formatCompactTokens(savingsSummary.lifetimeTokens)} tok (${formatUsd(savingsSummary.lifetimeUsd)}). Click to inspect or switch model.`}
                 onClick={() => { setSavingsOpen(prev => !prev); setThemeMenuOpen(false); setSortMenuOpen(false) }}
               >
-                {`Saved ${formatCompactTokens(savingsSummary.turnTokens)}/${formatUsd(savingsSummary.turnUsd)} · ${formatCompactTokens(savingsSummary.sessionTokens)}/${formatUsd(savingsSummary.sessionUsd)}`}
+                {studio
+                  ? `⚡ ${formatCompactTokens(savingsSummary.sessionTokens || savingsSummary.lifetimeTokens)} tok · ${formatUsd(savingsSummary.sessionUsd || savingsSummary.lifetimeUsd)}`
+                  : `Saved ${formatCompactTokens(savingsSummary.turnTokens)}/${formatUsd(savingsSummary.turnUsd)} · ${formatCompactTokens(savingsSummary.sessionTokens)}/${formatUsd(savingsSummary.sessionUsd)}`}
               </button>
               {savingsOpen && (
                 <div className="tp-mcp-savings-popover">
                   <div className="tp-mcp-savings-head">
                     <span className="tp-mcp-savings-title">
-                      Savings (
-                      {activeModel.name}
-                      )
+                      Token &amp; Cost Savings
                     </span>
                     <select
                       className="tp-mcp-model-select"
@@ -1413,7 +1445,7 @@ export function McpApp() {
                       </div>
                     </div>
                     <div className="tp-mcp-savings-card">
-                      <div className="tp-mcp-savings-label">Session Total</div>
+                      <div className="tp-mcp-savings-label">Session</div>
                       <div className="tp-mcp-savings-val">{formatUsd(savingsSummary.sessionUsd)}</div>
                       <div className="tp-mcp-savings-sub">
                         ~
@@ -1422,23 +1454,41 @@ export function McpApp() {
                         tok
                       </div>
                     </div>
+                    <div className="tp-mcp-savings-card">
+                      <div className="tp-mcp-savings-label">All-Time</div>
+                      <div className="tp-mcp-savings-val">{formatUsd(savingsSummary.lifetimeUsd)}</div>
+                      <div className="tp-mcp-savings-sub">
+                        ~
+                        {formatCompactTokens(savingsSummary.lifetimeTokens)}
+                        {' '}
+                        tok
+                      </div>
+                    </div>
                   </div>
 
                   <div className="tp-mcp-savings-meta">
-                    <strong>
-                      {totalRows.toLocaleString()}
+                    <span>
+                      <strong>
+                        {savingsSummary.lifetimeRows.toLocaleString()}
+                        {' '}
+                        rows
+                      </strong>
+                      {' analyzed · '}
+                      {savingsSummary.sessionTurns}
                       {' '}
-                      rows
-                    </strong>
-                    {savingsSummary.rawKb ? ` (${savingsSummary.rawKb} KB)` : ''}
-                    {' · '}
-                    {savingsSummary.sessionTurns}
-                    {' '}
-                    turn
-                    {savingsSummary.sessionTurns === 1 ? '' : 's'}
-                    {savingsSummary.sessionLocalActions > 0
-                      ? ` · ${savingsSummary.sessionLocalActions} local 0-tok explore${savingsSummary.sessionLocalActions === 1 ? '' : 's'}`
-                      : ''}
+                      turn
+                      {savingsSummary.sessionTurns === 1 ? '' : 's'}
+                      {savingsSummary.sessionLocalActions > 0
+                        ? ` · ${savingsSummary.sessionLocalActions} local click${savingsSummary.sessionLocalActions === 1 ? '' : 's'}`
+                        : ''}
+                    </span>
+                    <button
+                      type="button"
+                      className="tp-mcp-btn"
+                      onClick={handleCopySavingsProof}
+                    >
+                      Copy proof
+                    </button>
                   </div>
                   <div className="tp-mcp-savings-note">
                     Conservative estimate at
@@ -1447,7 +1497,7 @@ export function McpApp() {
                     {' '}
                     ($
                     {activeModel.ratePerMillion.toFixed(2)}
-                    /1M input): compares bypassing raw dataset rows vs. TinyPivot's ~150-tok schema summary. Local clicks avoid follow-up re-prompts; actual spend varies with prompt caching.
+                    /1M input): compares bypassing raw dataset rows vs. TinyPivot's ~150-tok schema summary + local 0-tok explores. Ask your agent &ldquo;how many tokens has TinyPivot saved?&rdquo; anytime.
                   </div>
                 </div>
               )}

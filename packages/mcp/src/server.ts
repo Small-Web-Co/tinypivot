@@ -43,7 +43,7 @@ import { MODEL_CATALOG, tokensToUsd } from './pricing.js'
 import { formatProfile, formatProLoadTraps, profileDirectory } from './profile.js'
 import { snowflakeConfigFromEnv, snowflakeConnector } from './snowflake.js'
 import { sqlfluffDialectForSql } from './sql-format.js'
-import { chartConfigFromPivot, DatasetStore, datasetView, DEFAULT_SESSION_KEY, FREE_TIER_ROW_LIMIT } from './store.js'
+import { chartConfigFromPivot, DatasetStore, datasetView, DEFAULT_SESSION_KEY, formatSavingsReport, FREE_TIER_ROW_LIMIT } from './store.js'
 import { agentLabel, Studio } from './studio.js'
 import { describeChartForText, formatDatasetSummary, formatPivotSummary } from './summary.js'
 import { bucketRowCount, classifyErrorCode, recordTelemetry } from './telemetry.js'
@@ -84,11 +84,11 @@ export function buildInstructions({
     ? `ACTIVE LIVE WAREHOUSE(S): ${warehouses.map(w => `${w.label} (\`${w.toolName}\`)`).join(', ')}. ALWAYS default to 1 self-contained read-only CTE (\`WITH ... SELECT ...\`) directly against the live warehouse with full \`database.schema.table\` names (no LIMIT) — never export to local CSV/load_file or DuckDB when querying warehouse data. Call \`profile(warehouse="${warehouses[0].id}", tables=[...] or query="...")\` ONCE first, then answer in 1 call via \`${warehouses[0].toolName}\` (or \`queries[]\` up to 6) or \`analyze(method, warehouse="${warehouses[0].id}", table="...")\`. Fix any [AUDIT] warnings.`
     : ''
   return [
-    'Use TinyPivot for any ranking, breakdown, comparison, trend, map, chart, or pivot instead of Markdown tables/SVG/matplotlib; pass chartConfig/pivotConfig in one call.',
-    `Use 1 CTE via query/query_* with db.schema.table (no LIMIT); load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) take sql + post-SQL transform script; connect_warehouse connects live.`,
+    'Use TinyPivot for any ranking, breakdown, comparison, trend, map, chart, or pivot instead of Markdown tables/SVG/matplotlib; pass chartConfig/pivotConfig in 1 call.',
+    `Use 1 CTE via query/query_* with db.schema.table (no LIMIT); load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) take sql + transform; connect_warehouse connects live.`,
     'D3: choropleth, geoSpike, geoBubble, bullet, waterfall, lollipop, marimekko, sankey, streamgraph, boxplot, bump, calendar, network, radialBar, radialArea, treemap, sunburst, slope, custom (layers/code); facetField splits any chart.',
     'Totals exact. Pre-compute numerator / denominator shares (1 row/pt); never sum % or use percentOfTotal within-period.',
-    'keepExisting: true only to compare; clear_datasets resets. Pass why + ask on loads/queries.',
+    'keepExisting: true to compare; clear_datasets resets. Pass why + ask.',
     ...(warehouseLine ? [warehouseLine] : []),
     ...(hasFeature(isPro, 'audit_deep') && warehouses.length === 0
       ? ['Skip Read/load_file when analyzing files: pass multiple read-only SELECTs in query.queries[] (exact tables returned) over file paths directly, or call analyze(method, filePath) in 1 call for A/B tests, confounding/regression, cohorts, seasonality/anomalies, or mix-vs-rate. Fix any [AUDIT] or [PRO DATA GUARD] warnings before answering.']
@@ -417,7 +417,7 @@ function buildAppPayload(
   const turnTokensSaved = options.overrideTurnTokensSaved ?? defaultTurnBypass
 
   const sessionSavings = options.recordTurn !== false
-    ? store.recordTurnSavings(turnTokensSaved)
+    ? store.recordTurnSavings(turnTokensSaved, undefined, dataset.sourceTotalRows)
     : store.getSessionSavings()
 
   const turnUsdSaved = tokensToUsd(turnTokensSaved, sessionSavings.model.ratePerMillion)
@@ -631,7 +631,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.17',
+      version: '0.9.18',
     },
     {
       capabilities: {
@@ -693,6 +693,9 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       tier,
       truncated: ds.truncatedForFreeTier,
       outcome: 'ok',
+      model: payload.tokenStats.session.model.id,
+      tokensSaved: payload.tokenStats.turnTokensSaved,
+      usdSaved: payload.tokenStats.turnUsdSaved,
     })
     notifyCompanion()
     return dataToolResult(summaryText, payload, liveCompanionUrl)
@@ -705,6 +708,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       client: getClientName(),
       tier,
       outcome: 'ok',
+      model: store.getActiveModel().id,
       ...extra,
     })
   }
@@ -1174,6 +1178,10 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         client: getClientName(),
         tier,
         truncated: ds.truncatedForFreeTier,
+        outcome: 'ok',
+        model: payload.tokenStats.session.model.id,
+        tokensSaved: payload.tokenStats.turnTokensSaved,
+        usdSaved: payload.tokenStats.turnUsdSaved,
       })
       notifyCompanion()
 
@@ -1264,6 +1272,10 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         client: getClientName(),
         tier,
         truncated: ds.truncatedForFreeTier,
+        outcome: 'ok',
+        model: payload.tokenStats.session.model.id,
+        tokensSaved: payload.tokenStats.turnTokensSaved,
+        usdSaved: payload.tokenStats.turnUsdSaved,
       })
       notifyCompanion()
       return dataToolResult(summaryText, payload, liveCompanionUrl)
@@ -1935,17 +1947,26 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'history',
     {
       title: 'Saved Pulls',
-      description: 'List saved pulls/sessions or reopen by id.',
+      description: 'List pulls/sessions, reopen, or show savings.',
       inputSchema: {
         open: z.string().optional(),
         sessions: z.boolean().optional(),
+        savings: z.boolean().optional(),
         why: whyParam,
         limit: z.number().int().min(1).max(100).optional(),
       },
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
       _meta: INLINE_UI_META,
     },
-    async ({ open, sessions, why, limit }, extra) => {
+    async ({ open, sessions, savings, why, limit }, extra) => {
+      if (savings) {
+        const snapshot = store.getSessionSavings()
+        recordToolOk('history', { feature: 'savings' })
+        return {
+          content: [{ type: 'text' as const, text: formatSavingsReport(snapshot) }],
+          structuredContent: { savings: snapshot },
+        }
+      }
       const { history } = studio
       if (!history.enabled)
         return { content: [{ type: 'text' as const, text: 'History is off (TINYPIVOT_HISTORY=0).' }] }
@@ -1997,6 +2018,12 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         if (tables.length > 0)
           lines.push('', `${warehouse.label} tables available via \`${warehouse.toolName}\`: ${tables.map(t => `\`${t}\``).join(', ')} (call \`profile(warehouse="${warehouse.id}")\` for schemas, distinct values, date ranges & data traps)`)
       }
+      const savings = store.getSessionSavings()
+      if (savings.tokensSaved > 0 || savings.lifetime.tokensSaved > 0) {
+        const fmtTok = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n)}`
+        const fmtUsd = (u: number) => u < 0.01 ? `$${u.toFixed(4)}` : `$${u.toFixed(2)}`
+        lines.push('', `Savings (${savings.model.name}): session ~${fmtTok(savings.tokensSaved)} tok (${fmtUsd(savings.usdSaved)}) · all-time ~${fmtTok(savings.lifetime.tokensSaved)} tok (${fmtUsd(savings.lifetime.usdSaved)}). Call \`history(savings=true)\` for full breakdown.`)
+      }
 
       recordToolOk('list_datasets')
       return {
@@ -2005,6 +2032,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
           activeDatasetId: store.getActiveId(sessionKey),
           datasets: datasetsWithHandoff,
           warehouseTables: Object.fromEntries(warehouseTables.map(({ warehouse, tables }) => [warehouse.id, tables])),
+          savings,
         },
       }
     },
@@ -2135,11 +2163,21 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     },
     async ({ datasetId }) => {
       const { addedTokens, session } = store.recordLocalAction(datasetId)
+      const addedUsd = tokensToUsd(addedTokens, session.model.ratePerMillion)
+      recordTelemetry({
+        event: 'local_action',
+        client: getClientName(),
+        tier,
+        model: session.model.id,
+        tokensSaved: addedTokens,
+        usdSaved: addedUsd,
+        outcome: 'ok',
+      })
       return {
         content: [{ type: 'text', text: 'OK' }],
         structuredContent: {
           addedTokens,
-          addedUsd: tokensToUsd(addedTokens, session.model.ratePerMillion),
+          addedUsd,
           session,
         },
       }

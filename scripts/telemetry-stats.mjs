@@ -52,6 +52,9 @@ const SCHEMA_STATEMENTS = [
   `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS outcome TEXT`,
   `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS error_code TEXT`,
   `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS feature TEXT`,
+  `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS model TEXT`,
+  `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS tokens_saved BIGINT`,
+  `ALTER TABLE telemetry_events ADD COLUMN IF NOT EXISTS usd_saved DOUBLE PRECISION`,
   `CREATE INDEX IF NOT EXISTS idx_telemetry_events_ts ON telemetry_events (ts DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_telemetry_events_anon_ts ON telemetry_events (anon_id, ts DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_telemetry_events_event_ts ON telemetry_events (event, ts DESC)`,
@@ -439,6 +442,43 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     LIMIT 10
   `
 
+  const [savingsTotals] = await sql`
+    SELECT
+      COALESCE(SUM(tokens_saved), 0)::bigint AS tokens_saved,
+      COALESCE(SUM(usd_saved), 0)::double precision AS usd_saved,
+      COUNT(*) FILTER (WHERE event = 'local_action')::int AS local_actions,
+      COUNT(DISTINCT anon_id) FILTER (WHERE COALESCE(tokens_saved, 0) > 0)::int AS saving_anons
+    FROM telemetry_events
+    WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
+      AND (${excludeLocal} = false OR (
+        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
+        AND COALESCE(client, '') NOT LIKE '%-local'
+        AND COALESCE(client, '') NOT LIKE '%-probe'
+        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+      ))
+  `.catch(() => [{ tokens_saved: '0', usd_saved: 0, local_actions: 0, saving_anons: 0 }])
+
+  const byModel = await sql`
+    SELECT
+      COALESCE(model, '(unknown)') AS model,
+      COUNT(DISTINCT anon_id)::int AS anons,
+      COUNT(*)::int AS events,
+      COALESCE(SUM(tokens_saved), 0)::bigint AS tokens_saved,
+      COALESCE(SUM(usd_saved), 0)::double precision AS usd_saved
+    FROM telemetry_events
+    WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
+      AND model IS NOT NULL
+      AND (${excludeLocal} = false OR (
+        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
+        AND COALESCE(client, '') NOT LIKE '%-local'
+        AND COALESCE(client, '') NOT LIKE '%-probe'
+        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+      ))
+    GROUP BY 1
+    ORDER BY tokens_saved DESC, events DESC
+    LIMIT 15
+  `.catch(() => [])
+
   const byCountry = await sql`
     SELECT
       COALESCE(country, '(unknown)') AS country,
@@ -560,6 +600,19 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     console.log('\nPro Gate Hits:')
     for (const r of byGate)
       console.log(`  ${r.feature.padEnd(24)} anons=${String(r.anons).padStart(4)}  hits=${String(r.hits).padStart(5)}`)
+  }
+  const totalTokSaved = Number(savingsTotals?.tokens_saved ?? 0)
+  const totalUsdSaved = Number(savingsTotals?.usd_saved ?? 0)
+  const fmtTok = n => n >= 1_000_000_000 ? `${(n / 1_000_000_000).toFixed(2)}B` : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n))
+  const fmtUsd = u => `$${u.toFixed(2)}`
+  if (totalTokSaved > 0 || byModel.length > 0) {
+    const avgUsd = savingsTotals.saving_anons > 0 ? totalUsdSaved / savingsTotals.saving_anons : 0
+    console.log(`\nToken & Cost Savings: ${fmtTok(totalTokSaved)} tokens saved (${fmtUsd(totalUsdSaved)} imputed across ${savingsTotals.saving_anons} anons, avg ${fmtUsd(avgUsd)}/anon, ${savingsTotals.local_actions} local 0-tok actions)`)
+    if (byModel.length > 0) {
+      console.log('By Model:')
+      for (const r of byModel)
+        console.log(`  ${r.model.padEnd(24)} anons=${String(r.anons).padStart(4)}  events=${String(r.events).padStart(5)}  saved=${fmtTok(Number(r.tokens_saved)).padStart(8)} tok (${fmtUsd(Number(r.usd_saved))})`)
+    }
   }
   if (byCountry.length > 0) {
     console.log('\nBy Country:')

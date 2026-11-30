@@ -27,6 +27,7 @@ import {
   createDefaultChartConfig,
   extractSeriesYValues,
   formatChartValue,
+  formatCompactChartValue,
   formatFieldLabel,
   getChartGuidance,
   getChartLook,
@@ -34,6 +35,7 @@ import {
   getChartTypeInfo,
   getChartZoneLabels,
   getD3ChartTheme,
+  inferChartValueFormat,
   isChartConfigValid,
   isD3ChartConfig,
   processChartData,
@@ -450,7 +452,10 @@ export function ChartBuilder({
         formatter: (val: unknown) => {
           if (isStacked && val === 0)
             return ''
-          return formatChartValue(val, options.valueFormat, options.decimals)
+          const fmt = options.valueFormat ?? inferChartValueFormat(config.yAxis?.field, options.title)
+          return typeof val === 'number' && Math.abs(val) >= 1000
+            ? formatCompactChartValue(val, fmt)
+            : formatChartValue(val, fmt, options.decimals)
         },
       },
       tooltip: {
@@ -463,7 +468,10 @@ export function ChartBuilder({
         cssClass: isDark ? '' : 'apexcharts-tooltip-light',
         marker: { show: true },
         y: {
-          formatter: (val: number) => formatChartValue(val, options.valueFormat, options.decimals),
+          formatter: (val: number) => {
+            const fmt = options.valueFormat ?? inferChartValueFormat(config.yAxis?.field, options.title)
+            return formatChartValue(val, fmt, options.decimals)
+          },
         },
       },
       stroke: {
@@ -556,7 +564,12 @@ export function ChartBuilder({
             fontSize: '11px',
             fontFamily: monoFont,
           },
-          formatter: (val: number) => formatChartValue(val, options.valueFormat, options.decimals),
+          formatter: (val: number) => {
+            const fmt = options.valueFormat ?? inferChartValueFormat(config.yAxis?.field, options.title)
+            return Math.abs(val) >= 1000
+              ? formatCompactChartValue(val, fmt)
+              : formatChartValue(val, fmt, options.decimals)
+          },
         },
       }
     }
@@ -592,7 +605,8 @@ export function ChartBuilder({
                 fontSize: '11px',
                 formatter: (w) => {
                   const total = w.globals.seriesTotals.reduce((a: number, b: number) => a + b, 0)
-                  return formatChartValue(total, options.valueFormat, options.decimals)
+                  const fmt = options.valueFormat ?? inferChartValueFormat(config.yAxis?.field, options.title)
+                  return formatChartValue(total, fmt, options.decimals)
                 },
               },
             },

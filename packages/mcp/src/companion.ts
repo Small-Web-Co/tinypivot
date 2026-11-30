@@ -15,6 +15,7 @@ import { DatasetStore, datasetView, FREE_TIER_ROW_LIMIT, getPreferencesPath, has
 import { STUDIO_HEADER } from './studio-protocol.js'
 import { Studio } from './studio.js'
 import { cardTitle, datasetCard } from './summary.js'
+import { recordTelemetry } from './telemetry.js'
 import { hasFeature } from './tiers.js'
 import { getCompanionSessionFile, isProcessAlive } from './tui.js'
 
@@ -731,6 +732,7 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
           body.model,
           typeof body.customRatePerMillion === 'number' ? body.customRatePerMillion : undefined,
         )
+        broadcastUpdate()
       }
       sendJson(res, 200, { session: options.store.getSessionSavings() })
       return
@@ -754,6 +756,14 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       const body = await readJsonBody(req)
       const dsId = typeof body.datasetId === 'string' ? body.datasetId : undefined
       const result = options.store.recordLocalAction(dsId)
+      recordTelemetry({
+        event: 'local_action',
+        tier: isProCompanion(options) ? 'pro' : 'free',
+        model: result.session.model.id,
+        tokensSaved: result.addedTokens,
+        usdSaved: tokensToUsd(result.addedTokens, result.session.model.ratePerMillion),
+        outcome: 'ok',
+      })
       sendJson(res, 200, result)
       return
     }

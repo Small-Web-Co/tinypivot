@@ -307,3 +307,52 @@ describe('the Studio link in each reply', () => {
     expect(ensureCompanion).toHaveBeenCalledWith({ open: false })
   })
 })
+
+describe('token & imputed cost savings', () => {
+  beforeEach(() => {
+    vi.stubEnv('TINYPIVOT_TELEMETRY', '0')
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('persists lifetime savings across sessions and exposes them to the agent via history(savings=true)', async () => {
+    const fs = await import('node:fs')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { DatasetStore, formatSavingsReport } = await import('../../packages/mcp/src/store')
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-savings-'))
+    const savingsPath = path.join(tmpDir, 'savings.json')
+    try {
+      const store1 = new DatasetStore({ savingsPath })
+      store1.setActiveModel('claude-opus-5.5')
+      store1.recordTurnSavings(120_000, undefined, 25_000)
+      store1.recordLocalAction()
+
+      const store2 = new DatasetStore({ savingsPath })
+      const snap = store2.getSessionSavings()
+      expect(snap.lifetime.tokensSaved).toBeGreaterThanOrEqual(122_500)
+      expect(snap.lifetime.turns).toBe(1)
+      expect(snap.lifetime.localActions).toBe(1)
+      expect(snap.lifetime.rowsAnalyzed).toBe(25_000)
+      expect(snap.lifetime.usdSaved).toBeGreaterThan(0.4)
+      expect(formatSavingsReport(snap)).toContain('All-time')
+
+      const { server } = createTinyPivotMcpServer({ store: store2 })
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+      const client = new Client({ name: 'pi', version: '1.0.0' }, { capabilities: {} })
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const res = await client.callTool({ name: 'history', arguments: { savings: true } })
+      const text = (res.content as Array<{ text: string }>)[0].text
+      expect(text).toContain('TinyPivot Token & Cost Savings')
+      expect(text).toContain('25,000 rows analyzed')
+      expect((res.structuredContent as { savings?: { lifetime?: { turns?: number } } })?.savings?.lifetime?.turns).toBe(1)
+    }
+    finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+})

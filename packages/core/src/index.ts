@@ -82,6 +82,7 @@ export {
   getD3ChartTheme,
   getEffectiveChartOptions,
   HIERARCHY_MAX_LEAVES,
+  inferChartValueFormat,
   isChartConfigValid,
   isD3ChartConfig,
   isD3ChartType,

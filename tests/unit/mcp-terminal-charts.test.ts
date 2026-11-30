@@ -97,4 +97,23 @@ describe('terminal chart kinds', () => {
     expect(text).toContain('\u001B[38;2;255;176;0m')
     expect(text).toContain('\u001B[38;2;255;122;26m')
   })
+
+  it('auto-formats currency and compact billions ($4.24B) from measure names', () => {
+    const revDs = new DatasetStore().register({
+      name: 'Annual Net Sales',
+      source: 'test',
+      rows: [
+        { year: '2024', net_sales: 3_120_000_000 },
+        { year: '2025', net_sales: 4_240_000_000 },
+      ],
+    })
+    const card = formatTerminalChart(revDs, {
+      type: 'bar',
+      xAxis: { field: 'year', role: 'dimension' },
+      yAxis: { field: 'net_sales', role: 'measure', aggregation: 'sum' },
+    }, { raw: true })
+    expect(card).toContain('$4.24B')
+    expect(card).toContain('$7.36B')
+    expectSquare(card)
+  })
 })

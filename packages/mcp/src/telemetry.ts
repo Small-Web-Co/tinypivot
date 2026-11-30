@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 const DEFAULT_TELEMETRY_URL = 'https://tiny-pivot.com/api/telemetry'
-const PACKAGE_VERSION = '0.9.17'
+const PACKAGE_VERSION = '0.9.18'
 
 export function getPackageVersion(): string {
   return PACKAGE_VERSION
@@ -25,7 +25,7 @@ export type TelemetryErrorCode
     | 'unknown'
 
 export interface TelemetryEvent {
-  event: 'server_start' | 'tool_call' | 'gate_hit' | 'init' | 'studio_open'
+  event: 'server_start' | 'tool_call' | 'gate_hit' | 'init' | 'studio_open' | 'local_action'
   tool?: string
   rowBucket?: '<100' | '100-1k' | '1k-2.5k' | '2.5k-10k' | '10k+'
   client?: string
@@ -34,6 +34,9 @@ export interface TelemetryEvent {
   outcome?: 'ok' | 'error'
   errorCode?: TelemetryErrorCode
   feature?: string
+  model?: string
+  tokensSaved?: number
+  usdSaved?: number
 }
 
 /**

@@ -20,7 +20,7 @@ import {
   processChartDataForStreamgraph,
   processChartDataForWaterfall,
 } from './d3-data'
-import { formatCompactChartValue } from './d3-theme'
+import { formatCompactChartValue, inferChartValueFormat } from './d3-theme'
 import { regionDisplayName } from './geo'
 import { formatFieldLabel, processChartData } from './index'
 
@@ -60,7 +60,8 @@ function pct(part: number, whole: number): string {
 
 /** Compact numbers in the chart's own value format, so the headline matches the labels. */
 function compact(config: ChartConfig, value: number): string {
-  return formatCompactChartValue(value, config.options?.valueFormat)
+  const fmt = config.options?.valueFormat ?? inferChartValueFormat(config.yAxis?.field, config.options?.title)
+  return formatCompactChartValue(value, fmt)
 }
 
 /**

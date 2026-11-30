@@ -133,20 +133,26 @@ export function padStartVisual(text: string, targetWidth: number): string {
   return pad > 0 ? `${' '.repeat(pad)}${text}` : text
 }
 
-export function formatCompactNumber(val: number): string {
+export function formatCompactNumber(val: number, format?: 'number' | 'percent' | 'currency'): string {
   if (!Number.isFinite(val))
-    return '0'
+    return format === 'currency' ? '$0' : format === 'percent' ? '0%' : '0'
+  if (format === 'percent')
+    return `${Number.isInteger(val) ? val : val.toFixed(1)}%`
   const abs = Math.abs(val)
   const sign = val < 0 ? '-' : ''
+  const prefix = format === 'currency' ? '$' : ''
+  if (abs >= 1_000_000_000_000)
+    return `${sign}${prefix}${Number((abs / 1_000_000_000_000).toFixed(2))}T`
   if (abs >= 1_000_000_000)
-    return `${sign}${(abs / 1_000_000_000).toFixed(2)}B`
+    return `${sign}${prefix}${Number((abs / 1_000_000_000).toFixed(abs >= 100e9 ? 1 : 2))}B`
   if (abs >= 1_000_000)
-    return `${sign}${(abs / 1_000_000).toFixed(2)}M`
+    return `${sign}${prefix}${(abs / 1_000_000).toFixed(2)}M`
   if (abs >= 10_000)
-    return `${sign}${(abs / 1000).toFixed(1)}k`
+    return `${sign}${prefix}${(abs / 1000).toFixed(1)}k`
   if (abs >= 1000)
-    return `${sign}${Math.round(abs).toLocaleString('en-US')}`
-  return Number.isInteger(val) ? String(val) : val.toFixed(1)
+    return `${sign}${prefix}${Math.round(abs).toLocaleString('en-US')}`
+  const num = Number.isInteger(abs) ? String(abs) : abs.toFixed(1)
+  return `${sign}${prefix}${num}`
 }
 
 export function renderPreciseBar(ratio: number, width: number): string {
