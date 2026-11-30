@@ -15,6 +15,7 @@ import type { TelemetryErrorCode } from './telemetry.js'
 import type { WarehouseConnector } from './warehouse.js'
 import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { completable } from '@modelcontextprotocol/sdk/server/completable.js'
@@ -48,6 +49,7 @@ import { detectNonAdditiveSumWarning, formatTerminalChart } from './terminal-cha
 import { hasFeature } from './tiers.js'
 import { runWarehouseAnalysis } from './warehouse-analyze.js'
 import { auditWarehouseQuery } from './warehouse-audit.js'
+import { detectWarehouses } from './warehouse-detect.js'
 import { formatWarehouseSqlRepairHint } from './warehouse-hints.js'
 import { createWarehouseSessionCache, listCachedSchemas, loadWarehouseSchemas, profileWarehouse } from './warehouse-profile.js'
 import { mapWarehouseWork, truncationNote } from './warehouse.js'
@@ -573,13 +575,13 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   }
   const reprintCards = options.reprintCards ?? process.env.TINYPIVOT_REPRINT_CARDS !== '0'
   const claudeChannel = options.claudeChannel ?? claudeChannelEnabled()
-  const warehouses = options.warehouses ?? warehousesFromEnv()
+  const warehouses = options.warehouses ?? autoDetectWarehouses()
   const warehouseCaches = new Map(warehouses.map(w => [w.id, createWarehouseSessionCache()]))
 
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.14',
+      version: '0.9.15',
     },
     {
       capabilities: {
@@ -1993,13 +1995,13 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
 }
 
 /** The databases and warehouses configured through environment variables. */
-export function warehousesFromEnv(env: NodeJS.ProcessEnv = process.env): WarehouseConnector[] {
+export function warehousesFromEnv(env: NodeJS.ProcessEnv = process.env, home?: string): WarehouseConnector[] {
   const postgres = postgresConfigFromEnv(env)
   const bigquery = bigQueryConfigFromEnv(env)
-  const snowflake = snowflakeConfigFromEnv(env)
-  const databricks = databricksConfigFromEnv(env)
-  const clickhouse = clickHouseConfigFromEnv(env)
-  const mysql = mysqlConfigFromEnv(env)
+  const snowflake = snowflakeConfigFromEnv(env, home)
+  const databricks = databricksConfigFromEnv(env, home)
+  const clickhouse = clickHouseConfigFromEnv(env, home)
+  const mysql = mysqlConfigFromEnv(env, home)
   return [
     ...(postgres ? [postgresConnector(postgres)] : []),
     ...(bigquery ? [bigQueryConnector(bigquery)] : []),
@@ -2008,4 +2010,61 @@ export function warehousesFromEnv(env: NodeJS.ProcessEnv = process.env): Warehou
     ...(clickhouse ? [clickHouseConnector(clickhouse)] : []),
     ...(mysql ? [mysqlConnector(mysql)] : []),
   ]
+}
+
+/**
+ * Resolves all active read-only warehouses by combining explicit `TINYPIVOT_*` / `DATABASE_URL` env
+ * settings with automatic discovery of existing local CLI/dbt sign-ins (`~/.snowflake/connections.toml`,
+ * `~/.dbt/profiles.yml`, `gcloud` ADC, `~/.databrickscfg`, ClickHouse config, `~/.my.cnf`, plus
+ * standard `SNOWFLAKE_*` / `DATABRICKS_*` env vars).
+ *
+ * Opt out with `TINYPIVOT_AUTO_DETECT_WAREHOUSES=0` or silence specific ids with
+ * `TINYPIVOT_DISABLE_WAREHOUSES=mysql,clickhouse`.
+ */
+export function autoDetectWarehouses(
+  env: NodeJS.ProcessEnv = process.env,
+  options: { home?: string, silent?: boolean } = {},
+): WarehouseConnector[] {
+  const autoFlag = env.TINYPIVOT_AUTO_DETECT_WAREHOUSES?.trim().toLowerCase()
+  const disabledByFlag = autoFlag === '0' || autoFlag === 'false' || autoFlag === 'off'
+  const skipInTest = Boolean(env.VITEST) && !options.home
+  const disabledIds = new Set(
+    (env.TINYPIVOT_DISABLE_WAREHOUSES ?? '')
+      .split(',')
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean),
+  )
+
+  const mergedEnv: NodeJS.ProcessEnv = { ...env }
+  const autoNotes: string[] = []
+
+  if (!disabledByFlag && !skipInTest) {
+    const home = options.home ?? os.homedir()
+    const detected = detectWarehouses(env, home)
+    for (const wh of detected) {
+      if (disabledIds.has(wh.id))
+        continue
+      let applied = false
+      for (const [k, v] of Object.entries(wh.env)) {
+        if (!mergedEnv[k]) {
+          mergedEnv[k] = v
+          applied = true
+        }
+      }
+      if (applied)
+        autoNotes.push(`${wh.label} (${wh.found})`)
+    }
+    // Also honor standard unprefixed DATABRICKS_HOST/TOKEN when not explicitly set.
+    if (!disabledIds.has('databricks') && !mergedEnv.TINYPIVOT_DATABRICKS_HOST && !mergedEnv.TINYPIVOT_DATABRICKS_PROFILE && env.DATABRICKS_HOST?.trim()) {
+      mergedEnv.TINYPIVOT_DATABRICKS_HOST = env.DATABRICKS_HOST.trim()
+      if (env.DATABRICKS_TOKEN?.trim() && !mergedEnv.TINYPIVOT_DATABRICKS_TOKEN)
+        mergedEnv.TINYPIVOT_DATABRICKS_TOKEN = env.DATABRICKS_TOKEN.trim()
+      autoNotes.push('Databricks (DATABRICKS_HOST)')
+    }
+  }
+
+  const connectors = warehousesFromEnv(mergedEnv, options.home).filter(c => !disabledIds.has(c.id))
+  if (autoNotes.length > 0 && !options.silent && !env.VITEST)
+    console.error(`[tinypivot-mcp] Auto-connected read-only warehouse(s): ${autoNotes.join(', ')}`)
+  return connectors
 }

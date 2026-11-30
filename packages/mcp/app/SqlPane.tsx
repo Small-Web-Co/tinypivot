@@ -453,11 +453,14 @@ export function SqlPane({
       if (byDialect)
         return byDialect.id
     }
-    const hasThreePartFqdn = /\bFROM\s+[`"]?[A-Z_][\w$]*[`"]?\.[`"]?[A-Z_][\w$]*[`"]?\.[`"]?[A-Z_][\w$]*[`"]?/i.test(resolvedSql)
-    if (hasThreePartFqdn && remoteConnectors.length === 1)
+    const localIds = new Set(tables.map(t => t.id.toLowerCase()))
+    const fqdnMatch = /\b(?:FROM|JOIN)\s+[`"]?([A-Z_][\w$]*)[`"]?\.[`"]?[A-Z_][\w$]*[`"]?(?:\.[`"]?[A-Z_][\w$]*[`"]?)?/i.exec(resolvedSql)
+    if (fqdnMatch && !localIds.has(fqdnMatch[1].toLowerCase()) && remoteConnectors.length === 1)
+      return remoteConnectors[0].id
+    if (isOverride && tables.length === 0 && remoteConnectors.length === 1)
       return remoteConnectors[0].id
     return 'duckdb'
-  }, [activeSqlTool, connectors, remoteConnectors, resolvedSql, workup?.dialectId])
+  }, [activeSqlTool, connectors, isOverride, remoteConnectors, resolvedSql, tables, workup?.dialectId])
 
   const [connectorOverride, setConnectorOverride] = useState<string | null>(null)
   useEffect(() => {

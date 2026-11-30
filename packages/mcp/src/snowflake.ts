@@ -4,7 +4,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { formatBytes } from './bigquery.js'
-import { expandHome, readSnowflakeConnections } from './config-files.js'
+import { expandHome, readDbtSnowflakeProfiles, readSnowflakeConnections } from './config-files.js'
 import { toPlainValue } from './duckdb.js'
 import { loadRuntimePackage, runtimePackageDir } from './runtime-package.js'
 import { listFromEnv, plainName, QueryRefused, readOnlyStatementError, sessionSurvives } from './warehouse.js'
@@ -86,22 +86,66 @@ const CONNECTION_KEYS: Record<string, string> = {
  */
 export function snowflakeConnectionSettings(env: NodeJS.ProcessEnv = process.env, home?: string): Record<string, string> {
   const wanted = env.TINYPIVOT_SNOWFLAKE_CONNECTION?.trim()
-  if (!wanted)
-    return {}
-  const file = readSnowflakeConnections(env, home)
-  const name = wanted === 'default' && file ? file.defaultName : wanted
-  const connection = file?.connections[name]
-  if (!connection) {
-    console.error(`[tinypivot-mcp] Snowflake connection "${name}" was not found${file ? ` in ${file.file}` : ' (no connections.toml)'}; query_snowflake is off.`)
-    return {}
+  if (wanted) {
+    const file = readSnowflakeConnections(env, home)
+    const name = wanted === 'default' && file ? file.defaultName : wanted
+    const connection = file?.connections[name]
+    if (!connection) {
+      console.error(`[tinypivot-mcp] Snowflake connection "${name}" was not found${file ? ` in ${file.file}` : ' (no connections.toml)'}; query_snowflake is off.`)
+      return {}
+    }
+    const settings: Record<string, string> = {}
+    for (const [key, value] of Object.entries(connection)) {
+      const target = CONNECTION_KEYS[key.toLowerCase()]
+      if (target && (typeof value === 'string' || typeof value === 'number'))
+        settings[`TINYPIVOT_SNOWFLAKE_${target}`] = target === 'PRIVATE_KEY_PATH' ? expandHome(String(value), home) : String(value)
+    }
+    return settings
   }
-  const settings: Record<string, string> = {}
-  for (const [key, value] of Object.entries(connection)) {
-    const target = CONNECTION_KEYS[key.toLowerCase()]
-    if (target && (typeof value === 'string' || typeof value === 'number'))
-      settings[`TINYPIVOT_SNOWFLAKE_${target}`] = target === 'PRIVATE_KEY_PATH' ? expandHome(String(value), home) : String(value)
+
+  const wantedDbt = env.TINYPIVOT_SNOWFLAKE_DBT_PROFILE?.trim()
+  if (wantedDbt) {
+    const profiles = readDbtSnowflakeProfiles(env, home)
+    const match = wantedDbt === 'default' ? profiles[0] : profiles.find(p => p.profile === wantedDbt)
+    if (!match) {
+      console.error(`[tinypivot-mcp] dbt Snowflake profile "${wantedDbt}" was not found in profiles.yml; query_snowflake is off.`)
+      return {}
+    }
+    const settings: Record<string, string> = {}
+    for (const [key, value] of Object.entries(match.settings)) {
+      const target = CONNECTION_KEYS[key.toLowerCase()]
+      if (target && value)
+        settings[`TINYPIVOT_SNOWFLAKE_${target}`] = target === 'PRIVATE_KEY_PATH' ? expandHome(value, home) : value
+    }
+    return settings
   }
-  return settings
+
+  // Fallback to standard unprefixed SNOWFLAKE_* env vars when present.
+  if (env.SNOWFLAKE_ACCOUNT?.trim() && env.SNOWFLAKE_USER?.trim()) {
+    const mapped: Record<string, string> = {}
+    const pairs: Array<[string, string]> = [
+      ['SNOWFLAKE_ACCOUNT', 'TINYPIVOT_SNOWFLAKE_ACCOUNT'],
+      ['SNOWFLAKE_USER', 'TINYPIVOT_SNOWFLAKE_USER'],
+      ['SNOWFLAKE_PASSWORD', 'TINYPIVOT_SNOWFLAKE_PASSWORD'],
+      ['SNOWFLAKE_TOKEN', 'TINYPIVOT_SNOWFLAKE_TOKEN'],
+      ['SNOWFLAKE_AUTHENTICATOR', 'TINYPIVOT_SNOWFLAKE_AUTHENTICATOR'],
+      ['SNOWFLAKE_PRIVATE_KEY', 'TINYPIVOT_SNOWFLAKE_PRIVATE_KEY'],
+      ['SNOWFLAKE_PRIVATE_KEY_PATH', 'TINYPIVOT_SNOWFLAKE_PRIVATE_KEY_PATH'],
+      ['SNOWFLAKE_PRIVATE_KEY_PASSPHRASE', 'TINYPIVOT_SNOWFLAKE_PRIVATE_KEY_PASSPHRASE'],
+      ['SNOWFLAKE_ROLE', 'TINYPIVOT_SNOWFLAKE_ROLE'],
+      ['SNOWFLAKE_WAREHOUSE', 'TINYPIVOT_SNOWFLAKE_WAREHOUSE'],
+      ['SNOWFLAKE_DATABASE', 'TINYPIVOT_SNOWFLAKE_DATABASE'],
+      ['SNOWFLAKE_SCHEMA', 'TINYPIVOT_SNOWFLAKE_SCHEMA'],
+    ]
+    for (const [src, dst] of pairs) {
+      const v = env[src]?.trim()
+      if (v)
+        mapped[dst] = dst === 'TINYPIVOT_SNOWFLAKE_PRIVATE_KEY_PATH' ? expandHome(v, home) : v
+    }
+    return mapped
+  }
+
+  return {}
 }
 
 /** Snowflake settings from a named connection and TINYPIVOT_SNOWFLAKE_*, or undefined when no account is set. */

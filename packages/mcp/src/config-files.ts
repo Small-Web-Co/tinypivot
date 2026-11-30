@@ -126,3 +126,114 @@ export function clickHouseClientConfigFile(env: NodeJS.ProcessEnv = process.env,
 export function mysqlOptionFile(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
   return env.MYSQL_OPTION_FILE || path.join(home, '.my.cnf')
 }
+
+/* dbt: ~/.dbt/profiles.yml (or DBT_PROFILES_DIR/profiles.yml) for Snowflake targets. */
+
+export function dbtProfilesFile(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+  const dir = env.DBT_PROFILES_DIR?.trim()
+  return dir ? path.join(expandHome(dir, home), 'profiles.yml') : path.join(home, '.dbt', 'profiles.yml')
+}
+
+export interface DbtSnowflakeProfile {
+  file: string
+  profile: string
+  target: string
+  settings: Record<string, string>
+}
+
+function resolveDbtValue(raw: string, env: NodeJS.ProcessEnv): string {
+  const unquoted = raw.trim().replace(/^(["'])(.*)\1$/, '$2')
+  return unquoted.replace(
+    /\{\{\s*env_var\(\s*['"]([^'"]+)['"]\s*(?:,\s*['"]([^'"]*)['"]\s*)?\)\s*\}\}/g,
+    (_, key: string, fallback?: string) => env[key] ?? fallback ?? '',
+  ).trim()
+}
+
+/**
+ * Reads Snowflake targets from dbt's `profiles.yml` without adding a YAML dependency.
+ * Returns one entry per profile whose active (or first) Snowflake output has an account & user.
+ */
+export function readDbtSnowflakeProfiles(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): DbtSnowflakeProfile[] {
+  const file = dbtProfilesFile(env, home)
+  const text = readTextFile(file)
+  if (!text)
+    return []
+
+  const profiles = new Map<string, { target?: string, outputs: Map<string, Record<string, string>> }>()
+  let currentProfile: string | null = null
+  let inOutputs = false
+  let outputsIndent = -1
+  let currentOutput: string | null = null
+  let outputIndent = -1
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const trimmed = rawLine.trim()
+    if (!trimmed || trimmed.startsWith('#'))
+      continue
+    const indent = rawLine.length - rawLine.trimStart().length
+    const clean = trimmed.replace(/\s+#.*$/, '')
+    const colon = clean.indexOf(':')
+    if (colon <= 0)
+      continue
+    const key = clean.slice(0, colon).trim().replace(/^(["'])(.*)\1$/, '$2')
+    const val = clean.slice(colon + 1).trim()
+
+    if (indent === 0) {
+      currentProfile = key
+      inOutputs = false
+      currentOutput = null
+      outputsIndent = -1
+      outputIndent = -1
+      if (!profiles.has(key))
+        profiles.set(key, { outputs: new Map() })
+      continue
+    }
+    if (!currentProfile)
+      continue
+    const prof = profiles.get(currentProfile)!
+
+    if (inOutputs && indent <= outputsIndent) {
+      inOutputs = false
+      currentOutput = null
+    }
+    if (!inOutputs) {
+      if (key === 'target' && val) {
+        prof.target = resolveDbtValue(val, env)
+      }
+      else if (key === 'outputs' && !val) {
+        inOutputs = true
+        outputsIndent = indent
+        currentOutput = null
+        outputIndent = -1
+      }
+      continue
+    }
+
+    if (currentOutput === null || indent <= outputIndent) {
+      if (!val) {
+        currentOutput = key
+        outputIndent = indent
+        if (!prof.outputs.has(key))
+          prof.outputs.set(key, {})
+      }
+      continue
+    }
+
+    if (val) {
+      const targetMap = prof.outputs.get(currentOutput)!
+      targetMap[key.toLowerCase()] = resolveDbtValue(val, env)
+    }
+  }
+
+  const out: DbtSnowflakeProfile[] = []
+  for (const [profile, data] of profiles.entries()) {
+    const preferred = data.target ? data.outputs.get(data.target) : undefined
+    const entries: Array<[string, Record<string, string>]> = preferred && data.target
+      ? [[data.target, preferred], ...[...data.outputs.entries()].filter(([k]) => k !== data.target)]
+      : [...data.outputs.entries()]
+    const match = entries.find(([, s]) => s.type?.toLowerCase() === 'snowflake' && s.account && s.user)
+    if (match)
+      out.push({ file, profile, target: match[0], settings: match[1] })
+  }
+  return out
+}

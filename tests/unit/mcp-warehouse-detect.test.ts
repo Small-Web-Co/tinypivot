@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseIni } from '../../packages/mcp/src/config-files'
 import { runInitCommand } from '../../packages/mcp/src/init'
+import { autoDetectWarehouses } from '../../packages/mcp/src/server'
 import { detectWarehouses } from '../../packages/mcp/src/warehouse-detect'
 
 describe('finding warehouse sign-ins a person already has', () => {
@@ -14,7 +15,7 @@ describe('finding warehouse sign-ins a person already has', () => {
     vi.stubEnv('HOME', home)
     vi.stubEnv('USERPROFILE', home)
     vi.stubEnv('XDG_CONFIG_HOME', path.join(home, '.config'))
-    for (const name of ['CLICKHOUSE_CLIENT_CONFIG', 'MYSQL_OPTION_FILE', 'CLOUDSDK_CONFIG', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT', 'SNOWFLAKE_HOME', 'SNOWFLAKE_DEFAULT_CONNECTION_NAME', 'DATABRICKS_CONFIG_FILE'])
+    for (const name of ['CLICKHOUSE_CLIENT_CONFIG', 'MYSQL_OPTION_FILE', 'CLOUDSDK_CONFIG', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT', 'SNOWFLAKE_HOME', 'SNOWFLAKE_DEFAULT_CONNECTION_NAME', 'SNOWFLAKE_ACCOUNT', 'SNOWFLAKE_USER', 'DBT_PROFILES_DIR', 'DATABRICKS_CONFIG_FILE', 'DATABRICKS_HOST', 'DATABRICKS_TOKEN'])
       vi.stubEnv(name, '')
     vi.spyOn(console, 'log').mockImplementation(() => {})
   })
@@ -84,5 +85,43 @@ describe('finding warehouse sign-ins a person already has', () => {
 
   it('parses INI files with comments, quotes and keys before any section', () => {
     expect(parseIni('top = 1\n; note\n[client]\nuser = "reader"\n# x\npassword=secret\n')).toEqual({ '': { top: '1' }, 'client': { user: 'reader', password: 'secret' } })
+  })
+
+  it('autoDetectWarehouses connects detected local logins automatically, supports dbt profiles.yml & SNOWFLAKE_* env vars, and honors opt-out', async () => {
+    await signInEverywhere()
+    const auto = autoDetectWarehouses({}, { home, silent: true })
+    expect(auto.map(w => w.id)).toEqual(['bigquery', 'snowflake', 'databricks', 'clickhouse', 'mysql'])
+
+    // Opt-out disables auto-detection cleanly
+    expect(autoDetectWarehouses({ TINYPIVOT_AUTO_DETECT_WAREHOUSES: '0' }, { home, silent: true })).toEqual([])
+
+    // Per-warehouse disable list works cleanly
+    const filtered = autoDetectWarehouses({ TINYPIVOT_DISABLE_WAREHOUSES: 'mysql,clickhouse' }, { home, silent: true })
+    expect(filtered.map(w => w.id)).toEqual(['bigquery', 'snowflake', 'databricks'])
+
+    // Fresh home with only dbt profiles.yml (using env_var) auto-connects Snowflake
+    const dbtHome = await fs.mkdtemp(path.join(os.tmpdir(), 'tp-dbt-'))
+    try {
+      await fs.mkdir(path.join(dbtHome, '.dbt'), { recursive: true })
+      await fs.writeFile(
+        path.join(dbtHome, '.dbt', 'profiles.yml'),
+        `pharma_gtn:\n  target: prod\n  outputs:\n    prod:\n      type: snowflake\n      account: xy99999.us-east-1\n      user: "{{ env_var('DBT_SF_USER', 'ANALYST') }}"\n      authenticator: externalbrowser\n      warehouse: ANALYTICS_WH\n`,
+      )
+      const fromDbt = autoDetectWarehouses({ DBT_SF_USER: 'BRICE' }, { home: dbtHome, silent: true })
+      expect(fromDbt.map(w => w.toolName)).toEqual(['query_snowflake'])
+
+      // Standard unprefixed SNOWFLAKE_ACCOUNT + SNOWFLAKE_USER also auto-connects
+      const emptyHome = await fs.mkdtemp(path.join(os.tmpdir(), 'tp-empty-'))
+      try {
+        const fromStdEnv = autoDetectWarehouses({ SNOWFLAKE_ACCOUNT: 'acme-1', SNOWFLAKE_USER: 'ANALYST' }, { home: emptyHome, silent: true })
+        expect(fromStdEnv.map(w => w.toolName)).toEqual(['query_snowflake'])
+      }
+      finally {
+        await fs.rm(emptyHome, { recursive: true, force: true })
+      }
+    }
+    finally {
+      await fs.rm(dbtHome, { recursive: true, force: true })
+    }
   })
 })
