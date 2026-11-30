@@ -355,4 +355,47 @@ describe('token & imputed cost savings', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it('infers the active model automatically from harness configs, client names, and live session hooks', async () => {
+    const fs = await import('node:fs')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { inferModelFromClient, resolveModelPricing } = await import('../../packages/mcp/src/pricing')
+    const { DatasetStore } = await import('../../packages/mcp/src/store')
+    const { buildPiExtensionSource } = await import('../../packages/mcp/src/pi-extension')
+    const { buildOpenCodePluginSource } = await import('../../packages/mcp/src/opencode-plugin')
+
+    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-home-'))
+    try {
+      fs.mkdirSync(path.join(fakeHome, '.pi', 'agent'), { recursive: true })
+      fs.writeFileSync(path.join(fakeHome, '.pi', 'agent', 'settings.json'), JSON.stringify({ defaultModel: 'dgx-spark/DeepSeek-V4.1-Flash-1017-EXL3' }))
+      fs.mkdirSync(path.join(fakeHome, '.claude'), { recursive: true })
+      fs.writeFileSync(path.join(fakeHome, '.claude', 'settings.json'), JSON.stringify({ model: 'opus' }))
+      fs.mkdirSync(path.join(fakeHome, '.config', 'opencode'), { recursive: true })
+      fs.writeFileSync(path.join(fakeHome, '.config', 'opencode', 'opencode.json'), JSON.stringify({ model: 'anthropic/claude-haiku-4-5' }))
+
+      const piInferred = inferModelFromClient('pi', { homeDir: fakeHome, env: {} })
+      expect(piInferred).toEqual({ model: 'dgx-spark/DeepSeek-V4.1-Flash-1017-EXL3', source: 'config' })
+      expect(resolveModelPricing(piInferred!.model)).toMatchObject({ name: 'DeepSeek-V4.1-Flash-1017-EXL3', provider: 'DeepSeek', ratePerMillion: 0.28 })
+
+      expect(inferModelFromClient('claude-code', { homeDir: fakeHome, env: {} })).toEqual({ model: 'opus', source: 'config' })
+      expect(inferModelFromClient('opencode', { homeDir: fakeHome, env: {} })).toEqual({ model: 'anthropic/claude-haiku-4-5', source: 'config' })
+      expect(inferModelFromClient('antigravity', { homeDir: fakeHome, env: {} })).toEqual({ model: 'gemini-4-pro', source: 'client-default' })
+      expect(inferModelFromClient('cursor', { homeDir: fakeHome, env: {} })).toBeNull()
+
+      const store = new DatasetStore({ savingsPath: null })
+      expect(store.getModelSource()).toBe('default')
+      expect(store.setDetectedModel('dgx-spark/DeepSeek-V4.1-Flash-1017-EXL3', 'session')).toBe(true)
+      expect(store.getModelSource()).toBe('session')
+      expect(store.getActiveModel().name).toBe('DeepSeek-V4.1-Flash-1017-EXL3')
+
+      expect(buildPiExtensionSource()).toContain('model_select')
+      expect(buildPiExtensionSource()).toContain('/api/model')
+      expect(buildOpenCodePluginSource()).toContain('lastAssistantModel')
+      expect(buildOpenCodePluginSource()).toContain('/api/model')
+    }
+    finally {
+      fs.rmSync(fakeHome, { recursive: true, force: true })
+    }
+  })
 })

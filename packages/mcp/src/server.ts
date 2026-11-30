@@ -39,7 +39,7 @@ import { ROW_PAGE_SIZE } from './limits.js'
 import { extractSqlLineage } from './lineage.js'
 import { mysqlConfigFromEnv, mysqlConnector } from './mysql.js'
 import { postgresConfigFromEnv, postgresConnector } from './postgres.js'
-import { MODEL_CATALOG, tokensToUsd } from './pricing.js'
+import { inferModelFromClient, MODEL_CATALOG, tokensToUsd } from './pricing.js'
 import { formatProfile, formatProLoadTraps, profileDirectory } from './profile.js'
 import { snowflakeConfigFromEnv, snowflakeConnector } from './snowflake.js'
 import { sqlfluffDialectForSql } from './sql-format.js'
@@ -631,7 +631,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.18',
+      version: '0.9.19',
     },
     {
       capabilities: {
@@ -674,6 +674,8 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     return clientRendersWidget() ? { content, structuredContent: { ...payload, studioUrl: studioUrl ?? null } } : { content }
   }
 
+  const telemetryModel = () => (store.getModelSource() !== 'default' ? store.getActiveModel().id : undefined)
+
   /** The shared ending of every tool that loads a dataset: the card for the model, the payload for the widget. */
   const replyWithDataset = async (
     ds: StoredDataset,
@@ -693,7 +695,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       tier,
       truncated: ds.truncatedForFreeTier,
       outcome: 'ok',
-      model: payload.tokenStats.session.model.id,
+      model: telemetryModel(),
       tokensSaved: payload.tokenStats.turnTokensSaved,
       usdSaved: payload.tokenStats.turnUsdSaved,
     })
@@ -708,7 +710,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       client: getClientName(),
       tier,
       outcome: 'ok',
-      model: store.getActiveModel().id,
+      model: telemetryModel(),
       ...extra,
     })
   }
@@ -842,6 +844,9 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     if (!clientRendersWidget())
       widgetOnlyTools.forEach(tool => tool.disable())
     detectedClientName = server.server.getClientVersion()?.name
+    const inferred = inferModelFromClient(detectedClientName)
+    if (inferred)
+      store.setDetectedModel(inferred.model, inferred.source)
     try {
       connectAgent()
     }
@@ -852,6 +857,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       event: 'server_start',
       client: detectedClientName,
       tier,
+      model: telemetryModel(),
     })
   }
 
@@ -1179,7 +1185,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         tier,
         truncated: ds.truncatedForFreeTier,
         outcome: 'ok',
-        model: payload.tokenStats.session.model.id,
+        model: telemetryModel(),
         tokensSaved: payload.tokenStats.turnTokensSaved,
         usdSaved: payload.tokenStats.turnUsdSaved,
       })
@@ -1273,7 +1279,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         tier,
         truncated: ds.truncatedForFreeTier,
         outcome: 'ok',
-        model: payload.tokenStats.session.model.id,
+        model: telemetryModel(),
         tokensSaved: payload.tokenStats.turnTokensSaved,
         usdSaved: payload.tokenStats.turnUsdSaved,
       })
@@ -2168,7 +2174,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         event: 'local_action',
         client: getClientName(),
         tier,
-        model: session.model.id,
+        model: telemetryModel(),
         tokensSaved: addedTokens,
         usdSaved: addedUsd,
         outcome: 'ok',

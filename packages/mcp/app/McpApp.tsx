@@ -50,6 +50,7 @@ interface LifetimeSavings {
 
 interface SessionSavings {
   model: ModelPricing
+  modelSource?: 'session' | 'env' | 'config' | 'manual' | 'client-default' | 'default'
   turns: number
   localActions: number
   tokensSaved: number
@@ -289,6 +290,12 @@ export function McpApp() {
   }, [])
 
   const activeModel = tokenStats?.session?.model ?? modelCatalog[0] ?? FALLBACK_MODELS[0]
+  const activeModelSource = tokenStats?.session?.modelSource
+  const modelOptions = useMemo(() => {
+    if (modelCatalog.some(m => m.id === activeModel.id))
+      return modelCatalog
+    return [activeModel, ...modelCatalog]
+  }, [activeModel, modelCatalog])
 
   const savingsSummary = useMemo(() => {
     const rate = activeModel.ratePerMillion
@@ -1414,14 +1421,17 @@ export function McpApp() {
                   <div className="tp-mcp-savings-head">
                     <span className="tp-mcp-savings-title">
                       Token &amp; Cost Savings
+                      {activeModelSource && activeModelSource !== 'manual' && activeModelSource !== 'default'
+                        ? ' · auto'
+                        : ''}
                     </span>
                     <select
                       className="tp-mcp-model-select"
                       aria-label="Active LLM model"
-                      value={modelCatalog.some(m => m.id === activeModel.id) ? activeModel.id : modelCatalog[0]?.id}
+                      value={activeModel.id}
                       onChange={e => void handleModelChange(e.target.value)}
                     >
-                      {modelCatalog.map(m => (
+                      {modelOptions.map(m => (
                         <option key={m.id} value={m.id}>
                           {m.name}
                           {' '}

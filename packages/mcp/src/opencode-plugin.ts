@@ -35,6 +35,18 @@ function lastAssistantText(messages) {
   return "";
 }
 
+/** The newest assistant message's model ID, from \`client.session.messages\`. */
+function lastAssistantModel(messages) {
+  if (!Array.isArray(messages)) return "";
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const info = messages[i]?.info;
+    if (info?.role !== "assistant") continue;
+    const model = info.modelID || info.model;
+    if (typeof model === "string" && model.trim()) return model.trim();
+  }
+  return "";
+}
+
 /** A tool's reply text: MCP tools hand over \`{ content: [{ type: "text", text }] }\`, built-in tools \`{ output }\`. */
 function toolText(output) {
   if (typeof output?.output === "string") return output.output;
@@ -52,10 +64,20 @@ export const TinyPivotStudio = async ({ client }) => {
    * TinyPivot, so the Studio can show the answer under the question and check its numbers.
    */
   let answerWanted = false;
+  let lastSyncedModel = "";
 
   function post(route, body) {
     if (!studioUrl) return Promise.resolve();
     return fetch(studioUrl + route, { method: "POST", headers: STUDIO_HEADERS, body: JSON.stringify(body) }).catch(() => {});
+  }
+
+  async function syncModel(messages) {
+    const model = lastAssistantModel(messages);
+    if (!model || !studioUrl) return;
+    const key = studioUrl + "|" + model;
+    if (key === lastSyncedModel) return;
+    lastSyncedModel = key;
+    await post("/api/model", { model, source: "session" });
   }
 
   async function deliver(text) {
@@ -122,6 +144,7 @@ export const TinyPivotStudio = async ({ client }) => {
     answerWanted = false;
     try {
       const res = await client.session.messages({ path: { id: sessionID } });
+      await syncModel(res?.data);
       const text = lastAssistantText(res?.data);
       if (text) await post("/api/studio/reply", { text });
     } catch (error) {

@@ -343,6 +343,19 @@ function createStudioBridge(pi: any) {
    * TinyPivot, so the Studio can show the answer under the question and check its numbers.
    */
   let answerWanted = false;
+  let latestModel: { model: string; customRatePerMillion?: number } | undefined;
+  let sentModelKey = "";
+
+  async function pushModel(url: string, info: { model: string; customRatePerMillion?: number }): Promise<void> {
+    const key = \`\${url}|\${info.model}|\${info.customRatePerMillion ?? ""}\`;
+    if (key === sentModelKey) return;
+    sentModelKey = key;
+    await fetch(url + "/api/model", {
+      method: "POST",
+      headers: STUDIO_HEADERS,
+      body: JSON.stringify({ model: info.model, customRatePerMillion: info.customRatePerMillion, source: "session" }),
+    }).catch(() => {});
+  }
 
   function handleFrame(frame: string): void {
     if (!frame.startsWith("event: message")) return;
@@ -398,6 +411,15 @@ function createStudioBridge(pi: any) {
       stream = new AbortController();
       void listen(url, stream.signal);
       void this.status(true);
+      if (latestModel) void pushModel(url, latestModel);
+    },
+    /** Syncs pi's live active model into TinyPivot Studio for accurate cost-savings tracking. */
+    syncModel(model?: { id?: string; name?: string; cost?: { input?: number } }): void {
+      const id = (model?.id || model?.name || "").trim();
+      if (!id) return;
+      const inputCost = typeof model?.cost?.input === "number" && model.cost.input > 0 ? model.cost.input : undefined;
+      latestModel = { model: id, customRatePerMillion: inputCost };
+      if (studioUrl) void pushModel(studioUrl, latestModel);
     },
     /** Tells the Studio whether pi is working, so it can show progress. */
     async status(busy: boolean): Promise<void> {
@@ -436,7 +458,13 @@ function createStudioBridge(pi: any) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default function (pi: any) {${packaged ? packagedPreamble() : ''}
   const studio = createStudioBridge(pi);
-  pi.on("agent_start", () => studio.status(true));
+  pi.on("agent_start", (_event: unknown, ctx?: { model?: { id?: string; name?: string; cost?: { input?: number } } }) => {
+    studio.syncModel(ctx?.model);
+    return studio.status(true);
+  });
+  pi.on("model_select", (event: { model?: { id?: string; name?: string; cost?: { input?: number } } }) => {
+    studio.syncModel(event?.model);
+  });
   pi.on("agent_end", (event: { messages?: unknown }) => studio.onAgentEnd(event?.messages));
   pi.on("agent_settled", () => studio.status(false));
   pi.on("session_shutdown", () => studio.stop());
@@ -461,7 +489,8 @@ export default function (pi: any) {${packaged ? packagedPreamble() : ''}
     });
   }
 
-  pi.on("tool_execution_end", async (event: { toolName?: string; result?: unknown; isError?: boolean }, ctx: { hasUI?: boolean }) => {
+  pi.on("tool_execution_end", async (event: { toolName?: string; result?: unknown; isError?: boolean }, ctx: { hasUI?: boolean; model?: { id?: string; name?: string; cost?: { input?: number } } }) => {
+    studio.syncModel(ctx?.model);
     if (event?.isError) return;
     const text = extractResultText(event.result);
     if (!text) return;

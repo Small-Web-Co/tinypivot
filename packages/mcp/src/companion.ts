@@ -728,11 +728,15 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
     if (req.method === 'POST' && pathname === '/api/model') {
       const body = await readJsonBody(req)
       if (typeof body.model === 'string') {
-        options.store.setActiveModel(
-          body.model,
-          typeof body.customRatePerMillion === 'number' ? body.customRatePerMillion : undefined,
-        )
-        broadcastUpdate()
+        const customRate = typeof body.customRatePerMillion === 'number' ? body.customRatePerMillion : undefined
+        if (body.source === 'session') {
+          if (options.store.setDetectedModel(body.model, 'session', customRate))
+            broadcastUpdate()
+        }
+        else {
+          options.store.setActiveModel(body.model, customRate)
+          broadcastUpdate()
+        }
       }
       sendJson(res, 200, { session: options.store.getSessionSavings() })
       return
@@ -759,7 +763,7 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       recordTelemetry({
         event: 'local_action',
         tier: isProCompanion(options) ? 'pro' : 'free',
-        model: result.session.model.id,
+        model: result.session.modelSource !== 'default' ? result.session.model.id : undefined,
         tokensSaved: result.addedTokens,
         usdSaved: tokensToUsd(result.addedTokens, result.session.model.ratePerMillion),
         outcome: 'ok',

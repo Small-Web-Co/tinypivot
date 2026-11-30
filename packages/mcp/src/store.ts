@@ -1,5 +1,5 @@
 import type { ChartConfig, ChartThemePreset, DataGridViewMode, PivotConfig, XlsxInspectResult, XlsxSampleRow, XlsxSheetSummary } from '@smallwebco/tinypivot-core'
-import type { ModelPricing } from './pricing.js'
+import type { ModelPricing, ModelSource } from './pricing.js'
 import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -14,7 +14,7 @@ import {
   readXlsxBuffer,
   resolveExcelJS,
 } from '@smallwebco/tinypivot-core'
-import { DEFAULT_MODEL_PRICING, resolveModelPricing, tokensToUsd } from './pricing.js'
+import { DEFAULT_MODEL_PRICING, detectModelFromEnv, resolveModelPricing, tokensToUsd } from './pricing.js'
 
 const VALID_VISUAL_THEMES = new Set<ChartThemePreset>(CHART_THEME_IDS)
 
@@ -160,6 +160,7 @@ function saveLifetimeSavings(snapshot: LifetimeSavingsSnapshot, filePath: string
 
 export interface SessionSavingsSnapshot {
   model: ModelPricing
+  modelSource: ModelSource
   turns: number
   localActions: number
   tokensSaved: number
@@ -868,15 +869,9 @@ export class DatasetStore {
   private sessionDatasetIds = new Map<string, string[]>()
   private sessionActiveId = new Map<string, string>()
   private activeId: string | null = null
-  private activeModel: ModelPricing = resolveModelPricing(
-    process.env.TINYPIVOT_LLM_MODEL
-    ?? process.env.TINYPIVOT_MODEL
-    ?? process.env.ANTHROPIC_MODEL
-    ?? process.env.OPENAI_MODEL
-    ?? process.env.GEMINI_MODEL
-    ?? process.env.PI_MODEL
-    ?? (process.env.VITEST ? undefined : loadSavedModel()),
-  )
+  private activeModel: ModelPricing
+  private modelSource: ModelSource
+  private manualOverrideInSession = false
 
   /** TINYPIVOT_THEME pins this process's theme until the user picks one; otherwise the saved preference rules. */
   private pinnedTheme: ChartThemePreset | undefined = process.env.TINYPIVOT_THEME ? parseVisualTheme(process.env.TINYPIVOT_THEME) : undefined
@@ -889,6 +884,10 @@ export class DatasetStore {
   private maxRowsPerDataset: number
 
   constructor(options: { maxRowsPerDataset?: number, savingsPath?: string | null } = {}) {
+    const envModel = detectModelFromEnv()
+    const savedModel = !envModel && !process.env.VITEST ? loadSavedModel() : undefined
+    this.activeModel = resolveModelPricing(envModel ?? savedModel)
+    this.modelSource = envModel ? 'env' : savedModel ? 'manual' : 'default'
     this.maxRowsPerDataset = options.maxRowsPerDataset ?? Number.POSITIVE_INFINITY
     this.savingsPath = options.savingsPath !== undefined
       ? options.savingsPath
@@ -1241,12 +1240,44 @@ export class DatasetStore {
     return chosen
   }
 
+  getModelSource(): ModelSource {
+    return this.modelSource
+  }
+
   setActiveModel(modelInput?: string, customRatePerMillion?: number): ModelPricing {
     if (modelInput || customRatePerMillion !== undefined) {
       this.activeModel = resolveModelPricing(modelInput ?? this.activeModel.name, customRatePerMillion)
+      this.modelSource = 'manual'
+      this.manualOverrideInSession = true
       saveModelPreference(this.activeModel.id)
     }
     return this.activeModel
+  }
+
+  /**
+   * Apply a model inferred from the live session (pi/OpenCode), env var, or host config.
+   * Never overwrites an explicit in-session manual Studio pick (except on a live session switch),
+   * and does not overwrite saved preferences so switching harnesses never leaks stale models.
+   */
+  setDetectedModel(
+    modelInput: string,
+    source: Exclude<ModelSource, 'manual' | 'default'>,
+    customRatePerMillion?: number,
+  ): boolean {
+    if (!modelInput.trim())
+      return false
+    if (source !== 'session') {
+      if (this.manualOverrideInSession || this.modelSource === 'session' || this.modelSource === 'env')
+        return false
+    }
+    const resolved = resolveModelPricing(modelInput, customRatePerMillion)
+    const changed = resolved.id !== this.activeModel.id
+      || resolved.name !== this.activeModel.name
+      || resolved.ratePerMillion !== this.activeModel.ratePerMillion
+      || this.modelSource !== source
+    this.activeModel = resolved
+    this.modelSource = source
+    return changed
   }
 
   private bumpLifetime(delta: { turns?: number, localActions?: number, rows?: number, tokensSaved: number }): void {
@@ -1300,6 +1331,7 @@ export class DatasetStore {
     const lifetime = this.savingsPath ? loadLifetimeSavings(this.savingsPath) : this.lifetimeCache
     return {
       model,
+      modelSource: this.modelSource,
       turns: this.sessionTurns,
       localActions: this.sessionLocalActions,
       tokensSaved: this.sessionTokensSaved,
