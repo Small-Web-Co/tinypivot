@@ -26,6 +26,7 @@ import {
   chartMarkers,
   chartPatternFill,
   createDefaultChartConfig,
+  extractSeriesYValues,
   formatChartValue,
   formatFieldLabel,
   getChartGuidance,
@@ -42,6 +43,7 @@ import {
   processChartDataForScatter,
   resolveChartSortOrder,
   resolveChartTheme,
+  shouldStartYAxisAtZero,
 } from '@smallwebco/tinypivot-core'
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import D3Chart from './D3Chart.vue'
@@ -581,6 +583,18 @@ const chartOptionsWithCategories = computed<ApexOptions>(() => {
     options.xaxis = {
       ...options.xaxis,
       categories: chartLabels.value,
+    }
+  }
+
+  // Best-practice zero baseline on numeric Y-axes unless negative values exist or explicitly disabled
+  if (!['pie', 'donut', 'radar', 'heatmap'].includes(config.type) && !Array.isArray(options.yaxis)) {
+    const yValues = extractSeriesYValues(chartSeries.value)
+    if (shouldStartYAxisAtZero(yValues, config.options?.startAtZero)) {
+      options.yaxis = {
+        ...options.yaxis,
+        min: 0,
+        forceNiceScale: true,
+      }
     }
   }
 

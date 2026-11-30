@@ -7,11 +7,17 @@ import { EXTENSION_HEADER } from './agent-bridge.js'
  * when to use them, so tables of figures go through TinyPivot without the user asking.
  */
 export const PI_ENTRY_EXTRAS = {
-  description: 'Show any table of figures, ranking, breakdown, trend, chart or pivot to the user. Use it instead of Markdown tables.',
+  description: 'Show any table of figures, ranking, breakdown, trend, map, chart or pivot to the user. Prefer 1 workup CTE via query/query_* with db.schema.table names, or pass the full workup CTE in sql on load_file/load_data.',
   toolExposure: {
     load_file: 'direct',
     load_data: 'direct',
     query: 'direct',
+    query_snowflake: 'direct',
+    query_bigquery: 'direct',
+    query_databricks: 'direct',
+    query_postgres: 'direct',
+    query_clickhouse: 'direct',
+    query_mysql: 'direct',
     configure_chart: 'direct',
     configure_pivot: 'direct',
   },

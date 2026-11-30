@@ -407,12 +407,50 @@ export type ChartType
     | 'radar'
     // D3-rendered (lazy-loaded from `@smallwebco/tinypivot-core/d3`)
     | 'choropleth'
+    | 'geoSpike'
+    | 'geoBubble'
+    | 'waterfall'
+    | 'lollipop'
+    | 'marimekko'
     | 'bullet'
     | 'radialBar'
     | 'radialArea'
     | 'treemap'
     | 'sunburst'
     | 'slope'
+    | 'custom'
+
+/** One declarative mark layer inside a `custom` D3 Grammar-of-Graphics chart. */
+export type CustomD3Mark = 'bar' | 'line' | 'area' | 'point' | 'rule' | 'rect' | 'tick' | 'text' | 'spike'
+
+export interface CustomD3Layer {
+  mark: CustomD3Mark
+  x?: string
+  x2?: string
+  y?: string
+  y2?: string
+  color?: string
+  size?: string
+  label?: string
+  /** Constant Y reference value (for `rule` or horizontal benchmark lines). */
+  yValue?: number
+  /** Constant X reference value (for vertical `rule` lines). */
+  xValue?: string | number
+  opacity?: number
+  dashed?: boolean
+  strokeWidth?: number
+}
+
+/** Declarative multi-layer D3 visualization spec (safe JSON, unlimited visual compositions). */
+export interface CustomD3Spec {
+  /** Optional geographic basemap (`world` | `us-states` | `auto`); overlays layers at region centroids. */
+  geography?: ChartGeography
+  /** Column holding country, US state, or sales-region names when `geography` is set. */
+  geoField?: string
+  /** Start Y-axis at 0 by default when all values are non-negative. */
+  startAtZero?: boolean
+  layers: CustomD3Layer[]
+}
 
 /** Where a choropleth draws. `'auto'` picks from the region names in the data. */
 export type ChartGeography = 'auto' | 'world' | 'us-states'
@@ -517,6 +555,10 @@ export interface ChartOptions {
   stacked?: boolean
   /** Show grid lines */
   showGrid?: boolean
+  /** Start numeric Y-axis at 0 when all values are non-negative (default: true, best-practice baseline) */
+  startAtZero?: boolean
+  /** Declarative multi-layer D3 spec for `type: 'custom'` charts */
+  customSpec?: CustomD3Spec
   /** Enable zoom */
   enableZoom?: boolean
   /** Number format for values */

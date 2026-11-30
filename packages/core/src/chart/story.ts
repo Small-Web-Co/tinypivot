@@ -5,7 +5,15 @@
  * checked against the picture (and the grid) — no model writes them.
  */
 import type { ChartConfig } from '../types'
-import { processChartDataForBullet, processChartDataForChoropleth, processChartDataForHierarchy, processChartDataForSlope } from './d3-data'
+import {
+  processChartDataForBullet,
+  processChartDataForChoropleth,
+  processChartDataForHierarchy,
+  processChartDataForLollipop,
+  processChartDataForMarimekko,
+  processChartDataForSlope,
+  processChartDataForWaterfall,
+} from './d3-data'
 import { formatCompactChartValue } from './d3-theme'
 import { regionDisplayName } from './geo'
 import { formatFieldLabel, processChartData } from './index'
@@ -221,8 +229,78 @@ function slopeStory(data: Record<string, unknown>[], config: ChartConfig): Story
   }
 }
 
+function geoOverlayStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const base = choroplethStory(data, config)
+  if (!base)
+    return null
+  const noun = measureNoun(config)
+  const dek = config.type === 'geoSpike'
+    ? `Spike height shows ${noun} from 0 at each region centroid.`
+    : `Bubble area scales proportionally with ${noun} from 0.`
+  return { ...base, dek }
+}
+
+function waterfallStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const wf = processChartDataForWaterfall(data, config)
+  if (wf.steps.length === 0)
+    return null
+  const drivers = wf.steps.filter(s => s.kind === 'increase' || s.kind === 'decrease')
+  const biggest = [...drivers].sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0]
+  const noun = measureNoun(config)
+  const headline = biggest
+    ? `Net ${noun}: ${compact(config, wf.netTotal)}; largest move is ${biggest.label} (${biggest.delta >= 0 ? '+' : ''}${compact(config, biggest.delta)})`
+    : `Net ${noun}: ${compact(config, wf.netTotal)}`
+  return {
+    headline,
+    dek: 'Steps bridge from 0 to the final total; positive moves rise, negative moves step down.',
+    callouts: biggest ? [biggest.label] : [],
+  }
+}
+
+function lollipopStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const lol = processChartDataForLollipop(data, config)
+  if (lol.rows.length === 0)
+    return null
+  const [top] = lol.rows
+  const noun = measureNoun(config)
+  if (lol.mode === 'dumbbell') {
+    const byGap = [...lol.rows].filter(r => r.delta !== undefined).sort((a, b) => Math.abs(b.delta!) - Math.abs(a.delta!))
+    const widest = byGap[0]
+    return {
+      headline: widest
+        ? `${widest.label} shows the widest shift (${widest.delta! >= 0 ? '+' : ''}${compact(config, widest.delta!)}) between ${lol.compareLabel} and ${lol.primaryLabel}`
+        : `${top.label} leads at ${compact(config, top.value)} ${noun}`,
+      dek: `Stems connect ${lol.compareLabel} to ${lol.primaryLabel} on a zero-based scale.`,
+      callouts: widest ? [widest.label] : [top.label],
+    }
+  }
+  return {
+    headline: `${top.label} leads at ${compact(config, top.value)} ${noun}`,
+    dek: `Ranked stems starting from 0 across ${lol.rows.length} ${categoryNoun(config, lol.rows.length)}.`,
+    callouts: lol.rows.slice(0, 2).map(r => r.label),
+  }
+}
+
+function marimekkoStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const mk = processChartDataForMarimekko(data, config)
+  if (mk.columns.length === 0)
+    return null
+  const [widest] = [...mk.columns].sort((a, b) => b.total - a.total)
+  const noun = measureNoun(config)
+  return {
+    headline: `${widest.label} accounts for ${Math.round(widest.widthShare * 100)}% of total ${noun} (${compact(config, widest.total)})`,
+    dek: `Column width is total ${noun}; stacked tile height shows 0–100% mix within each column.`,
+    callouts: [widest.label],
+  }
+}
+
 const STORIES: Partial<Record<ChartConfig['type'], (data: Record<string, unknown>[], config: ChartConfig) => StoryBody | null>> = {
   choropleth: choroplethStory,
+  geoSpike: geoOverlayStory,
+  geoBubble: geoOverlayStory,
+  waterfall: waterfallStory,
+  lollipop: lollipopStory,
+  marimekko: marimekkoStory,
   bullet: bulletStory,
   radialBar: radialBarStory,
   radialArea: radialAreaStory,

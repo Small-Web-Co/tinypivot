@@ -64,6 +64,8 @@ interface StudioWorkspaceProps {
   rows: Record<string, unknown>[]
   totalRows: number
   loading: boolean
+  /** Optional status message shown in-place over the chart area while reloading or waiting on the agent. */
+  busyLabel?: string
   licenseReady: boolean
   visualTheme: ChartThemePreset
   gridTheme: Theme
@@ -262,6 +264,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     rows,
     totalRows,
     loading,
+    busyLabel,
     licenseReady,
     visualTheme,
     gridTheme,
@@ -483,8 +486,18 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
         {!collapsed && (
           <div
             ref={visualPaneRef}
-            className={`tp-ws-pane-body tp-mcp-view-${visualMode} ${!customizeOpen ? 'tp-mcp-focus' : ''}`}
+            className={`tp-ws-pane-body tp-mcp-view-${visualMode} ${!customizeOpen ? 'tp-mcp-focus' : ''} ${busyLabel ? 'is-reloading' : ''}`}
+            aria-busy={Boolean(busyLabel)}
           >
+            {busyLabel && (
+              <div className="tp-chart-loading-overlay" role="status" aria-live="polite">
+                <div className="tp-chart-loading-bar" aria-hidden="true" />
+                <div className="tp-chart-loading-pill">
+                  <span className="tp-chart-loading-dot" aria-hidden="true" />
+                  <span>{busyLabel}</span>
+                </div>
+              </div>
+            )}
             {licenseReady && rows.length > 0
               ? (
                   <DataGrid

@@ -268,15 +268,17 @@ describe('proof-of-work lineage & aggregation tracing', () => {
     const workup = composeFullWorkupSql(stepChart, [stepSf, stepDuck, stepChart])
     expect(workup.isComposed).toBe(true)
     expect(workup.isLocalFileOnly).toBe(false)
+    expect(workup.isInlineDataOnly).toBe(false)
     expect(workup.dialectId).toBe('snowflake')
     expect(workup.dialectLabel).toBe('Snowflake SQL')
+    expect(workup.fullSql).toContain('-- Snowflake SQL · LAI Raw Pull · source: DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.GTN_BRAND_MARKET_SHARE')
     expect(workup.fullSql).toContain('WITH filtered AS (')
     expect(workup.fullSql).toContain('DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.GTN_BRAND_MARKET_SHARE')
     expect(workup.fullSql).toContain('lai_raw AS (')
     expect(workup.fullSql).toContain('FROM lai_raw')
   })
 
-  it('flags plain load_file steps without provenance SQL as local-file-only and detects Snowflake dialect when provenance SQL is attached', () => {
+  it('flags plain load_file and load_data steps without provenance SQL and detects Snowflake dialect when provenance SQL is attached', () => {
     const plainLoad = {
       id: 'step-file-only',
       at: '2026-11-30T14:00:00Z',
@@ -290,7 +292,22 @@ describe('proof-of-work lineage & aggregation tracing', () => {
     }
     const plainWorkup = composeFullWorkupSql(plainLoad, [plainLoad])
     expect(plainWorkup.isLocalFileOnly).toBe(true)
+    expect(plainWorkup.isInlineDataOnly).toBe(false)
     expect(plainWorkup.localFileName).toBe('insulin_glargine_non_originator_share_monthly.csv')
+
+    const inlineLoad = {
+      id: 'step-inline-only',
+      at: '2026-11-30T14:05:00Z',
+      actor: 'agent' as const,
+      tool: 'load_data',
+      datasetId: 'nemluvio_top_3_payers_temp',
+      datasetName: 'Nemluvio Top 3 Payers',
+      rows: 27,
+      editableSql: 'SELECT *\nFROM nemluvio_top_3_payers_temp',
+    }
+    const inlineWorkup = composeFullWorkupSql(inlineLoad, [inlineLoad])
+    expect(inlineWorkup.isLocalFileOnly).toBe(false)
+    expect(inlineWorkup.isInlineDataOnly).toBe(true)
 
     const withProvenance = {
       ...plainLoad,
@@ -298,6 +315,7 @@ describe('proof-of-work lineage & aggregation tracing', () => {
     }
     const provWorkup = composeFullWorkupSql(withProvenance, [withProvenance])
     expect(provWorkup.isLocalFileOnly).toBe(false)
+    expect(provWorkup.isInlineDataOnly).toBe(false)
     expect(provWorkup.dialectId).toBe('snowflake')
     expect(provWorkup.dialectLabel).toBe('Snowflake SQL')
     expect(provWorkup.fullSql).toContain('DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.GTN_BRAND_MARKET_SHARE')

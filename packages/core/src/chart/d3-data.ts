@@ -257,3 +257,225 @@ export function processChartDataForSlope(data: Record<string, unknown>[], config
     .sort((a, b) => b.end - a.end)
   return { from: first.name, to: last.name, rows, skippedPeriods: periods.slice(1, -1) }
 }
+
+// ---------------------------------------------------------------------------
+// Waterfall (bridge)
+// ---------------------------------------------------------------------------
+
+export interface WaterfallStep {
+  label: string
+  delta: number
+  start: number
+  end: number
+  kind: 'start' | 'increase' | 'decrease' | 'total'
+}
+
+export interface WaterfallData {
+  steps: WaterfallStep[]
+  min: number
+  max: number
+  netTotal: number
+}
+
+const TOTAL_LABEL_RE = /^(?:total|net|ending|final|net\s+sales|net\s+revenue|net\s+mrr|ending\s+mrr)$/i
+
+/** Builds cumulative bridge steps starting at 0, appending a grounded Net/Total column unless already present. */
+export function processChartDataForWaterfall(data: Record<string, unknown>[], config: ChartConfig): WaterfallData {
+  const empty: WaterfallData = { steps: [], min: 0, max: 0, netTotal: 0 }
+  if (!config.xAxis || !config.yAxis || data.length === 0)
+    return empty
+  const entries = sortCategoryEntries(config, aggregateByCategory(data, config.xAxis.field, config.yAxis.field, config.yAxis.aggregation))
+  if (entries.length === 0)
+    return empty
+
+  const steps: WaterfallStep[] = []
+  let running = 0
+  entries.forEach((entry, idx) => {
+    const isExplicitTotal = idx > 0 && idx === entries.length - 1 && TOTAL_LABEL_RE.test(entry.category.trim())
+    if (isExplicitTotal) {
+      steps.push({ label: entry.category, delta: entry.value, start: 0, end: entry.value, kind: 'total' })
+      running = entry.value
+      return
+    }
+    const start = idx === 0 ? 0 : running
+    const end = start + entry.value
+    steps.push({
+      label: entry.category,
+      delta: entry.value,
+      start,
+      end,
+      kind: idx === 0 ? 'start' : entry.value >= 0 ? 'increase' : 'decrease',
+    })
+    running = end
+  })
+
+  if (steps.length > 1 && steps[steps.length - 1].kind !== 'total') {
+    steps.push({ label: 'Total', delta: running, start: 0, end: running, kind: 'total' })
+  }
+
+  const allY = steps.flatMap(s => [s.start, s.end, 0])
+  return {
+    steps,
+    min: Math.min(0, ...allY),
+    max: Math.max(0, ...allY),
+    netTotal: running,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lollipop & Dumbbell
+// ---------------------------------------------------------------------------
+
+export const LOLLIPOP_MAX_ROWS = 36
+
+export interface LollipopRow {
+  label: string
+  value: number
+  /** Optional comparison value (from `targetField` or 2nd series) turning the chart into a dumbbell. */
+  compare?: number
+  delta?: number
+}
+
+export interface LollipopData {
+  rows: LollipopRow[]
+  mode: 'lollipop' | 'dumbbell'
+  primaryLabel: string
+  compareLabel?: string
+  min: number
+  max: number
+  truncated: number
+}
+
+export function processChartDataForLollipop(data: Record<string, unknown>[], config: ChartConfig): LollipopData {
+  const primaryLabel = config.yAxis?.label || (config.yAxis ? formatFieldLabel(config.yAxis.field) : 'Value')
+  const empty: LollipopData = { rows: [], mode: 'lollipop', primaryLabel, min: 0, max: 0, truncated: 0 }
+  if (!config.xAxis || !config.yAxis || data.length === 0)
+    return empty
+
+  // Dumbbell via 2-value seriesField (e.g. 2025 vs 2026)
+  if (config.seriesField && !config.targetField) {
+    const slope = processChartDataForSlope(data, config)
+    if (slope && slope.rows.length > 0) {
+      const kept = slope.rows.slice(0, LOLLIPOP_MAX_ROWS)
+      const rows: LollipopRow[] = kept.map(r => ({
+        label: r.label,
+        value: r.end,
+        compare: r.start,
+        delta: r.end - r.start,
+      }))
+      const vals = rows.flatMap(r => [r.value, r.compare ?? 0])
+      return {
+        rows,
+        mode: 'dumbbell',
+        primaryLabel: slope.to,
+        compareLabel: slope.from,
+        min: Math.min(0, ...vals),
+        max: Math.max(0, ...vals),
+        truncated: Math.max(0, slope.rows.length - kept.length),
+      }
+    }
+  }
+
+  const actuals = sortCategoryEntries(config, aggregateByCategory(data, config.xAxis.field, config.yAxis.field, config.yAxis.aggregation))
+  const targets = config.targetField
+    ? new Map(aggregateByCategory(data, config.xAxis.field, config.targetField.field, config.targetField.aggregation).map(e => [e.category, e.value]))
+    : null
+  const kept = actuals.slice(0, LOLLIPOP_MAX_ROWS)
+  const rows: LollipopRow[] = kept.map((entry) => {
+    const compare = targets?.get(entry.category)
+    return {
+      label: entry.category,
+      value: entry.value,
+      ...(compare !== undefined ? { compare, delta: entry.value - compare } : {}),
+    }
+  })
+  const vals = rows.flatMap(r => [r.value, ...(r.compare !== undefined ? [r.compare] : [])])
+  return {
+    rows,
+    mode: targets ? 'dumbbell' : 'lollipop',
+    primaryLabel,
+    compareLabel: config.targetField ? (config.targetField.label || formatFieldLabel(config.targetField.field)) : undefined,
+    min: Math.min(0, ...vals),
+    max: Math.max(0, ...vals),
+    truncated: Math.max(0, actuals.length - kept.length),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Marimekko (variable-width 100% stacked mosaic)
+// ---------------------------------------------------------------------------
+
+export interface MarimekkoTile {
+  series: string
+  value: number
+  /** 0..1 share within this column */
+  y0: number
+  y1: number
+  shareOfColumn: number
+  shareOfTotal: number
+}
+
+export interface MarimekkoColumn {
+  label: string
+  total: number
+  /** 0..1 horizontal position */
+  x0: number
+  x1: number
+  widthShare: number
+  tiles: MarimekkoTile[]
+}
+
+export interface MarimekkoData {
+  columns: MarimekkoColumn[]
+  seriesNames: string[]
+  grandTotal: number
+}
+
+export function processChartDataForMarimekko(data: Record<string, unknown>[], config: ChartConfig): MarimekkoData {
+  const empty: MarimekkoData = { columns: [], seriesNames: [], grandTotal: 0 }
+  if (!config.xAxis || !config.yAxis || data.length === 0)
+    return empty
+  const chart = processChartData(data, config)
+  if (chart.categories.length === 0 || chart.series.length === 0)
+    return empty
+
+  const colSpecs = chart.categories.map((label, ci) => {
+    const rawTiles = chart.series.map(s => ({ series: s.name, value: Math.max(0, s.data[ci] ?? 0) }))
+    const total = rawTiles.reduce((sum, t) => sum + t.value, 0)
+    return { label, total, rawTiles }
+  }).filter(c => c.total > 0)
+
+  const grandTotal = colSpecs.reduce((sum, c) => sum + c.total, 0)
+  if (grandTotal <= 0)
+    return empty
+
+  let xCursor = 0
+  const columns: MarimekkoColumn[] = colSpecs.map((col) => {
+    const widthShare = col.total / grandTotal
+    const x0 = xCursor
+    const x1 = xCursor + widthShare
+    xCursor = x1
+
+    let yCursor = 0
+    const tiles: MarimekkoTile[] = col.rawTiles
+      .filter(t => t.value > 0)
+      .map((t) => {
+        const shareOfColumn = t.value / col.total
+        const y0 = yCursor
+        const y1 = yCursor + shareOfColumn
+        yCursor = y1
+        return {
+          series: t.series,
+          value: t.value,
+          y0,
+          y1,
+          shareOfColumn,
+          shareOfTotal: t.value / grandTotal,
+        }
+      })
+
+    return { label: col.label, total: col.total, x0, x1, widthShare, tiles }
+  })
+
+  return { columns, seriesNames: chart.series.map(s => s.name), grandTotal }
+}

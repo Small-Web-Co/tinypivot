@@ -25,6 +25,7 @@ import {
   chartMarkers,
   chartPatternFill,
   createDefaultChartConfig,
+  extractSeriesYValues,
   formatChartValue,
   formatFieldLabel,
   getChartGuidance,
@@ -41,6 +42,7 @@ import {
   processChartDataForScatter,
   resolveChartSortOrder,
   resolveChartTheme,
+  shouldStartYAxisAtZero,
 } from '@smallwebco/tinypivot-core'
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { D3Chart } from './D3Chart'
@@ -611,6 +613,18 @@ export function ChartBuilder({
       }
     }
 
+    // Best-practice zero baseline on numeric Y-axes unless negative values exist or explicitly disabled
+    if (!['pie', 'donut', 'radar', 'heatmap'].includes(config.type) && !Array.isArray(options.yaxis)) {
+      const yValues = extractSeriesYValues(chartSeries)
+      if (shouldStartYAxisAtZero(yValues, config.options?.startAtZero)) {
+        options.yaxis = {
+          ...options.yaxis,
+          min: 0,
+          forceNiceScale: true,
+        }
+      }
+    }
+
     if (config.type === 'pie' || config.type === 'donut') {
       options.labels = chartLabels
     }
@@ -660,7 +674,7 @@ export function ChartBuilder({
     }
 
     return options
-  }, [chartOptions, chartConfig, chartLabels, activeChartTheme, theme])
+  }, [chartOptions, chartConfig, chartLabels, chartSeries, activeChartTheme, theme])
 
   // Emit initial config on mount
   useEffect(() => {

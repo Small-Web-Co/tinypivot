@@ -3,6 +3,7 @@ import type {
   ChartAggregation,
   ChartConfig,
   ChartThemePreset,
+  CustomD3Spec,
   PivotConfig,
 } from '@smallwebco/tinypivot-core'
 import type { AnalyzeMethod } from './analyze.js'
@@ -79,12 +80,11 @@ export function buildInstructions({
     ? `For ${warehouses.map(w => `${w.label} (\`${w.toolName}\`)`).join(', ')}: call \`profile(warehouse="${warehouses[0].id}", tables=["<dataset_or_table>"] or query="<keywords>")\` ONCE first (get exact schemas, row counts${hasFeature(isPro, 'profile_relational') ? ', distinct values, date ranges, and NULL/fan-out/currency traps' : ''} — skip INFORMATION_SCHEMA and SELECT * LIMIT probes), then answer in 1 call via \`${warehouses[0].toolName}\` using one self-contained CTE (\`WITH ... AS (...) SELECT ...\`) (supports \`sql\` or \`queries[]\` up to 6 SELECTs) or \`analyze(method, warehouse="${warehouses[0].id}", table="...")\`. Fix any [AUDIT] warnings before answering.`
     : ''
   return [
-    'Show figures through TinyPivot: any ranking, breakdown, comparison, trend, map, chart or pivot, instead of Markdown tables/HTML/SVG/matplotlib, passing chartConfig or pivotConfig in the same call.',
-    `Use 1 workup CTE via query/query_* with db.schema.table names (no LIMIT, no SELECT * on final tables) over CSVs; load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) accept workup sql; history reopens pulls.`,
-    `Chart types: ${CHART_TYPES.map(t => t.type).join(', ')}; names like map also work. slope: xAxisField items, seriesField 2 periods; treemap: seriesField parent; bullet: targetField target.`,
-    'Totals are exact. Pre-compute ratios/shares/rates (numerator / denominator, 1 row per point); never sum % columns or use percentOfTotal for within-period share.',
-    'keepExisting: true only to compare datasets; clear_datasets resets.',
-    'Pass why (1 short sentence for Studio) on data calls, and ask (user request verbatim) on loads/queries.',
+    'Show figures via TinyPivot (any ranking, breakdown, comparison, trend, map, chart, pivot) instead of Markdown tables/HTML/SVG/matplotlib, with chartConfig/pivotConfig in one call.',
+    `Use 1 workup CTE via query/query_* with db.schema.table (no LIMIT, no SELECT * on final tables); load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) accept workup sql; history reopens pulls.`,
+    'D3 charts: choropleth, geoSpike, geoBubble, bullet, waterfall, lollipop, marimekko, radialBar, radialArea, treemap, sunburst, slope, custom (customSpec.layers).',
+    'Totals exact. Pre-compute numerator / denominator shares/rates (1 row/point); never sum % or use percentOfTotal for within-period share.',
+    'keepExisting: true only to compare; clear_datasets resets. Pass why (Studio) and ask (verbatim) on loads/queries.',
     ...(warehouseLine ? [warehouseLine] : []),
     ...(hasFeature(isPro, 'audit_deep') && warehouses.length === 0
       ? ['Skip Read/load_file when analyzing files: pass multiple read-only SELECTs in query.queries[] (exact tables returned) over file paths directly, or call analyze(method, filePath) in 1 call for A/B tests, confounding/regression, cohorts, seasonality/anomalies, or mix-vs-rate. Fix any [AUDIT] or [PRO DATA GUARD] warnings before answering.']
@@ -168,11 +168,14 @@ const chartFieldShape = {
 }
 
 /**
- * Finishing touches only `configure_chart` takes: map geography, callouts, the deck layout, and
- * dashboard filters (a filter control per listed column above every view, when the user asks).
+ * Finishing touches only `configure_chart` takes: map geography, bubble size, zero-baseline toggle,
+ * declarative layered D3 `customSpec`, callouts, deck layout, and dashboard filters.
  */
 const chartStyleShape = {
+  sizeField: z.string().optional(),
   geography: z.enum(GEOGRAPHY_VALUES).optional(),
+  startAtZero: z.boolean().optional(),
+  customSpec: z.record(z.string(), z.unknown()).optional(),
   annotations: z.boolean().optional(),
   variant: z.enum(['editorial', 'deck']).optional(),
   footnote: z.string().optional(),
@@ -183,7 +186,10 @@ const loadChartSchema = z.object(chartFieldShape)
 
 /** Every chart field, for converting either tool's input. */
 type ChartInput = z.infer<typeof loadChartSchema> & {
+  sizeField?: string
   geography?: typeof GEOGRAPHY_VALUES[number]
+  startAtZero?: boolean
+  customSpec?: Record<string, unknown>
   annotations?: boolean
   variant?: 'editorial' | 'deck'
   footnote?: string
@@ -313,9 +319,10 @@ function toCoreChartConfig(input: ChartInput, source?: string): Partial<ChartCon
   const aggregation = input.aggregation as ChartAggregation
   return {
     type,
-    xAxis: { field: input.xAxisField, role: 'dimension' },
+    xAxis: { field: input.xAxisField, role: type === 'scatter' || type === 'bubble' ? 'measure' : 'dimension' },
     yAxis: { field: input.yAxisField, role: 'measure', aggregation },
     seriesField: input.seriesField ? { field: input.seriesField, role: 'dimension' } : undefined,
+    sizeField: input.sizeField ? { field: input.sizeField, role: 'measure', aggregation } : undefined,
     targetField: input.targetField ? { field: input.targetField, role: 'measure', aggregation } : undefined,
     options: {
       title: input.title ?? '',
@@ -324,6 +331,8 @@ function toCoreChartConfig(input: ChartInput, source?: string): Partial<ChartCon
       showGrid: true,
       stacked: type === 'stackedBar',
       ...(input.geography ? { geography: input.geography } : {}),
+      ...(input.startAtZero === undefined ? {} : { startAtZero: input.startAtZero }),
+      ...(input.customSpec && Array.isArray(input.customSpec.layers) ? { customSpec: input.customSpec as unknown as CustomD3Spec } : {}),
       ...(input.annotations === undefined ? {} : { annotations: input.annotations }),
       ...(source ? { source } : {}),
       ...(input.variant ? { variant: input.variant } : {}),
@@ -563,7 +572,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.11',
+      version: '0.9.12',
     },
     {
       capabilities: {
@@ -1027,7 +1036,14 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         ask,
         ...(sql?.trim() ? { sql: sql.trim() } : {}),
       })
-      return replyWithDataset(ds, sessionKey, 'load_data')
+      let loadDataNote = ''
+      if (!sql?.trim()) {
+        const directHint = warehouses.length > 0 && hasFeature(isPro, 'direct_warehouses')
+          ? ` For ${warehouses[0].label} data, prefer running 1 self-contained workup CTE via \`${warehouses[0].toolName}\` directly (with \`database.schema.table\` names), or pass the workup CTE in \`sql\`.`
+          : ' If a database/warehouse query produced these rows, pass the full workup CTE (with `database.schema.table` names, no `LIMIT`) in `sql` so Studio SQL & Lineage show the source-to-chart workup instead of `SELECT * FROM <dataset>`.'
+        loadDataNote = `\n_Studio SQL note: no upstream \`sql\` attached._${directHint}`
+      }
+      return replyWithDataset(ds, sessionKey, 'load_data', loadDataNote)
     },
   )
 

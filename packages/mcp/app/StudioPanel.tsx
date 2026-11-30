@@ -139,24 +139,182 @@ function answerProse(text: string, queue: Claim[]): React.ReactNode[] {
   })
 }
 
-/** Splits an answer into prose blocks and fenced code blocks while preserving claim order. */
+const TABLE_DIVIDER_RE = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/
+const HEADING_RE = /^(#{1,4})\s+(.+)$/
+const BULLET_RE = /^\s*[-*•]\s+(.+)$/
+const ORDERED_RE = /^\s*\d+\.\s+(.+)$/
+const QUOTE_RE = /^\s*>\s?(.*)$/
+const HR_RE = /^\s*(?:---+|\*\*\*+)\s*$/
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '')
+  return trimmed.split('|').map(cell => cell.trim())
+}
+
+function tableAlignments(dividerLine: string): Array<'left' | 'center' | 'right'> {
+  return splitTableRow(dividerLine).map((cell) => {
+    const starts = cell.startsWith(':')
+    const ends = cell.endsWith(':')
+    if (starts && ends)
+      return 'center'
+    if (ends)
+      return 'right'
+    return 'left'
+  })
+}
+
+function isTableStart(lines: string[], idx: number): boolean {
+  if (idx + 1 >= lines.length)
+    return false
+  return lines[idx].includes('|') && TABLE_DIVIDER_RE.test(lines[idx + 1])
+}
+
+/** Parses one prose chunk (between fenced code blocks) into full Markdown blocks, preserving claim order. */
+function renderMarkdownChunk(chunk: string, queue: Claim[], keyRef: { n: number }): React.ReactNode[] {
+  const lines = chunk.split('\n')
+  const out: React.ReactNode[] = []
+  let i = 0
+
+  while (i < lines.length) {
+    const line = lines[i]
+    if (!line.trim()) {
+      i++
+      continue
+    }
+
+    // GFM pipe table
+    if (isTableStart(lines, i)) {
+      const headers = splitTableRow(lines[i])
+      const aligns = tableAlignments(lines[i + 1])
+      i += 2
+      const bodyRows: string[][] = []
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
+        bodyRows.push(splitTableRow(lines[i]))
+        i++
+      }
+      out.push(
+        <div key={keyRef.n++} className="tp-run-table-wrap">
+          <table className="tp-run-table">
+            <thead>
+              <tr>
+                {headers.map((cell, ci) => (
+                  <th key={ci} style={{ textAlign: aligns[ci] ?? 'left' }}>{answerProse(cell, queue)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {bodyRows.map((row, ri) => (
+                <tr key={ri}>
+                  {headers.map((_, ci) => (
+                    <td key={ci} style={{ textAlign: aligns[ci] ?? 'left' }}>{answerProse(row[ci] ?? '', queue)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      )
+      continue
+    }
+
+    // Horizontal rule
+    if (HR_RE.test(line)) {
+      out.push(<hr key={keyRef.n++} className="tp-run-hr" />)
+      i++
+      continue
+    }
+
+    // Heading (# .. ####)
+    const heading = HEADING_RE.exec(line.trim())
+    if (heading) {
+      out.push(<h4 key={keyRef.n++} className={`tp-run-h tp-run-h${heading[1].length}`}>{answerProse(heading[2], queue)}</h4>)
+      i++
+      continue
+    }
+
+    // Blockquote
+    if (QUOTE_RE.test(line)) {
+      const qLines: string[] = []
+      while (i < lines.length && QUOTE_RE.test(lines[i])) {
+        qLines.push(QUOTE_RE.exec(lines[i])?.[1] ?? '')
+        i++
+      }
+      out.push(<blockquote key={keyRef.n++} className="tp-run-quote">{answerProse(qLines.join('\n'), queue)}</blockquote>)
+      continue
+    }
+
+    // Unordered list
+    if (BULLET_RE.test(line)) {
+      const items: string[] = []
+      while (i < lines.length && BULLET_RE.test(lines[i])) {
+        items.push(BULLET_RE.exec(lines[i])?.[1] ?? '')
+        i++
+      }
+      out.push(
+        <ul key={keyRef.n++} className="tp-run-list">
+          {items.map((item, idx) => <li key={idx}>{answerProse(item, queue)}</li>)}
+        </ul>,
+      )
+      continue
+    }
+
+    // Ordered list
+    if (ORDERED_RE.test(line)) {
+      const items: string[] = []
+      while (i < lines.length && ORDERED_RE.test(lines[i])) {
+        items.push(ORDERED_RE.exec(lines[i])?.[1] ?? '')
+        i++
+      }
+      out.push(
+        <ol key={keyRef.n++} className="tp-run-list tp-run-olist">
+          {items.map((item, idx) => <li key={idx}>{answerProse(item, queue)}</li>)}
+        </ol>,
+      )
+      continue
+    }
+
+    // Regular paragraph: gather consecutive plain lines until blank line or block starter.
+    const paraLines: string[] = []
+    while (
+      i < lines.length
+      && lines[i].trim() !== ''
+      && !isTableStart(lines, i)
+      && !HEADING_RE.test(lines[i].trim())
+      && !BULLET_RE.test(lines[i])
+      && !ORDERED_RE.test(lines[i])
+      && !QUOTE_RE.test(lines[i])
+      && !HR_RE.test(lines[i])
+    ) {
+      paraLines.push(lines[i])
+      i++
+    }
+    if (paraLines.length > 0)
+      out.push(<p key={keyRef.n++}>{answerProse(paraLines.join('\n'), queue)}</p>)
+  }
+
+  return out
+}
+
+/** Splits an answer into Markdown blocks (tables, lists, headings, quotes, paragraphs) and fenced code blocks while preserving claim order. */
 function renderAnswerBlocks(text: string, claims: Claim[]): React.ReactNode[] {
   const queue = [...claims]
   const blocks: React.ReactNode[] = []
   let lastIndex = 0
-  let key = 0
+  const keyRef = { n: 0 }
   for (const match of text.matchAll(FENCED_CODE_BLOCK)) {
     const start = match.index ?? 0
     const before = text.slice(lastIndex, start).trim()
     if (before)
-      blocks.push(<p key={key++}>{answerProse(before, queue)}</p>)
+      blocks.push(...renderMarkdownChunk(before, queue, keyRef))
     const code = (match[1] ?? '').trimEnd()
-    blocks.push(<pre key={key++} className="tp-run-code"><code>{code}</code></pre>)
+    blocks.push(<pre key={keyRef.n++} className="tp-run-code"><code>{code}</code></pre>)
     lastIndex = start + match[0].length
   }
   const tail = text.slice(lastIndex).trim()
-  if (tail || blocks.length === 0)
-    blocks.push(<p key={key++}>{answerProse(tail, queue)}</p>)
+  if (tail)
+    blocks.push(...renderMarkdownChunk(tail, queue, keyRef))
+  else if (blocks.length === 0)
+    blocks.push(<p key={keyRef.n++}>{answerProse('', queue)}</p>)
   return blocks
 }
 

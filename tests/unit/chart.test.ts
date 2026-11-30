@@ -394,3 +394,80 @@ describe('chartMarkers', () => {
     expect(chartMarkers('bar', 4, 'all')).toEqual({ size: 0 })
   })
 })
+
+describe('zero-baseline Y-axis default & expressive chart registry', () => {
+  it('starts numeric Y-axes at 0 by default for non-negative data and honors negative values or startAtZero: false', async () => {
+    const { extractSeriesYValues, shouldStartYAxisAtZero } = await import('../../packages/core/src/chart')
+    expect(shouldStartYAxisAtZero([21.4, 23.2, 25.1])).toBe(true)
+    expect(shouldStartYAxisAtZero([21.4, 23.2, 25.1], false)).toBe(false)
+    expect(shouldStartYAxisAtZero([-12, 4, 18])).toBe(false)
+    expect(extractSeriesYValues([{ data: [10, 20] }, { data: [{ x: 1, y: 35 }, [2, 42, 9]] }])).toEqual([10, 20, 35, 42])
+  })
+
+  it('resolves aliases and builds data for geoSpike, geoBubble, waterfall, lollipop/dumbbell, marimekko, and custom layered D3 charts', async () => {
+    const {
+      isChartConfigValid,
+      processChartDataForLollipop,
+      processChartDataForMarimekko,
+      processChartDataForWaterfall,
+      resolveChartType,
+    } = await import('../../packages/core/src/chart')
+
+    expect(resolveChartType('columns on map')).toBe('geoSpike')
+    expect(resolveChartType('bubble map')).toBe('geoBubble')
+    expect(resolveChartType('bridge')).toBe('waterfall')
+    expect(resolveChartType('dumbbell')).toBe('lollipop')
+    expect(resolveChartType('mekko')).toBe('marimekko')
+    expect(resolveChartType('combo chart')).toBe('custom')
+
+    const wf = processChartDataForWaterfall([
+      { step: 'Gross', amount: 1000 },
+      { step: 'Rebates', amount: -280 },
+      { step: 'Fees', amount: -70 },
+    ], {
+      type: 'waterfall',
+      xAxis: { field: 'step', role: 'dimension' },
+      yAxis: { field: 'amount', role: 'measure', aggregation: 'sum' },
+      options: { sortOrder: 'data' },
+    })
+    expect(wf.netTotal).toBe(650)
+    expect(wf.steps.map(s => [s.label, s.kind, s.start, s.end])).toEqual([
+      ['Gross', 'start', 0, 1000],
+      ['Rebates', 'decrease', 1000, 720],
+      ['Fees', 'decrease', 720, 650],
+      ['Total', 'total', 0, 650],
+    ])
+
+    const dumbbell = processChartDataForLollipop([
+      { brand: 'Alpha', actual: 82, target: 75 },
+      { brand: 'Beta', actual: 54, target: 68 },
+    ], {
+      type: 'lollipop',
+      xAxis: { field: 'brand', role: 'dimension' },
+      yAxis: { field: 'actual', role: 'measure', aggregation: 'sum' },
+      targetField: { field: 'target', role: 'measure', aggregation: 'sum' },
+    })
+    expect(dumbbell.mode).toBe('dumbbell')
+    expect(dumbbell.rows[0]).toMatchObject({ label: 'Alpha', value: 82, compare: 75, delta: 7 })
+
+    const mk = processChartDataForMarimekko([
+      { market: 'US', seg: 'Originator', trx: 60 },
+      { market: 'US', seg: 'Biosim', trx: 40 },
+      { market: 'EU', seg: 'Originator', trx: 10 },
+      { market: 'EU', seg: 'Biosim', trx: 90 },
+    ], {
+      type: 'marimekko',
+      xAxis: { field: 'market', role: 'dimension' },
+      yAxis: { field: 'trx', role: 'measure', aggregation: 'sum' },
+      seriesField: { field: 'seg', role: 'dimension' },
+    })
+    expect(mk.grandTotal).toBe(200)
+    expect(mk.columns).toHaveLength(2)
+    expect(mk.columns[0].widthShare).toBeCloseTo(0.5)
+
+    expect(isChartConfigValid({
+      type: 'custom',
+      options: { customSpec: { layers: [{ mark: 'bar', x: 'm', y: 'rev' }, { mark: 'rule', yValue: 500 }] } },
+    })).toBe(true)
+  })
+})

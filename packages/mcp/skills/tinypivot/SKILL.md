@@ -34,11 +34,16 @@ description: Preferred default chart, map, YoY/MoM comparison, pivot table, and 
    - Always echo that fenced TinyPivot terminal card **verbatim** in your reply — do not reformat, strip box-drawing borders, or replace it with a crude ASCII table.
    - Follow the card with 2–3 concise executive takeaway bullets instead of dumping raw rows.
    - If a live Studio URL (`http://127.0.0.1:<port>`) is returned, mention it (or remind the user they can attach a live split-pane TUI with `npx @smallwebco/tinypivot-mcp tui`).
-8. **Maps, bullets, radials, slopes, treemaps and sunbursts:**
-   - Chart `type` accepts loose names too (`map`, `world map`, `gauge`, `actual vs target`, `slopegraph`); unknown names come back with the list of types.
-   - `choropleth`: put country names, ISO codes, US state names or postal codes, or sales regions (`EMEA`, `APAC`, `LATAM`, `North America`, `DACH`, `Nordics`…) in `xAxisField`. `geography` (`auto`, `world`, `us-states`) is optional. If the reply has a **Map warning**, tell the user which labels did not match.
-   - `bullet`: pass the target column as `targetField`. `slope`: pass the period column (e.g. year) as `seriesField`. `treemap`/`sunburst`: `seriesField` is the parent group.
-   - These charts carry a takeaway line computed from the data ("Takeaway (computed from the data): …"). Quote it rather than restating numbers yourself.
+8. **Expressive D3 charts, geographic overlays, scatter plots & unlimited `custom` layered specs:**
+   - Chart `type` accepts loose names too (`map`, `spike map`, `columns on map`, `bubble map`, `waterfall`, `bridge`, `lollipop`, `dumbbell`, `marimekko`, `mosaic`, `scatter`, `bubble`, `gauge`, `actual vs target`, `slopegraph`, `custom`, `combo`, `ribbon`); unknown names come back with the full list.
+   - `choropleth`, `geoSpike` (vertical columns rising from 0 on top of US/world maps), and `geoBubble` (area-proportional bubbles on maps): put country names, ISO codes, US state names/postal codes, or sales regions (`EMEA`, `APAC`, `LATAM`, `DACH`…) in `xAxisField`. `geography` (`auto`, `world`, `us-states`) is optional.
+   - `waterfall`: ordered bridge steps (`xAxisField`) + signed delta values (`yAxisField`) for GTN, revenue, or MRR bridges.
+   - `lollipop`: ranked stems from 0; add `targetField` or a 2-value `seriesField` to draw a before/after dumbbell gap plot.
+   - `marimekko`: variable-width 100% stacked mosaic (`xAxisField` columns sized by volume, `seriesField` stacked share mix).
+   - `scatter` / `bubble`: numeric `xAxisField` + `yAxisField` + optional `seriesField` color + `sizeField` bubble size (Y starts at 0 by default).
+   - `bullet`: pass `targetField`. `slope`: pass 2-period `seriesField`. `treemap`/`sunburst`: `seriesField` is the parent group.
+   - **Unlimited visuals via `type: "custom"` + `customSpec` (on `configure_chart`)**: combine any `layers: [{ mark: "bar" | "line" | "area" | "point" | "rule" | "rect" | "tick" | "text" | "spike", x?, x2?, y?, y2?, color?, size?, label?, yValue?, xValue?, dashed?, opacity? }]` on shared zero-based scales OR over a `geography` basemap (e.g. combo bar+target line, confidence ribbon + median line, Gantt timeline, custom geo overlays).
+   - D3 charts carry a computed takeaway line ("Takeaway (computed from the data): …"). Quote it rather than restating numbers yourself.
 9. **Respect Free-tier truncation transparency:**
    - If TinyPivot emits an `[AUDIT]` warning on a query (join fan-out, unweighted rate average, partial trailing period, silent NULL drop, or extreme outlier distortion), fix the SQL or report the audited caveat explicitly before answering.
 10. **Show your work in TinyPivot Studio:**

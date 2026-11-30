@@ -315,12 +315,56 @@ export function formatFieldLabel(field: string): string {
     .join(' ')
 }
 
+/** Extracts all finite numeric Y values from Apex-shaped axis series (`number[]`, `{ x, y }[]`, or `[x, y, z?][]`). */
+export function extractSeriesYValues(series: unknown): number[] {
+  if (!Array.isArray(series))
+    return []
+  const values: number[] = []
+  for (const entry of series) {
+    if (typeof entry === 'number' && Number.isFinite(entry)) {
+      values.push(entry)
+      continue
+    }
+    const pts = (entry as { data?: unknown[] } | null)?.data
+    if (!Array.isArray(pts))
+      continue
+    for (const pt of pts) {
+      if (typeof pt === 'number' && Number.isFinite(pt)) {
+        values.push(pt)
+      }
+      else if (Array.isArray(pt) && typeof pt[1] === 'number' && Number.isFinite(pt[1])) {
+        values.push(pt[1])
+      }
+      else if (pt && typeof pt === 'object' && typeof (pt as { y?: unknown }).y === 'number' && Number.isFinite((pt as { y: number }).y)) {
+        values.push((pt as { y: number }).y)
+      }
+    }
+  }
+  return values
+}
+
+/**
+ * Best-practice Y-axis baseline: start at 0 by default whenever all finite values are non-negative,
+ * unless the caller explicitly sets `startAtZero: false`. Negative values naturally include 0.
+ */
+export function shouldStartYAxisAtZero(values: number[], startAtZeroOption?: boolean): boolean {
+  if (startAtZeroOption === false)
+    return false
+  for (const v of values) {
+    if (Number.isFinite(v) && v < 0)
+      return false
+  }
+  return true
+}
+
 /**
  * Check if a chart configuration is valid/complete
  */
 export function isChartConfigValid(config: ChartConfig): boolean {
   if (!getChartTypeInfo(config.type))
     return false
+  if (config.type === 'custom')
+    return Boolean(config.options?.customSpec?.layers?.length || (config.xAxis && config.yAxis))
   if (!config.xAxis || !config.yAxis)
     return false
   // Heatmap needs a measure for colour intensity; a slope chart needs periods to compare

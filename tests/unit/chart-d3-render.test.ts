@@ -43,9 +43,19 @@ async function mount(spec: D3ChartSpec) {
   const host = document.createElement('div')
   document.body.appendChild(host)
   const statuses: string[][] = []
-  const handle = mountD3Chart(host, spec, s => statuses.push(s.notes))
+  let done!: () => void
+  const settled = new Promise<void>((resolve) => {
+    done = resolve
+  })
+  const handle = mountD3Chart(host, spec, (s) => {
+    statuses.push(s.notes)
+    done()
+  })
   if (spec.config.type === 'choropleth')
     await loadMapShapes('world')
+  if (spec.config.type === 'geoSpike' || spec.config.type === 'geoBubble')
+    await loadMapShapes('us-states')
+  await Promise.race([settled, new Promise(resolve => setTimeout(resolve, 1000))])
   await new Promise(resolve => setTimeout(resolve, 0))
   return { host, handle, statuses }
 }
@@ -183,5 +193,92 @@ describe('radial label wrapping', () => {
     expect(wrapLabel('Analytics Pro')).toEqual(['Analytics', 'Pro'])
     expect(wrapLabel('Vault')).toEqual(['Vault'])
     expect(wrapLabel('Supercalifragilistic')[0].endsWith('…')).toBe(true)
+  })
+})
+
+describe('expressive D3 charts & custom layered specs', () => {
+  beforeAll(() => {
+    Object.defineProperty(Element.prototype, 'clientWidth', { configurable: true, get: () => 640 })
+    Object.defineProperty(Element.prototype, 'clientHeight', { configurable: true, get: () => 420 })
+  })
+  afterAll(() => {
+    delete (Element.prototype as { clientWidth?: number }).clientWidth
+    delete (Element.prototype as { clientHeight?: number }).clientHeight
+  })
+
+  it('renders geoSpike, geoBubble, waterfall, lollipop, marimekko, and custom multi-layer D3 charts cleanly', async () => {
+    const { canDrawWithD3, registerD3Chart } = await import('../../packages/core/src/d3')
+    for (const t of ['geoSpike', 'geoBubble', 'waterfall', 'lollipop', 'marimekko', 'custom'] as const)
+      expect(canDrawWithD3(t)).toBe(true)
+
+    const cases: Array<{ config: ChartConfig, rows: Record<string, unknown>[], expectSelector: string }> = [
+      {
+        config: { type: 'geoSpike', xAxis: { field: 'state', role: 'dimension' }, yAxis: { field: 'trx', role: 'measure', aggregation: 'sum' }, options: { geography: 'us-states' } },
+        rows: [{ state: 'California', trx: 420 }, { state: 'Texas', trx: 310 }, { state: 'New York', trx: 280 }],
+        expectSelector: '.vpg-d3-spikes .vpg-d3-mark',
+      },
+      {
+        config: { type: 'geoBubble', xAxis: { field: 'state', role: 'dimension' }, yAxis: { field: 'trx', role: 'measure', aggregation: 'sum' }, options: { geography: 'us-states' } },
+        rows: [{ state: 'California', trx: 420 }, { state: 'Texas', trx: 310 }, { state: 'New York', trx: 280 }],
+        expectSelector: '.vpg-d3-bubbles .vpg-d3-mark',
+      },
+      {
+        config: { type: 'waterfall', xAxis: { field: 'step', role: 'dimension' }, yAxis: { field: 'val', role: 'measure', aggregation: 'sum' }, options: { sortOrder: 'data' } },
+        rows: [{ step: 'Gross', val: 500 }, { step: 'Rebates', val: -140 }, { step: 'Fees', val: -40 }],
+        expectSelector: 'rect.vpg-d3-mark',
+      },
+      {
+        config: { type: 'lollipop', xAxis: { field: 'brand', role: 'dimension' }, yAxis: { field: 'val', role: 'measure', aggregation: 'sum' }, targetField: { field: 'target', role: 'measure', aggregation: 'sum' } },
+        rows: [{ brand: 'Lantus', val: 48, target: 55 }, { brand: 'Semglee', val: 32, target: 25 }],
+        expectSelector: 'circle.vpg-d3-mark',
+      },
+      {
+        config: { type: 'marimekko', xAxis: { field: 'market', role: 'dimension' }, yAxis: { field: 'val', role: 'measure', aggregation: 'sum' }, seriesField: { field: 'seg', role: 'dimension' } },
+        rows: [{ market: 'US', seg: 'Orig', val: 60 }, { market: 'US', seg: 'Bio', val: 40 }, { market: 'EU', seg: 'Bio', val: 80 }],
+        expectSelector: 'rect.vpg-d3-mark',
+      },
+      {
+        config: {
+          type: 'custom',
+          xAxis: { field: 'm', role: 'dimension' },
+          yAxis: { field: 'rev', role: 'measure', aggregation: 'sum' },
+          options: {
+            customSpec: {
+              layers: [
+                { mark: 'bar', x: 'm', y: 'rev' },
+                { mark: 'line', x: 'm', y: 'target' },
+                { mark: 'rule', yValue: 150, label: 'Goal' },
+              ],
+            },
+          },
+        },
+        rows: [{ m: 'Jan', rev: 120, target: 110 }, { m: 'Feb', rev: 160, target: 145 }],
+        expectSelector: 'rect.vpg-d3-mark',
+      },
+    ]
+
+    for (const c of cases) {
+      const { host, handle, statuses } = await mount({
+        config: c.config,
+        data: c.rows,
+        theme: getD3ChartTheme(getChartLook('dark', 'graphite'), 'graphite'),
+        animate: false,
+      })
+      expect(host.querySelectorAll(c.expectSelector).length, `${c.config.type} (notes: ${JSON.stringify(statuses)})`).toBeGreaterThan(0)
+      handle.destroy()
+    }
+
+    // Programmatic extensibility via registerD3Chart
+    let called = false
+    registerD3Chart('sparkCustom', () => { called = true })
+    expect(canDrawWithD3('sparkCustom' as ChartConfig['type'])).toBe(true)
+    const { handle } = await mount({
+      config: { type: 'sparkCustom' as ChartConfig['type'] },
+      data: [{ a: 1 }],
+      theme: getD3ChartTheme(getChartLook('dark', 'graphite'), 'graphite'),
+      animate: false,
+    })
+    expect(called).toBe(true)
+    handle.destroy()
   })
 })

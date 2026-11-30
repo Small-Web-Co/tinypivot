@@ -898,7 +898,7 @@ export function McpApp() {
 
   const handleEditSql = useCallback((step: StudioStep) => {
     setSelectedStepId(step.id)
-    setSqlOverride({ sql: shownSql(step), fromStepId: step.id, nonce: Date.now() })
+    setSqlOverride(null)
     workspace.setOpen('sql', true)
   }, [workspace])
 
@@ -1639,6 +1639,7 @@ export function McpApp() {
                         rows={rows}
                         totalRows={totalRows}
                         loading={loading}
+                        busyLabel={statusNote ?? (studio.agent.busy ? 'Agent updating chart…' : loading ? 'Updating chart…' : undefined)}
                         licenseReady={licenseReady}
                         visualTheme={visualTheme}
                         gridTheme={gridTheme}

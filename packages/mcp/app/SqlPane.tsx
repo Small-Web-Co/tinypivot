@@ -957,15 +957,21 @@ export function SqlPane({
             </>
           )}
           <div className="tp-ws-sql-editor-col">
-            {workup?.isLocalFileOnly && (
+            {(workup?.isLocalFileOnly || workup?.isInlineDataOnly) && (
               <div className="tp-sql-file-note" role="note">
                 <span>
-                  Loaded from local file
-                  {' '}
-                  <code>{workup.localFileName ?? 'file'}</code>
-                  {' — no upstream warehouse SQL was attached by the agent. Ask your agent to run a self-contained warehouse CTE (or pass '}
+                  {workup.isLocalFileOnly
+                    ? (
+                        <>
+                          Loaded from local file
+                          {' '}
+                          <code>{workup.localFileName ?? 'file'}</code>
+                        </>
+                      )
+                    : 'Loaded from inline rows via load_data'}
+                  {' — no upstream warehouse SQL was attached by the agent. Ask your agent to run a self-contained warehouse CTE with full database.schema.table names (or pass '}
                   <code>sql</code>
-                  {' on load_file).'}
+                  {' on load_file / load_data).'}
                 </span>
               </div>
             )}

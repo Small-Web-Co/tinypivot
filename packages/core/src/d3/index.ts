@@ -15,12 +15,16 @@ import { drawBullet } from './bullet'
 import { drawChoropleth } from './choropleth'
 import { createChrome } from './chrome'
 import { createTooltip, writeDefs } from './context'
+import { drawCustomD3 } from './custom'
+import { drawLollipop, drawMarimekko, drawWaterfall } from './expressive'
+import { drawGeoBubble, drawGeoSpike } from './geo-overlays'
 import { drawSunburst, drawTreemap } from './hierarchy'
 import { drawRadialArea, drawRadialBar } from './radial'
 import { drawSlope } from './slope'
 import 'd3-transition'
 
 export { loadMapShapes } from './choropleth'
+export type { DrawContext } from './context'
 
 export interface D3ChartSpec {
   config: ChartConfig
@@ -40,16 +44,27 @@ export interface D3ChartHandle {
   destroy: () => void
 }
 
-type Drawer = (ctx: DrawContext) => void | Promise<void>
+export type D3Drawer = (ctx: DrawContext) => void | Promise<void>
 
-const DRAWERS: Partial<Record<ChartType, Drawer>> = {
+const DRAWERS: Record<string, D3Drawer> = {
   bullet: drawBullet,
   choropleth: drawChoropleth,
+  geoSpike: drawGeoSpike,
+  geoBubble: drawGeoBubble,
+  waterfall: drawWaterfall,
+  lollipop: drawLollipop,
+  marimekko: drawMarimekko,
   radialBar: drawRadialBar,
   radialArea: drawRadialArea,
   treemap: drawTreemap,
   sunburst: drawSunburst,
   slope: drawSlope,
+  custom: drawCustomD3,
+}
+
+/** Register or override a custom D3 chart drawer at runtime for unlimited visual types. */
+export function registerD3Chart(type: string, drawer: D3Drawer): void {
+  DRAWERS[type] = drawer
 }
 
 /** Whether `mountD3Chart` can draw this type. */
@@ -129,7 +144,12 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
       finish()
       return
     }
-    Promise.resolve(drawer(ctx)).then(finish, (error: unknown) => {
+    container.classList.add('vpg-d3-loading')
+    Promise.resolve(drawer(ctx)).then(() => {
+      container.classList.remove('vpg-d3-loading')
+      finish()
+    }, (error: unknown) => {
+      container.classList.remove('vpg-d3-loading')
       ctx.notes.push(`Could not draw this chart: ${error instanceof Error ? error.message : String(error)}`)
       finish()
     })
@@ -147,10 +167,10 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
 
   return {
     update(next) {
-      const typeChanged = next.config.type !== spec.config.type
+      const typeOrDataChanged = next.config.type !== spec.config.type || next.data !== spec.data
       spec = next
       story = storyFor(next)
-      if (typeChanged)
+      if (typeOrDataChanged)
         hasDrawn = false
       render()
     },
