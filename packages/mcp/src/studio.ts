@@ -14,7 +14,7 @@ import { HistoryStore, SESSIONS_DIR, UPLOADS_DIR } from './history.js'
 import { extractSqlLineage } from './lineage.js'
 import { DataMemoryStore } from './memory.js'
 import { groupRuns } from './runs.js'
-import { sqlfluffDialectForTool, sqlfluffFormatter } from './sql-format.js'
+import { sqlfluffDialectForSql, sqlfluffFormatter } from './sql-format.js'
 import { DEFAULT_SESSION_KEY } from './store.js'
 
 /**
@@ -304,7 +304,7 @@ export class Studio {
       const inherited = !ownSql && step.datasetId ? originByDataset.get(step.datasetId) : undefined
       const editableSql = ownSql ?? inherited?.sql
       const sqlTool = ownSql ? step.tool : inherited?.tool
-      const formattedSql = editableSql ? this.formatted(editableSql, sqlfluffDialectForTool(sqlTool)) : undefined
+      const formattedSql = editableSql ? this.formatted(editableSql, sqlfluffDialectForSql(editableSql, sqlTool)) : undefined
       return {
         ...step,
         editableSql,
@@ -805,7 +805,9 @@ export class Studio {
       actor: options.actor,
       tool: 'history',
       why: options.why,
-      ...(entry.kind === 'file' ? { file: entry.source, where: entry.where } : { sql: entry.kind === 'data' ? undefined : entry.source }),
+      ...(entry.kind === 'file'
+        ? { file: entry.source, where: entry.where, ...(entry.sql ? { sql: entry.sql } : {}) }
+        : { sql: entry.kind === 'data' ? entry.sql : entry.source }),
     })
     return dataset
   }

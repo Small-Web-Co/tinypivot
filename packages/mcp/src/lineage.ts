@@ -1292,3 +1292,173 @@ export function buildStepLineage(
 
   return { nodes, graph, oneLine, upstreamSteps, sqlInfo }
 }
+
+export interface FullWorkupSql {
+  /** Complete end-to-end CTE chaining upstream warehouse/SQL steps into the final chart cut. */
+  fullSql: string
+  /** This step's own SQL (editable & runnable locally in DuckDB). */
+  stepSql: string
+  /** True when `fullSql` was composed across multiple upstream steps. */
+  isComposed: boolean
+  /** True when the step came from `load_file` with no upstream warehouse SQL attached. */
+  isLocalFileOnly: boolean
+  /** Basename of the local file when `isLocalFileOnly` is true. */
+  localFileName?: string
+  /** Human-readable SQL dialect label (e.g. `Snowflake SQL`, `BigQuery SQL`, `Workup SQL`). */
+  dialectLabel?: string
+  /** SQLFluff dialect id (e.g. `snowflake`, `bigquery`, `duckdb`). */
+  dialectId: string
+}
+
+const DIALECT_ID_BY_TOOL: Record<string, string> = {
+  query_snowflake: 'snowflake',
+  query_bigquery: 'bigquery',
+  query_databricks: 'databricks',
+  query_clickhouse: 'clickhouse',
+  query_mysql: 'mysql',
+  query_postgres: 'postgres',
+}
+
+function detectDialect(sql: string, tool?: string): { id: string, label?: string } {
+  if (tool && DIALECT_ID_BY_TOOL[tool])
+    return { id: DIALECT_ID_BY_TOOL[tool], label: TOOL_DIALECT_LABELS[tool] }
+  if (/\b(?:IFF|TO_CHAR|TO_TIMESTAMP_NTZ|NVL|TRY_TO_NUMBER|DATEADD|DATEDIFF)\s*\(/i.test(sql))
+    return { id: 'snowflake', label: 'Snowflake SQL' }
+  if (/`[\w-]+\.[\w-]+\.[\w-]+`/.test(sql))
+    return { id: 'bigquery', label: 'BigQuery SQL' }
+  if (/\b(?:FROM|JOIN)\s+[A-Z_][\w$]*\.[A-Z_][\w$]*\.[A-Z_][\w$]*/i.test(sql))
+    return { id: 'snowflake', label: 'Warehouse SQL' }
+  return { id: 'duckdb', label: tool === 'load_file' || tool === 'load_data' ? 'Workup SQL' : undefined }
+}
+
+function stripTrailingSemicolon(sql: string): string {
+  return sql.trim().replace(/;+\s*$/, '')
+}
+
+function safeCteIdentifier(name: string): string {
+  return /^[a-z_]\w*$/i.test(name) ? name : `"${name.replace(/"/g, '""')}"`
+}
+
+function collectUpstreamCtes(
+  step: LineageStep,
+  allSteps: LineageStep[],
+  cteBlocks: Array<{ name: string, sql: string }>,
+  seenCteNames: Set<string>,
+  visitedStepIds: Set<string>,
+  foundTools: string[],
+  depth: number,
+): void {
+  if (depth >= 4 || visitedStepIds.has(step.id))
+    return
+  visitedStepIds.add(step.id)
+
+  const sql = stepSqlText(step)
+  if (!sql)
+    return
+  const info = extractSqlLineage(sql)
+  const upstreams = findUpstreamSteps(step, allSteps, info.sources)
+
+  for (const upstream of upstreams) {
+    // Only inline steps that carry real SQL (skip bare `load_file` without provenance SQL).
+    const upSql = upstream.sql?.trim()
+    if (!upSql)
+      continue
+    const upTool = upstream.sqlTool ?? upstream.tool
+    if (upTool)
+      foundTools.push(upTool)
+
+    // Recurse first so deeper dependencies come earlier in the WITH list.
+    collectUpstreamCtes(upstream, allSteps, cteBlocks, seenCteNames, visitedStepIds, foundTools, depth + 1)
+
+    const { ctes, mainSql } = splitCtesAndMain(stripSqlComments(upSql))
+    for (const cte of ctes) {
+      const key = cte.name.toLowerCase()
+      if (!seenCteNames.has(key)) {
+        seenCteNames.add(key)
+        cteBlocks.push({ name: cte.name, sql: stripTrailingSemicolon(cte.sql) })
+      }
+    }
+    const aliasName = upstream.datasetId || upstream.datasetName?.replace(/\W+/g, '_') || `step_${cteBlocks.length + 1}`
+    const aliasKey = aliasName.toLowerCase()
+    const body = stripTrailingSemicolon(mainSql || upSql)
+    if (body && !seenCteNames.has(aliasKey)) {
+      seenCteNames.add(aliasKey)
+      cteBlocks.push({ name: aliasName, sql: body })
+    }
+  }
+}
+
+/**
+ * Resolves the full raw-data workup CTE for a Studio step:
+ * - Inherits originating SQL onto `configure_chart` / `configure_pivot` steps
+ * - Composes multi-step chains (e.g. Snowflake raw pull -> DuckDB aggregation -> Chart) into one
+ *   readable end-to-end `WITH ... AS (...) SELECT ...` CTE
+ * - Flags plain `load_file` steps that have no upstream warehouse SQL attached.
+ */
+export function composeFullWorkupSql(
+  step: LineageStep | undefined,
+  allSteps: LineageStep[],
+): FullWorkupSql {
+  const origin = resolveOriginStep(step, allSteps)
+  const rawStepSql = stepSqlText(origin)
+  const hasRealSql = Boolean(origin?.sql?.trim())
+  const isLocalFileOnly = Boolean(origin && !hasRealSql && (origin.file || origin.source?.file))
+  const filePath = origin?.source?.file ?? origin?.file
+  const localFileName = filePath ? filePath.replace(/^.*[/\\]/, '') : undefined
+
+  if (!origin || !rawStepSql) {
+    return {
+      fullSql: rawStepSql,
+      stepSql: rawStepSql,
+      isComposed: false,
+      isLocalFileOnly,
+      localFileName,
+      dialectId: 'duckdb',
+    }
+  }
+
+  const cteBlocks: Array<{ name: string, sql: string }> = []
+  const seenCteNames = new Set<string>()
+  const foundTools: string[] = []
+  collectUpstreamCtes(origin, allSteps, cteBlocks, seenCteNames, new Set<string>(), foundTools, 0)
+
+  const originTool = origin.sqlTool ?? origin.tool
+  const warehouseTool = [originTool, ...foundTools].find(t => t && DIALECT_ID_BY_TOOL[t])
+
+  if (cteBlocks.length === 0) {
+    const dialect = detectDialect(rawStepSql, warehouseTool ?? originTool)
+    return {
+      fullSql: rawStepSql,
+      stepSql: rawStepSql,
+      isComposed: false,
+      isLocalFileOnly,
+      localFileName,
+      dialectLabel: dialect.label,
+      dialectId: dialect.id,
+    }
+  }
+
+  const { ctes: ownCtes, mainSql: ownMain } = splitCtesAndMain(stripSqlComments(rawStepSql))
+  for (const cte of ownCtes) {
+    const key = cte.name.toLowerCase()
+    if (!seenCteNames.has(key)) {
+      seenCteNames.add(key)
+      cteBlocks.push({ name: cte.name, sql: stripTrailingSemicolon(cte.sql) })
+    }
+  }
+  const finalSelect = stripTrailingSemicolon(ownMain || rawStepSql)
+  const withList = cteBlocks
+    .map(b => `${safeCteIdentifier(b.name)} AS (\n${b.sql.split('\n').map(l => `  ${l}`).join('\n')}\n)`)
+    .join(',\n')
+  const fullSql = `WITH ${withList}\n${finalSelect}`
+  const dialect = detectDialect(fullSql, warehouseTool ?? originTool)
+
+  return {
+    fullSql,
+    stepSql: rawStepSql,
+    isComposed: true,
+    isLocalFileOnly: false,
+    dialectLabel: dialect.label,
+    dialectId: dialect.id,
+  }
+}

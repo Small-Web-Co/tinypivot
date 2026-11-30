@@ -80,7 +80,7 @@ export function buildInstructions({
     : ''
   return [
     'Show figures through TinyPivot: any ranking, breakdown, comparison, trend, map, chart or pivot, instead of Markdown tables/HTML/SVG/matplotlib, passing chartConfig or pivotConfig in the same call.',
-    `Prefer one self-contained workup CTE via query/query_* using db.schema.table names (no LIMIT truncation or SELECT * on final tables) over CSVs; load_file for files, load_data <=${LOAD_DATA_ROW_GUIDE} rows (pass workup sql); history reopens pulls.`,
+    `Use 1 workup CTE via query/query_* with db.schema.table names (no LIMIT, no SELECT * on final tables) over CSVs; load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) accept workup sql; history reopens pulls.`,
     `Chart types: ${CHART_TYPES.map(t => t.type).join(', ')}; names like map also work. slope: xAxisField items, seriesField 2 periods; treemap: seriesField parent; bullet: targetField target.`,
     'Totals are exact. Pre-compute ratios/shares/rates (numerator / denominator, 1 row per point); never sum % columns or use percentOfTotal for within-period share.',
     'keepExisting: true only to compare datasets; clear_datasets resets.',
@@ -563,7 +563,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.10',
+      version: '0.9.11',
     },
     {
       capabilities: {
@@ -886,14 +886,14 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'load_file',
     {
       title: 'Load Data File into TinyPivot',
-      description: 'Chart or pivot a local CSV/TSV/JSON/JSONL/XLSX file without reading rows into context.',
+      description: 'Chart/pivot a local CSV/TSV/JSON/XLSX file without loading rows into context.',
       inputSchema: {
         filePath: z.string(),
         sheet: z.string().optional(),
         name: z.string().optional(),
         why: whyParam,
         ask: askParam,
-        sql: z.string().optional(),
+        sql: z.string().optional().describe('Source workup CTE'),
         where: z.array(rowFilterSchema).optional(),
         viewMode: z.enum(VIEW_MODE_VALUES).optional(),
         pivotConfig: pivotConfigSchema.optional(),
@@ -907,7 +907,12 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       try {
         const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting)
         const ds = await store.loadFromFile(filePath, name, { sessionKey, keepExisting: shouldKeep, where, sheet })
-        studio.remember(ds, { kind: 'file', source: ds.source, where })
+        studio.remember(ds, {
+          kind: 'file',
+          source: ds.source,
+          where,
+          ...(sql?.trim() ? { sql: sql.trim() } : {}),
+        })
         const explicitChart = chartConfig ? toCoreChartConfig(chartConfig, ds.name) : undefined
         if (pivotConfig) {
           const normalizedPivot = normalizePivot(pivotConfig)
@@ -958,6 +963,12 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         }
         if (hasFeature(isPro, 'recursive_memory'))
           proLoadNote += recallMemoryOnce([ds.source, ds.id], ds.columns.map(c => c.name))
+        if (!sql?.trim()) {
+          const directHint = warehouses.length > 0 && hasFeature(isPro, 'direct_warehouses')
+            ? ` For ${warehouses[0].label} data, prefer running one self-contained CTE via \`${warehouses[0].toolName}\` directly (no local CSV needed), or pass the workup CTE in \`sql\`.`
+            : ' If a database/warehouse query produced this file, pass the full workup CTE (with `database.schema.table` names, no `LIMIT`) in `sql` so Studio shows the real workup instead of `SELECT * FROM <file>`.'
+          proLoadNote += `\n_Studio SQL note: no upstream \`sql\` attached._${directHint}`
+        }
         return replyWithDataset(ds, sessionKey, 'load_file', proLoadNote)
       }
       catch (err) {
@@ -975,14 +986,14 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'load_data',
     {
       title: 'Load JSON Rows into TinyPivot',
-      description: 'Chart or pivot small inline rows (up to ~50; for larger sets use load_file).',
+      description: 'Chart/pivot small inline rows (<=50; use load_file for larger sets).',
       inputSchema: {
         name: z.string(),
         why: whyParam,
         ask: askParam,
         rows: z.array(z.record(z.string(), z.unknown())),
         source: z.string().optional(),
-        sql: z.string().optional(),
+        sql: z.string().optional().describe('Source workup CTE'),
         viewMode: z.enum(VIEW_MODE_VALUES).optional(),
         pivotConfig: pivotConfigSchema.optional(),
         chartConfig: loadChartSchema.optional(),
@@ -1004,7 +1015,11 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         sessionKey,
         keepExisting: shouldKeep,
       })
-      studio.remember(ds, { kind: 'data', source: source ?? 'inline JSON' })
+      studio.remember(ds, {
+        kind: 'data',
+        source: source ?? 'inline JSON',
+        ...(sql?.trim() ? { sql: sql.trim() } : {}),
+      })
       studio.recordDatasetStep(ds, {
         actor: 'agent',
         tool: 'load_data',

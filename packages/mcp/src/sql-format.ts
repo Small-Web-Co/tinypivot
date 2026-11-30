@@ -37,6 +37,22 @@ export function sqlfluffDialectForTool(tool?: string): string {
   return (tool && TOOL_DIALECTS[tool]) || 'duckdb'
 }
 
+/**
+ * Picks the best SQLFluff dialect for a query: trusts the explicit warehouse tool first,
+ * then inspects dialect-specific syntax (e.g. Snowflake `IFF`/`TO_CHAR` passed via `load_file(sql)`).
+ */
+export function sqlfluffDialectForSql(sql?: string, tool?: string): string {
+  if (tool && TOOL_DIALECTS[tool])
+    return TOOL_DIALECTS[tool]
+  if (!sql)
+    return 'duckdb'
+  if (/\b(?:IFF|TO_CHAR|TO_TIMESTAMP_NTZ|NVL|TRY_TO_NUMBER|DATEADD|DATEDIFF)\s*\(/i.test(sql))
+    return 'snowflake'
+  if (/`[\w-]+\.[\w-]+\.[\w-]+`/.test(sql))
+    return 'bigquery'
+  return 'duckdb'
+}
+
 function normalizeDialect(dialect?: string): string {
   const clean = dialect?.trim().toLowerCase()
   return clean && ALLOWED_DIALECTS.has(clean) ? clean : 'duckdb'

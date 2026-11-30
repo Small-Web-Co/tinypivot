@@ -27,6 +27,8 @@ export interface HistoryEntry {
   columns: string[]
   /** File path for `file`, a source label for `data`, the SQL text for `query` and the database kinds. */
   source: string
+  /** Optional upstream workup SQL attached to a `file` or `data` pull for Studio SQL & Lineage. */
+  sql?: string
   where?: RowFilter[]
   /** Saved rows, gzipped JSON lines, for pulls that cannot be re-read from a file. */
   rowsFile?: string
@@ -49,6 +51,7 @@ export interface HistoryEntry {
 export interface RecordInput {
   kind: HistoryKind
   source: string
+  sql?: string
   where?: RowFilter[]
   trapsCaught?: number
   scannedBytes?: number
@@ -123,6 +126,7 @@ export class HistoryStore {
         rows: dataset.rows.length,
         columns: dataset.columns.map(column => column.name),
         source: input.source,
+        ...(input.sql?.trim() ? { sql: input.sql.trim() } : {}),
         ...(input.where?.length ? { where: input.where } : {}),
         ...(saveRows ? { rowsFile: `${id}.jsonl.gz` } : {}),
         ...(dataset.chartConfig ? { chartConfig: dataset.chartConfig } : {}),

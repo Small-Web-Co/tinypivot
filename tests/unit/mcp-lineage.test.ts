@@ -5,7 +5,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildStandaloneHtmlReport } from '../../packages/mcp/src/export-html'
 import { HistoryStore } from '../../packages/mcp/src/history'
-import { buildStepLineage, extractSqlLineage } from '../../packages/mcp/src/lineage'
+import { buildStepLineage, composeFullWorkupSql, extractSqlLineage } from '../../packages/mcp/src/lineage'
 import { DatasetStore } from '../../packages/mcp/src/store'
 import { Studio } from '../../packages/mcp/src/studio'
 
@@ -264,5 +264,42 @@ describe('proof-of-work lineage & aggregation tracing', () => {
     })
     expect(dfNode?.sql).toContain('FROM lai_raw')
     expect(visNode).toMatchObject({ layer: 3, badge: 'LINE CHART' })
+
+    const workup = composeFullWorkupSql(stepChart, [stepSf, stepDuck, stepChart])
+    expect(workup.isComposed).toBe(true)
+    expect(workup.isLocalFileOnly).toBe(false)
+    expect(workup.dialectId).toBe('snowflake')
+    expect(workup.dialectLabel).toBe('Snowflake SQL')
+    expect(workup.fullSql).toContain('WITH filtered AS (')
+    expect(workup.fullSql).toContain('DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.GTN_BRAND_MARKET_SHARE')
+    expect(workup.fullSql).toContain('lai_raw AS (')
+    expect(workup.fullSql).toContain('FROM lai_raw')
+  })
+
+  it('flags plain load_file steps without provenance SQL as local-file-only and detects Snowflake dialect when provenance SQL is attached', () => {
+    const plainLoad = {
+      id: 'step-file-only',
+      at: '2026-11-30T14:00:00Z',
+      actor: 'agent' as const,
+      tool: 'load_file',
+      datasetId: 'insulin_csv',
+      datasetName: 'Insulin CSV',
+      rows: 40,
+      file: '/tmp/insulin_glargine_non_originator_share_monthly.csv',
+      editableSql: `SELECT *\nFROM '/tmp/insulin_glargine_non_originator_share_monthly.csv'`,
+    }
+    const plainWorkup = composeFullWorkupSql(plainLoad, [plainLoad])
+    expect(plainWorkup.isLocalFileOnly).toBe(true)
+    expect(plainWorkup.localFileName).toBe('insulin_glargine_non_originator_share_monthly.csv')
+
+    const withProvenance = {
+      ...plainLoad,
+      sql: `WITH f AS (SELECT to_char(period_start, 'YYYY-MM') m, gm_brand, trx FROM DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.GTN_BRAND_MARKET_SHARE) SELECT m, sum(iff(gm_brand='SEMGLEE', trx, 0)) AS biosim FROM f GROUP BY 1`,
+    }
+    const provWorkup = composeFullWorkupSql(withProvenance, [withProvenance])
+    expect(provWorkup.isLocalFileOnly).toBe(false)
+    expect(provWorkup.dialectId).toBe('snowflake')
+    expect(provWorkup.dialectLabel).toBe('Snowflake SQL')
+    expect(provWorkup.fullSql).toContain('DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.GTN_BRAND_MARKET_SHARE')
   })
 })

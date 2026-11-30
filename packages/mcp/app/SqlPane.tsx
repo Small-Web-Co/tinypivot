@@ -8,7 +8,7 @@ import { keymap } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { basicSetup, EditorView } from 'codemirror'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { buildStepLineage } from '../src/lineage'
+import { buildStepLineage, composeFullWorkupSql } from '../src/lineage'
 import { buildReactSnippet } from './chartTransform'
 import { postToStudio } from './companionApi'
 import { LineageGraph } from './LineageGraph'
@@ -407,6 +407,7 @@ export function SqlPane({
   draggableHeaderProps,
 }: SqlPaneProps) {
   const [codeTab, setCodeTab] = useState<'sql' | 'fyi'>('sql')
+  const [sqlScope, setSqlScope] = useState<'full' | 'step'>('full')
   const [name, setName] = useState('')
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -414,8 +415,18 @@ export function SqlPane({
   const [revisionsOpen, setRevisionsOpen] = useState(false)
   const [resizingTables, setResizingTables] = useState(false)
   const [sqlFontSize, setSqlFontSize] = useState<number>(() => loadSqlFontSize())
-  const [autoFluffed, setAutoFluffed] = useState(sqlFormattedByFluff)
-  const resolvedSql = sql || starterSql(tables, datasetId)
+  const isOverride = syncKey.startsWith('override:')
+  const workup = useMemo(
+    () => (isOverride ? null : composeFullWorkupSql(activeStep, allSteps)),
+    [activeStep, allSteps, isOverride],
+  )
+  const showingComposedFullCte = Boolean(workup?.isComposed && sqlScope === 'full')
+  const effectiveSyncKey = showingComposedFullCte ? `${syncKey}:full` : `${syncKey}:step`
+  const resolvedSql = showingComposedFullCte && workup?.fullSql
+    ? formatSql(workup.fullSql)
+    : (sql || starterSql(tables, datasetId))
+  const effectiveFluffed = !showingComposedFullCte && sqlFormattedByFluff
+  const [autoFluffed, setAutoFluffed] = useState(effectiveFluffed)
   const [draftSql, setDraftSql] = useState(() => resolvedSql)
 
   const sqlHostRef = useRef<HTMLDivElement | null>(null)
@@ -424,14 +435,15 @@ export function SqlPane({
   const sqlCompartment = useRef(new Compartment())
   const fontSizeCompartment = useRef(new Compartment())
   const runSqlRef = useRef<() => void>(() => {})
-  const lastSyncKeyRef = useRef(syncKey)
+  const lastSyncKeyRef = useRef(effectiveSyncKey)
   const lastSyncedSqlRef = useRef(resolvedSql)
-  const autoFormattedInputRef = useRef<string | null>(sqlFormattedByFluff ? resolvedSql : null)
+  const autoFormattedInputRef = useRef<string | null>(effectiveFluffed ? resolvedSql : null)
   const isDirtyRef = useRef(false)
   const syncingEditorRef = useRef(false)
 
   const activeSqlTool = sqlTool ?? activeStep?.sqlTool ?? activeStep?.tool
-  const sqlfluffDialect = activeSqlTool ? (SQLFLUFF_DIALECT_BY_TOOL[activeSqlTool] ?? 'duckdb') : 'duckdb'
+  const sqlfluffDialect = workup?.dialectId
+    ?? (activeSqlTool ? (SQLFLUFF_DIALECT_BY_TOOL[activeSqlTool] ?? 'duckdb') : 'duckdb')
 
   const changeSqlFontSize = useCallback((updater: number | ((prev: number) => number)) => {
     setSqlFontSize((prev) => {
@@ -463,19 +475,19 @@ export function SqlPane({
     }
   }, [onResizeTablesWidth, resizingTables])
 
-  // Sync SQL draft when switching steps, restoring a revision, clicking New SQL, or when the
-  // backing SQL arrives asynchronously after initial mount (as long as the user hasn't edited it).
+  // Sync SQL draft when switching steps, toggling Full CTE vs Step SQL, restoring a revision,
+  // clicking New SQL, or when the backing SQL arrives asynchronously after initial mount.
   useEffect(() => {
-    const syncKeyChanged = lastSyncKeyRef.current !== syncKey
+    const syncKeyChanged = lastSyncKeyRef.current !== effectiveSyncKey
     const sqlArrivedCleanly = !isDirtyRef.current && resolvedSql !== lastSyncedSqlRef.current
     if (!syncKeyChanged && !sqlArrivedCleanly)
       return
-    lastSyncKeyRef.current = syncKey
+    lastSyncKeyRef.current = effectiveSyncKey
     lastSyncedSqlRef.current = resolvedSql
     isDirtyRef.current = false
     setDraftSql(resolvedSql)
-    setAutoFluffed(sqlFormattedByFluff)
-    if (sqlFormattedByFluff)
+    setAutoFluffed(effectiveFluffed)
+    if (effectiveFluffed)
       autoFormattedInputRef.current = resolvedSql
     setError(null)
     if (syncKeyChanged)
@@ -486,12 +498,12 @@ export function SqlPane({
       sv.dispatch({ changes: { from: 0, to: sv.state.doc.length, insert: resolvedSql } })
       syncingEditorRef.current = false
     }
-  }, [resolvedSql, sqlFormattedByFluff, syncKey])
+  }, [effectiveFluffed, effectiveSyncKey, resolvedSql])
 
   // Auto-format loaded SQL via SQLFluff on the server when not already formatted by SQLFluff.
   useEffect(() => {
-    const raw = resolvedSql.trim()
-    if (!raw || sqlFormattedByFluff || isDirtyRef.current)
+    const raw = (showingComposedFullCte && workup?.fullSql ? workup.fullSql : resolvedSql).trim()
+    if (!raw || effectiveFluffed || isDirtyRef.current)
       return
     const formatKey = `${sqlfluffDialect}\0${raw}`
     if (autoFormattedInputRef.current === formatKey)
@@ -517,7 +529,7 @@ export function SqlPane({
     return () => {
       cancelled = true
     }
-  }, [resolvedSql, sqlFormattedByFluff, sqlfluffDialect, syncKey])
+  }, [effectiveFluffed, effectiveSyncKey, resolvedSql, showingComposedFullCte, sqlfluffDialect, workup?.fullSql])
 
   // Mount SQL CodeMirror when expanded on the SQL tab.
   useEffect(() => {
@@ -673,7 +685,7 @@ export function SqlPane({
   }, [draftSql, resolvedSql])
 
   const revisionCount = stepRevisions?.length ?? 0
-  const warehouseLabel = activeSqlTool ? WAREHOUSE_DIALECT_LABELS[activeSqlTool] : undefined
+  const warehouseLabel = workup?.dialectLabel ?? (activeSqlTool ? WAREHOUSE_DIALECT_LABELS[activeSqlTool] : undefined)
 
   return (
     <section className={`tp-ws-pane tp-ws-pane-sql ${collapsed ? 'is-collapsed' : ''}`} aria-label="SQL and Chart JS inspector">
@@ -733,11 +745,35 @@ export function SqlPane({
               )
             : codeTab === 'sql'
               ? (
-                  <span className="tp-ws-pane-meta">
-                    {warehouseLabel
-                      ? `${warehouseLabel} · workup query${autoFluffed ? ' · SQLFluff' : ''}`
-                      : `${fromStepId ? 'DuckDB · edits preserve step history' : 'DuckDB · read-only · local'}${autoFluffed ? ' · SQLFluff' : ''}`}
-                  </span>
+                  <>
+                    {workup?.isComposed && (
+                      <div className="tp-mcp-segmented" role="group" aria-label="SQL scope">
+                        <button
+                          type="button"
+                          className={`tp-mcp-seg-btn ${sqlScope === 'full' ? 'active' : ''}`}
+                          title="Complete end-to-end CTE from raw source tables to the chart cut"
+                          onClick={() => setSqlScope('full')}
+                        >
+                          Full CTE
+                        </button>
+                        <button
+                          type="button"
+                          className={`tp-mcp-seg-btn ${sqlScope === 'step' ? 'active' : ''}`}
+                          title="Only this local DuckDB step (editable & runnable locally)"
+                          onClick={() => setSqlScope('step')}
+                        >
+                          Step SQL
+                        </button>
+                      </div>
+                    )}
+                    <span className="tp-ws-pane-meta">
+                      {workup?.isLocalFileOnly
+                        ? `Local file · DuckDB${autoFluffed ? ' · SQLFluff' : ''}`
+                        : warehouseLabel
+                          ? `${warehouseLabel} · ${showingComposedFullCte ? 'full workup CTE' : 'workup query'}${autoFluffed ? ' · SQLFluff' : ''}`
+                          : `${fromStepId ? 'DuckDB · edits preserve step history' : 'DuckDB · read-only · local'}${autoFluffed ? ' · SQLFluff' : ''}`}
+                    </span>
+                  </>
                 )
               : (
                   <span className="tp-ws-pane-meta">Visual lineage · tables, CTEs, columns &amp; chart bindings</span>
@@ -921,6 +957,18 @@ export function SqlPane({
             </>
           )}
           <div className="tp-ws-sql-editor-col">
+            {workup?.isLocalFileOnly && (
+              <div className="tp-sql-file-note" role="note">
+                <span>
+                  Loaded from local file
+                  {' '}
+                  <code>{workup.localFileName ?? 'file'}</code>
+                  {' — no upstream warehouse SQL was attached by the agent. Ask your agent to run a self-contained warehouse CTE (or pass '}
+                  <code>sql</code>
+                  {' on load_file).'}
+                </span>
+              </div>
+            )}
             <div className="tp-ws-sql-editor" ref={sqlHostRef} />
             {error && <div className="tp-studio-error" role="alert">{error}</div>}
           </div>
