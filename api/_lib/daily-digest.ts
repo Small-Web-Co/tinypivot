@@ -55,6 +55,7 @@ export interface DailyDigestData {
   mcp24h: McpSummary
   mcp7d: McpSummary
   crawlerHits24h: number
+  subscribers?: { activeTotal: number, new24h: number }
   recentExternalUsers24h: ExternalUserActivity[]
   topTools7d: Array<{ tool: string, calls: number, errors: number }>
   topGates7d: Array<{ feature: string, anons: number, hits: number }>
@@ -153,7 +154,7 @@ export async function queryDailyDigest(options: {
     }
   }
 
-  const [mcp24h, mcp7d, crawlerRow, recentUsers, topTools, topGates, topErrors, npmTrend, npmLatest, ghRows] = await Promise.all([
+  const [mcp24h, mcp7d, crawlerRow, recentUsers, topTools, topGates, topErrors, npmTrend, npmLatest, ghRows, subRow] = await Promise.all([
     queryMcpWindow(24),
     queryMcpWindow(168),
     sql`
@@ -282,6 +283,12 @@ export async function queryDailyDigest(options: {
       WHERE cur.rn = 1
       ORDER BY cur.metric
     `,
+    sql`
+      SELECT
+        COUNT(*) FILTER (WHERE unsubscribed_at IS NULL)::int AS active_total,
+        COUNT(*) FILTER (WHERE unsubscribed_at IS NULL AND subscribed_at >= now() - INTERVAL '24 hours')::int AS new_24h
+      FROM update_subscribers
+    `.catch(() => [{ active_total: 0, new_24h: 0 }]),
   ])
 
   const latestMap = new Map<string, { day: string, value: number, isPublishWindow: boolean }>()
@@ -322,11 +329,18 @@ export async function queryDailyDigest(options: {
       }
     })
 
+  const subStats = (subRow as Array<Record<string, unknown>>)[0]
+  const subscribers = {
+    activeTotal: Number(subStats?.active_total ?? 0),
+    new24h: Number(subStats?.new_24h ?? 0),
+  }
+
   return {
     generatedAt: now.toISOString(),
     mcp24h,
     mcp7d,
     crawlerHits24h: Number((crawlerRow as Array<Record<string, unknown>>)[0]?.hits ?? 0),
+    subscribers,
     recentExternalUsers24h: (recentUsers as Array<Record<string, unknown>>).map(r => ({
       anonPrefix: String(r.anon_prefix),
       client: String(r.client),
@@ -509,6 +523,13 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
       <div style="font-size:13px;font-weight:700;margin-bottom:6px;color:#141311;">GitHub</div>
       <ul style="margin:0;padding-left:18px;">${ghRowsHtml}</ul>
     </div>
+${data.subscribers && (data.subscribers.activeTotal > 0 || data.subscribers.new24h > 0)
+  ? `
+    <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:12px 14px;margin-bottom:12px;">
+      <div style="font-size:13px;font-weight:700;margin-bottom:4px;color:#141311;">Opt-in Update Subscribers</div>
+      <div style="font-size:13px;color:#1f1d1a;"><strong>${data.subscribers.activeTotal}</strong> active${data.subscribers.new24h > 0 ? ` <span style="color:#145a39;font-weight:700;">(+${data.subscribers.new24h} in 24h)</span>` : ''}</div>
+    </div>`
+  : ''}
 
     <div style="font-size:11px;color:#777064;text-align:center;padding-top:6px;">
       TinyPivot Daily · tiny-pivot.com
@@ -523,6 +544,9 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     `MCP Active (24h): ${data.mcp24h.activeAnons} active (${data.mcp24h.initOnlyAnons} init-only) | ${data.mcp24h.toolCalls} tools, ${data.mcp24h.starts} starts, ${data.mcp24h.inits} inits, ${data.mcp24h.gateHits} gates`,
     `MCP Active (7d):  ${data.mcp7d.activeAnons} active (${data.mcp7d.initOnlyAnons} init-only) | ${data.mcp7d.toolCalls} tools, ${data.mcp7d.gateHits} gates`,
     ...(data.crawlerHits24h > 0 ? [`Excluded crawlers (24h): ${data.crawlerHits24h}`] : []),
+    ...(data.subscribers && (data.subscribers.activeTotal > 0 || data.subscribers.new24h > 0)
+      ? [`Update Subscribers: ${data.subscribers.activeTotal} active (+${data.subscribers.new24h} in 24h)`]
+      : []),
     '',
     'npm (latest day / 30d clean weekday avg):',
     ...data.npm.map(p => `  - ${p.shortName}: ${p.latestDownloads}${p.latestIsPublishWindow ? ' (pub)' : ''} | ${p.curWkdayAvg ?? '-'}/wkday ${fmtPctDelta(p.curWkdayAvg, p.prevWkdayAvg)}`.trimEnd()),

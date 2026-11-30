@@ -65,6 +65,19 @@ const SCHEMA_STATEMENTS = [
     PRIMARY KEY (day, source, metric)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_growth_daily_source_day ON growth_daily (source, metric, day DESC)`,
+  `CREATE TABLE IF NOT EXISTS update_subscribers (
+    id                BIGSERIAL PRIMARY KEY,
+    email             TEXT NOT NULL UNIQUE,
+    source            TEXT NOT NULL DEFAULT 'mcp_init',
+    tier              TEXT NOT NULL DEFAULT 'free',
+    version           TEXT,
+    country           TEXT,
+    unsubscribe_token TEXT NOT NULL UNIQUE,
+    subscribed_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    unsubscribed_at   TIMESTAMPTZ
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_update_subscribers_active ON update_subscribers (subscribed_at DESC) WHERE unsubscribed_at IS NULL`,
 ]
 
 function readLocalAnonId() {
@@ -170,7 +183,7 @@ function nextUtcDay(isoDay) {
 async function runInit(sql) {
   for (const stmt of SCHEMA_STATEMENTS)
     await sql.query(stmt)
-  console.log('Schema ready: telemetry_events + growth_daily verified.')
+  console.log('Schema ready: telemetry_events + growth_daily + update_subscribers verified.')
 }
 
 async function runSnapshot(sql, lookbackDays) {
@@ -455,6 +468,26 @@ async function runStats(sql, { days, includeSelf }) {
     ORDER BY metric, day DESC
   `.catch(() => [])
 
+  const [subCounts] = await sql`
+    SELECT
+      COUNT(*) FILTER (WHERE unsubscribed_at IS NULL)::int AS active_total,
+      COUNT(*) FILTER (WHERE unsubscribed_at IS NULL AND subscribed_at >= now() - (${days}::int * INTERVAL '1 day'))::int AS new_in_window
+    FROM update_subscribers
+  `.catch(() => [{ active_total: 0, new_in_window: 0 }])
+
+  const recentSubs = await sql`
+    SELECT
+      email,
+      source,
+      tier,
+      COALESCE(country, '?') AS country,
+      to_char(subscribed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day
+    FROM update_subscribers
+    WHERE unsubscribed_at IS NULL
+    ORDER BY subscribed_at DESC
+    LIMIT 10
+  `.catch(() => [])
+
   const scopeLabel = includeSelf ? 'ALL (including local dev/bench & probes)' : 'EXTERNAL ONLY (excluding local anonId, *-local & *-probe)'
   const probeNote = excludeLocal && probes.hits > 0 ? ` | ${probes.hits} probe hits excluded` : ''
   console.log(`\nTinyPivot MCP Telemetry — Last ${days}d [${scopeLabel}]`)
@@ -502,6 +535,11 @@ async function runStats(sql, { days, includeSelf }) {
       const traffic = m.uniqueViews14d !== undefined ? `  views14d=${m.views14d} (${m.uniqueViews14d} uniq)` : ''
       console.log(`  ${r.metric.padEnd(30)} stars=${String(r.stars).padStart(4)}  forks=${String(m.forks ?? 0).padStart(3)}${traffic}  (${r.day})`)
     }
+  }
+  if (subCounts.active_total > 0 || recentSubs.length > 0) {
+    console.log(`\nOpt-in Update Subscribers: ${subCounts.active_total} active (+${subCounts.new_in_window} in last ${days}d)`)
+    for (const s of recentSubs)
+      console.log(`  ${s.day}  ${s.email.padEnd(32)} ${s.tier.padEnd(5)} ${s.country.padEnd(4)} (${s.source})`)
   }
 }
 

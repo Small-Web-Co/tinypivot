@@ -24,7 +24,7 @@ const contact = `Questions or requests: email ${LEGAL_CONTACT}.`
 
 export const privacyPolicy: LegalDocument = {
   title: 'Privacy policy',
-  updated: 'November 27, 2026',
+  updated: 'November 30, 2026',
   intro: 'Small Web, LLC ("we") makes TinyPivot: the TinyPivot MCP server and Studio, the TinyPivot React and Vue libraries, and the tiny-pivot.com website. This page says what data each of them sends to us or to others, and what stays on your computer.',
   sections: [
     {
@@ -52,6 +52,12 @@ export const privacyPolicy: LegalDocument = {
       heading: 'What usage events never contain',
       paragraphs: [
         'Events never contain row values, column names, SQL, file names or paths, or your license key. Turn them off with TINYPIVOT_TELEMETRY=0 or DO_NOT_TRACK=1.',
+      ],
+    },
+    {
+      heading: 'Product update emails (optional)',
+      paragraphs: [
+        'During interactive setup (tinypivot-mcp init) or via --email, you may optionally enter an email address to receive occasional TinyPivot release notes and product updates. Your email is stored separately in Neon Postgres and synced to our email provider, Resend, and is never linked to anonymous usage telemetry or your random local ID. Every update email includes a one-click unsubscribe link, or you can ask to be removed anytime at license@tiny-pivot.com.',
       ],
     },
     {

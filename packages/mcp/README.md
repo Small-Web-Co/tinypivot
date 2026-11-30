@@ -278,6 +278,7 @@ TinyPivot MCP sends minimal, **zero-PII** anonymous usage pings (`event`, `tool`
 
 - **Never collected:** row data, column names, SQL queries, file paths, hostnames, or user identities.
 - **Opt out anytime:** set `TINYPIVOT_TELEMETRY=0` or `DO_NOT_TRACK=1` in your environment or MCP server `env` block.
+- **Optional release updates:** during interactive `init` (or with `--email=you@example.com`; skip with `--no-email` or `-y`), you may optionally share your email for occasional release notes and early-access updates. It is stored separately from anonymous telemetry (never linked to your local UUID) with one-click unsubscribe in every email.
 
 ## License
 
