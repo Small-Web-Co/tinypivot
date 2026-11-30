@@ -80,7 +80,7 @@ export function buildInstructions({
     : ''
   return [
     'Show figures through TinyPivot: any ranking, breakdown, comparison, trend, map, chart or pivot, instead of Markdown tables/HTML/SVG/matplotlib, passing chartConfig or pivotConfig in the same call.',
-    `Prefer one self-contained CTE via query/query_* over intermediate CSVs so Studio SQL & Lineage stay traceable; load_file for files, load_data for <=${LOAD_DATA_ROW_GUIDE} rows (pass sql if from external SQL); history reopens pulls.`,
+    `Prefer one self-contained workup CTE via query/query_* using db.schema.table names (no LIMIT truncation or SELECT * on final tables) over CSVs; load_file for files, load_data <=${LOAD_DATA_ROW_GUIDE} rows (pass workup sql); history reopens pulls.`,
     `Chart types: ${CHART_TYPES.map(t => t.type).join(', ')}; names like map also work. slope: xAxisField items, seriesField 2 periods; treemap: seriesField parent; bullet: targetField target.`,
     'Totals are exact. Pre-compute ratios/shares/rates (numerator / denominator, 1 row per point); never sum % columns or use percentOfTotal for within-period share.',
     'keepExisting: true only to compare datasets; clear_datasets resets.',
@@ -563,7 +563,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.9',
+      version: '0.9.10',
     },
     {
       capabilities: {

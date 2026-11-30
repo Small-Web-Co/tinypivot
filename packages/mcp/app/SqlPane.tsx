@@ -1,5 +1,6 @@
 import type { ChartConfig, PivotConfig } from '@smallwebco/tinypivot-core'
-import type { StepRevision, TraceStep } from '../src/studio-protocol'
+import type { LineageStep } from '../src/lineage'
+import type { StepRevision } from '../src/studio-protocol'
 import { SQLDialect, sql as sqlLanguage } from '@codemirror/lang-sql'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { Compartment, Prec } from '@codemirror/state'
@@ -47,6 +48,10 @@ interface SqlPaneProps extends PaneReorderProps {
   sessionId?: string
   /** Active step's SQL, synced into the editor when `syncKey` changes. */
   sql: string
+  /** True when `sql` was already laid out by SQLFluff on the server. */
+  sqlFormattedByFluff?: boolean
+  /** Originating tool name (e.g. `query_snowflake`) for dialect badge and SQLFluff dialect. */
+  sqlTool?: string
   /** Changes when the user switches steps or clicks New SQL. */
   syncKey: string
   /** The step being edited: Save & Run updates this step in place (preserving revisions); New forks a new step. */
@@ -56,8 +61,8 @@ interface SqlPaneProps extends PaneReorderProps {
   /** Prior revisions saved on the active step. */
   stepRevisions?: StepRevision[]
   /** Active step and all session steps for computing proof-of-work lineage & upstream raw-row links. */
-  activeStep?: TraceStep
-  allSteps?: TraceStep[]
+  activeStep?: LineageStep
+  allSteps?: LineageStep[]
   onOpenStepById?: (stepId: string) => void
   /** Active dataset & chart/pivot metadata for the read-only Lineage / Proof-of-Work tab. */
   datasetId?: string
@@ -139,12 +144,34 @@ const DUCKDB_FUNCTIONS = [
 /** SQL as DuckDB speaks it, for highlighting and completion. */
 const DuckDB = SQLDialect.define({ builtin: [...DUCKDB_FUNCTIONS, 'qualify', 'exclude', 'pivot', 'unpivot', 'ilike'].join(' ') })
 
-/** Where a new query starts: the active dataset (or newest table), so nobody faces an empty editor. */
+/** Where a new query starts: the active dataset (or newest table), never silently truncating with LIMIT. */
 export function starterSql(tables: WorkbenchTable[], activeDatasetId?: string): string {
   const target = (activeDatasetId && tables.find(t => t.id === activeDatasetId)?.id)
     ?? (activeDatasetId || undefined)
     ?? tables.at(-1)?.id
-  return target ? `SELECT *\nFROM ${sqlName(target)}\nLIMIT 100` : ''
+  return target ? `SELECT *\nFROM ${sqlName(target)}` : ''
+}
+
+const SQL_FONT_STORAGE_KEY = 'tinypivot:sql-font-size'
+const SQL_FONT_MIN = 10
+const SQL_FONT_MAX = 22
+const SQL_FONT_DEFAULT = 13
+
+function loadSqlFontSize(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(SQL_FONT_STORAGE_KEY))
+    if (Number.isFinite(raw) && raw >= SQL_FONT_MIN && raw <= SQL_FONT_MAX)
+      return Math.round(raw)
+  }
+  catch {}
+  return SQL_FONT_DEFAULT
+}
+
+function buildFontSizeTheme(px: number) {
+  return EditorView.theme({
+    '.cm-content': { fontSize: `${px}px`, lineHeight: '1.55' },
+    '.cm-gutters': { fontSize: `${px}px` },
+  })
 }
 
 const WAREHOUSE_DIALECT_LABELS: Record<string, string> = {
@@ -156,10 +183,19 @@ const WAREHOUSE_DIALECT_LABELS: Record<string, string> = {
   query_postgres: 'PostgreSQL SQL',
 }
 
+const SQLFLUFF_DIALECT_BY_TOOL: Record<string, string> = {
+  query_snowflake: 'snowflake',
+  query_bigquery: 'bigquery',
+  query_databricks: 'databricks',
+  query_clickhouse: 'clickhouse',
+  query_mysql: 'mysql',
+  query_postgres: 'postgres',
+}
+
 const editorTheme = EditorView.theme({
   '&': { height: '100%', backgroundColor: 'var(--color-background-primary, #0b101b)', color: 'var(--color-text-primary, #e2e8f0)' },
   '.cm-scroller': { overflow: 'auto' },
-  '.cm-content': { fontFamily: 'var(--tp-mono)', fontSize: '12.5px', caretColor: 'var(--tp-accent)' },
+  '.cm-content': { fontFamily: 'var(--tp-mono)', caretColor: 'var(--tp-accent)' },
   '.cm-gutters': { backgroundColor: 'var(--color-background-secondary, #111827)', color: 'var(--color-text-tertiary, #64748b)', border: 'none' },
   '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--tp-accent-soft)' },
   '&.cm-focused': { outline: 'none' },
@@ -186,8 +222,11 @@ function buildSqlExtension(tables: WorkbenchTable[]) {
   return sqlLanguage({ dialect: DuckDB, schema, defaultTable: tables.at(-1)?.id, upperCaseKeywords: true })
 }
 
-async function formatted(sql: string): Promise<{ sql: string, byFluff: boolean }> {
-  const out = await postToStudio<{ sql: string | null }>('/api/studio/format', { sql }).catch(() => ({ sql: null }))
+async function formatted(sql: string, dialect?: string): Promise<{ sql: string, byFluff: boolean }> {
+  const out = await postToStudio<{ sql: string | null }>('/api/studio/format', {
+    sql,
+    ...(dialect ? { dialect } : {}),
+  }).catch(() => ({ sql: null }))
   return out.sql ? { sql: out.sql, byFluff: true } : { sql: formatSql(sql), byFluff: false }
 }
 
@@ -255,12 +294,13 @@ export function LineageProofPanel({
   chartConfig,
   pivotConfig,
   filterFields,
+  sqlFontSize = SQL_FONT_DEFAULT,
   onJumpToStep,
   onOpenSql,
   notify,
 }: {
-  step?: TraceStep
-  allSteps: TraceStep[]
+  step?: LineageStep
+  allSteps: LineageStep[]
   datasetName: string
   rowCount: number
   columnCount: number
@@ -268,8 +308,9 @@ export function LineageProofPanel({
   chartConfig?: Partial<ChartConfig>
   pivotConfig?: Partial<PivotConfig>
   filterFields?: string[]
+  sqlFontSize?: number
   onJumpToStep?: (stepId: string) => void
-  onOpenSql?: () => void
+  onOpenSql?: (sql?: string, dialect?: string) => void
   notify: (message: string) => void
 }) {
   const [tsOpen, setTsOpen] = useState(false)
@@ -296,7 +337,7 @@ export function LineageProofPanel({
     <div className="tp-ws-fyi">
       <div className="tp-lg-toolbar" aria-label="Lineage graph controls">
         <span className="tp-lg-hint">
-          Click any column pill to trace it across tables, CTEs &amp; visuals · click a CTE node to inspect its SQL
+          Click any step or CTE with SQL to inspect it · click any column pill to trace across tables &amp; visuals
         </span>
         <div className="tp-ws-fyi-actions">
           {step?.fingerprint && (
@@ -315,12 +356,14 @@ export function LineageProofPanel({
 
       <LineageGraph
         graph={lineage.graph}
+        sqlFontSize={sqlFontSize}
         onJumpToStep={onJumpToStep}
         onOpenSql={onOpenSql}
+        notify={notify}
       />
 
       {tsOpen && (
-        <pre className="tp-ws-fyi-code"><code>{tsCode}</code></pre>
+        <pre className="tp-ws-fyi-code" style={{ fontSize: `${sqlFontSize}px` }}><code>{tsCode}</code></pre>
       )}
     </div>
   )
@@ -329,6 +372,8 @@ export function LineageProofPanel({
 export function SqlPane({
   sessionId,
   sql,
+  sqlFormattedByFluff = false,
+  sqlTool,
   syncKey,
   fromStepId,
   stepEditedAt,
@@ -368,6 +413,8 @@ export function SqlPane({
   const [tablesOpen, setTablesOpen] = useState(false)
   const [revisionsOpen, setRevisionsOpen] = useState(false)
   const [resizingTables, setResizingTables] = useState(false)
+  const [sqlFontSize, setSqlFontSize] = useState<number>(() => loadSqlFontSize())
+  const [autoFluffed, setAutoFluffed] = useState(sqlFormattedByFluff)
   const resolvedSql = sql || starterSql(tables, datasetId)
   const [draftSql, setDraftSql] = useState(() => resolvedSql)
 
@@ -375,11 +422,28 @@ export function SqlPane({
   const tablesRef = useRef<HTMLElement | null>(null)
   const sqlViewRef = useRef<EditorView | null>(null)
   const sqlCompartment = useRef(new Compartment())
+  const fontSizeCompartment = useRef(new Compartment())
   const runSqlRef = useRef<() => void>(() => {})
   const lastSyncKeyRef = useRef(syncKey)
   const lastSyncedSqlRef = useRef(resolvedSql)
+  const autoFormattedInputRef = useRef<string | null>(sqlFormattedByFluff ? resolvedSql : null)
   const isDirtyRef = useRef(false)
   const syncingEditorRef = useRef(false)
+
+  const activeSqlTool = sqlTool ?? activeStep?.sqlTool ?? activeStep?.tool
+  const sqlfluffDialect = activeSqlTool ? (SQLFLUFF_DIALECT_BY_TOOL[activeSqlTool] ?? 'duckdb') : 'duckdb'
+
+  const changeSqlFontSize = useCallback((updater: number | ((prev: number) => number)) => {
+    setSqlFontSize((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater
+      const clamped = Math.max(SQL_FONT_MIN, Math.min(SQL_FONT_MAX, Math.round(next)))
+      try {
+        window.localStorage.setItem(SQL_FONT_STORAGE_KEY, String(clamped))
+      }
+      catch {}
+      return clamped
+    })
+  }, [])
 
   useEffect(() => {
     if (!resizingTables)
@@ -410,6 +474,9 @@ export function SqlPane({
     lastSyncedSqlRef.current = resolvedSql
     isDirtyRef.current = false
     setDraftSql(resolvedSql)
+    setAutoFluffed(sqlFormattedByFluff)
+    if (sqlFormattedByFluff)
+      autoFormattedInputRef.current = resolvedSql
     setError(null)
     if (syncKeyChanged)
       setRevisionsOpen(false)
@@ -419,7 +486,38 @@ export function SqlPane({
       sv.dispatch({ changes: { from: 0, to: sv.state.doc.length, insert: resolvedSql } })
       syncingEditorRef.current = false
     }
-  }, [resolvedSql, syncKey])
+  }, [resolvedSql, sqlFormattedByFluff, syncKey])
+
+  // Auto-format loaded SQL via SQLFluff on the server when not already formatted by SQLFluff.
+  useEffect(() => {
+    const raw = resolvedSql.trim()
+    if (!raw || sqlFormattedByFluff || isDirtyRef.current)
+      return
+    const formatKey = `${sqlfluffDialect}\0${raw}`
+    if (autoFormattedInputRef.current === formatKey)
+      return
+    autoFormattedInputRef.current = formatKey
+    let cancelled = false
+    void formatted(raw, sqlfluffDialect).then((out) => {
+      if (cancelled || isDirtyRef.current)
+        return
+      if (out.byFluff)
+        setAutoFluffed(true)
+      if (!out.sql || out.sql === lastSyncedSqlRef.current)
+        return
+      lastSyncedSqlRef.current = out.sql
+      setDraftSql(out.sql)
+      const sv = sqlViewRef.current
+      if (sv && sv.state.doc.toString() !== out.sql) {
+        syncingEditorRef.current = true
+        sv.dispatch({ changes: { from: 0, to: sv.state.doc.length, insert: out.sql } })
+        syncingEditorRef.current = false
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [resolvedSql, sqlFormattedByFluff, sqlfluffDialect, syncKey])
 
   // Mount SQL CodeMirror when expanded on the SQL tab.
   useEffect(() => {
@@ -432,6 +530,7 @@ export function SqlPane({
       extensions: [
         basicSetup,
         sqlCompartment.current.of(buildSqlExtension(tables)),
+        fontSizeCompartment.current.of(buildFontSizeTheme(sqlFontSize)),
         Prec.high(sqlHighlight),
         editorTheme,
         EditorView.updateListener.of((update) => {
@@ -464,6 +563,14 @@ export function SqlPane({
       return
     view.dispatch({ effects: sqlCompartment.current.reconfigure(buildSqlExtension(tables)) })
   }, [tables])
+
+  // Live-update CodeMirror font size without remounting the editor.
+  useEffect(() => {
+    const view = sqlViewRef.current
+    if (!view)
+      return
+    view.dispatch({ effects: fontSizeCompartment.current.reconfigure(buildFontSizeTheme(sqlFontSize)) })
+  }, [sqlFontSize])
 
   const getSql = () => sqlViewRef.current?.state.doc.toString() ?? draftSql
 
@@ -511,10 +618,42 @@ export function SqlPane({
   runSqlRef.current = () => void runSql(fromStepId ? 'update' : 'new')
 
   const format = useCallback(async () => {
-    const out = await formatted(getSql())
+    const out = await formatted(getSql(), sqlfluffDialect)
     setSqlDoc(out.sql)
+    if (out.byFluff)
+      setAutoFluffed(true)
     notify(out.byFluff ? 'Formatted with SQLFluff' : 'Formatted SQL')
-  }, [notify, setSqlDoc])
+  }, [notify, setSqlDoc, sqlfluffDialect])
+
+  const openLineageSql = useCallback((stepSql?: string, dialect?: string) => {
+    setCodeTab('sql')
+    if (collapsed)
+      onExpand()
+    if (!stepSql?.trim())
+      return
+    const immediate = formatSql(stepSql)
+    isDirtyRef.current = true
+    setDraftSql(immediate)
+    const view = sqlViewRef.current
+    if (view) {
+      syncingEditorRef.current = true
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: immediate } })
+      syncingEditorRef.current = false
+    }
+    void formatted(stepSql, dialect ?? sqlfluffDialect).then((out) => {
+      if (!out.sql || out.sql === immediate)
+        return
+      setDraftSql(out.sql)
+      if (out.byFluff)
+        setAutoFluffed(true)
+      const sv = sqlViewRef.current
+      if (sv && sv.state.doc.toString() === immediate) {
+        syncingEditorRef.current = true
+        sv.dispatch({ changes: { from: 0, to: sv.state.doc.length, insert: out.sql } })
+        syncingEditorRef.current = false
+      }
+    })
+  }, [collapsed, onExpand, sqlfluffDialect])
 
   const remove = useCallback(async (table: WorkbenchTable) => {
     if (!window.confirm(`Delete "${table.name}" and its step from the trace? This cannot be undone.`))
@@ -534,7 +673,7 @@ export function SqlPane({
   }, [draftSql, resolvedSql])
 
   const revisionCount = stepRevisions?.length ?? 0
-  const warehouseLabel = activeStep?.tool ? WAREHOUSE_DIALECT_LABELS[activeStep.tool] : undefined
+  const warehouseLabel = activeSqlTool ? WAREHOUSE_DIALECT_LABELS[activeSqlTool] : undefined
 
   return (
     <section className={`tp-ws-pane tp-ws-pane-sql ${collapsed ? 'is-collapsed' : ''}`} aria-label="SQL and Chart JS inspector">
@@ -596,8 +735,8 @@ export function SqlPane({
               ? (
                   <span className="tp-ws-pane-meta">
                     {warehouseLabel
-                      ? `${warehouseLabel} · source query`
-                      : fromStepId ? 'DuckDB · edits preserve step history' : 'DuckDB · read-only · local'}
+                      ? `${warehouseLabel} · workup query${autoFluffed ? ' · SQLFluff' : ''}`
+                      : `${fromStepId ? 'DuckDB · edits preserve step history' : 'DuckDB · read-only · local'}${autoFluffed ? ' · SQLFluff' : ''}`}
                   </span>
                 )
               : (
@@ -649,6 +788,39 @@ export function SqlPane({
         </div>
 
         <div className="tp-ws-pane-head-right">
+          {!collapsed && (
+            <div className="tp-sql-font-ctrl" role="group" aria-label="SQL font size">
+              <button
+                type="button"
+                className="tp-sql-font-btn"
+                disabled={sqlFontSize <= SQL_FONT_MIN}
+                title="Decrease SQL font size"
+                aria-label="Decrease SQL font size"
+                onClick={() => changeSqlFontSize(prev => prev - 1)}
+              >
+                A−
+              </button>
+              <button
+                type="button"
+                className="tp-sql-font-val"
+                title="Click to reset SQL font size to 13px"
+                aria-label={`SQL font size ${sqlFontSize} pixels, click to reset`}
+                onClick={() => changeSqlFontSize(SQL_FONT_DEFAULT)}
+              >
+                {`${sqlFontSize}px`}
+              </button>
+              <button
+                type="button"
+                className="tp-sql-font-btn"
+                disabled={sqlFontSize >= SQL_FONT_MAX}
+                title="Increase SQL font size"
+                aria-label="Increase SQL font size"
+                onClick={() => changeSqlFontSize(prev => prev + 1)}
+              >
+                A+
+              </button>
+            </div>
+          )}
           {collapsed
             ? (
                 <>
@@ -672,7 +844,7 @@ export function SqlPane({
                     >
                       {`Tables (${tables.length})`}
                     </button>
-                    <button type="button" className="tp-mcp-btn" onClick={() => void format()}>Format</button>
+                    <button type="button" className="tp-mcp-btn" title="Format SQL with SQLFluff" onClick={() => void format()}>Format</button>
                     <input
                       className="tp-ws-sql-name"
                       placeholder="Result name…"
@@ -766,8 +938,9 @@ export function SqlPane({
           chartConfig={chartConfig}
           pivotConfig={pivotConfig}
           filterFields={filterFields}
+          sqlFontSize={sqlFontSize}
           onJumpToStep={onOpenStepById}
-          onOpenSql={() => setCodeTab('sql')}
+          onOpenSql={openLineageSql}
           notify={notify}
         />
       )}

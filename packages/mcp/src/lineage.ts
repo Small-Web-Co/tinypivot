@@ -43,14 +43,24 @@ export interface LineageGraphNode {
   badge: string
   title: string
   subtitle?: string
-  /** Full qualified name or source path for tooltips. */
+  /** Full qualified name or source path for tooltips and display. */
   fullName?: string
   columns: LineageGraphColumn[]
   meta: string[]
-  /** Optional SQL snippet for CTE or query nodes. */
+  /** SQL snippet attached directly to this lineage step / CTE / query node. */
   sql?: string
-  /** Optional earlier session step id so clicking the node jumps straight to its rows. */
+  /** Complete self-contained SQL query to load when opening this node in the SQL editor. */
+  fullSql?: string
+  /** Dialect label for this node's attached SQL (e.g. `Snowflake SQL`, `DuckDB SQL`). */
+  dialect?: string
+  /** Optional earlier session step id so clicking can also jump to its underlying rows. */
   stepId?: string
+}
+
+export type LineageStep = TraceStep & {
+  editableSql?: string
+  formattedSql?: string
+  sqlTool?: string
 }
 
 export interface LineageGraphEdge {
@@ -97,6 +107,55 @@ const SORT_LABELS: Record<string, string> = {
   'value-asc': 'asc by value',
   'label-asc': 'A–Z / chronological',
   'data': 'SQL row order',
+}
+
+const TOOL_DIALECT_LABELS: Record<string, string> = {
+  query_snowflake: 'Snowflake SQL',
+  query_bigquery: 'BigQuery SQL',
+  query_databricks: 'Databricks SQL',
+  query_clickhouse: 'ClickHouse SQL',
+  query_mysql: 'MySQL SQL',
+  query_postgres: 'PostgreSQL SQL',
+  query: 'DuckDB SQL',
+}
+
+const TOOL_BADGES: Record<string, string> = {
+  query_snowflake: 'SNOWFLAKE',
+  query_bigquery: 'BIGQUERY',
+  query_databricks: 'DATABRICKS',
+  query_clickhouse: 'CLICKHOUSE',
+  query_mysql: 'MYSQL',
+  query_postgres: 'POSTGRES',
+}
+
+function dialectLabelForStep(step?: LineageStep): string | undefined {
+  const tool = step?.sqlTool ?? step?.tool
+  return tool ? (TOOL_DIALECT_LABELS[tool] ?? (step?.sql ? 'SQL' : undefined)) : undefined
+}
+
+function stepSqlText(step?: LineageStep): string {
+  return (step?.formattedSql ?? step?.sql ?? step?.editableSql ?? '').trim()
+}
+
+/**
+ * When viewing a `configure_chart` or `configure_pivot` step that carries no SQL of its own,
+ * resolve the latest earlier step for the same dataset that produced it (query, warehouse pull,
+ * or file load with provenance SQL).
+ */
+function resolveOriginStep(step: LineageStep | undefined, allSteps: LineageStep[]): LineageStep | undefined {
+  if (!step)
+    return undefined
+  if (step.sql?.trim() || step.file || step.source)
+    return step
+  if (!step.datasetId)
+    return step
+  const stepIdx = allSteps.findIndex(s => s.id === step.id)
+  const earlier = stepIdx >= 0 ? allSteps.slice(0, stepIdx) : allSteps
+  const origin = [...earlier].reverse().find(s =>
+    s.datasetId === step.datasetId
+    && (Boolean(s.sql?.trim()) || Boolean(s.file) || Boolean(s.source)),
+  )
+  return origin ?? step
 }
 
 const SQL_KEYWORDS = new Set([
@@ -614,12 +673,12 @@ function normalizeTableRef(ref: string): string {
   return base.replace(/\.(?:csv|tsv|json|jsonl|parquet|xlsx|xls)$/i, '')
 }
 
-function findUpstreamSteps(step: TraceStep, allSteps: TraceStep[], sources: string[]): TraceStep[] {
+function findUpstreamSteps(step: LineageStep, allSteps: LineageStep[], sources: string[]): LineageStep[] {
   if (sources.length === 0)
     return []
   const stepIdx = allSteps.findIndex(s => s.id === step.id)
   const earlier = stepIdx >= 0 ? allSteps.slice(0, stepIdx) : allSteps
-  const matched: TraceStep[] = []
+  const matched: LineageStep[] = []
   const seenIds = new Set<string>()
 
   for (const src of sources) {
@@ -732,11 +791,116 @@ function buildVisualColumns(
   }
 }
 
+/** Assigns 0-based left-to-right topological layers from DAG edges (cycle-safe). */
+function assignTopologicalLayers(nodes: LineageGraphNode[], edges: LineageGraphEdge[]): void {
+  const parentsById = new Map<string, string[]>()
+  for (const edge of edges) {
+    const list = parentsById.get(edge.to) ?? []
+    list.push(edge.from)
+    parentsById.set(edge.to, list)
+  }
+  const memo = new Map<string, number>()
+  const visiting = new Set<string>()
+  const depthOf = (id: string): number => {
+    const cached = memo.get(id)
+    if (cached !== undefined)
+      return cached
+    if (visiting.has(id))
+      return 0
+    visiting.add(id)
+    const parents = parentsById.get(id) ?? []
+    let maxParent = -1
+    for (const parentId of parents)
+      maxParent = Math.max(maxParent, depthOf(parentId))
+    visiting.delete(id)
+    const depth = maxParent + 1
+    memo.set(id, depth)
+    return depth
+  }
+  for (const node of nodes)
+    node.layer = depthOf(node.id)
+}
+
+function addUpstreamSources(params: {
+  upstream: LineageStep
+  upstreamNodeId: string
+  allSteps: LineageStep[]
+  nodes: LineageGraphNode[]
+  edges: LineageGraphEdge[]
+  seenNodeIds: Set<string>
+  visitedStepIds: Set<string>
+  depth: number
+}): void {
+  const { upstream, upstreamNodeId, allSteps, nodes, edges, seenNodeIds, visitedStepIds, depth } = params
+  if (depth >= 3 || visitedStepIds.has(upstream.id))
+    return
+  visitedStepIds.add(upstream.id)
+
+  const upstreamSql = stepSqlText(upstream)
+  if (!upstreamSql)
+    return
+  const upInfo = extractSqlLineage(upstreamSql)
+  if (upInfo.sources.length === 0)
+    return
+
+  const upCleaned = stripSqlComments(upstreamSql)
+  const { ctes: upCtes, mainSql: upMainSql } = splitCtesAndMain(upCleaned)
+  const upMainRefs = upMainSql ? parseQueryBlockRefs(upMainSql) : parseQueryBlockRefs('')
+  const upMatches = findUpstreamSteps(upstream, allSteps, upInfo.sources)
+
+  for (const rawSrc of upInfo.sources) {
+    const rawId = `src:${rawSrc.toLowerCase()}`
+    const nestedStep = upMatches.find(s =>
+      s.datasetId?.toLowerCase() === rawSrc.toLowerCase()
+      || (s.file && normalizeTableRef(s.file) === normalizeTableRef(rawSrc)),
+    )
+    if (!seenNodeIds.has(rawId)) {
+      seenNodeIds.add(rawId)
+      const { title, subtitle } = shortTableName(rawSrc)
+      const cols = collectSourceColumns(rawSrc, upCtes, upMainRefs)
+      const fallbackCols = cols.length > 0 ? cols : (nestedStep?.columns ?? []).slice(0, 10).map(name => ({ name }))
+      const isFile = /\.(?:csv|tsv|json|jsonl|parquet|xlsx|xls)$/i.test(rawSrc) || rawSrc.includes('/')
+      const nestedSql = nestedStep ? stepSqlText(nestedStep) : ''
+      nodes.push({
+        id: rawId,
+        kind: 'source',
+        layer: 0,
+        badge: nestedStep ? (TOOL_BADGES[nestedStep.sqlTool ?? nestedStep.tool] ?? 'UPSTREAM') : isFile ? 'FILE' : 'TABLE',
+        title: nestedStep?.datasetName ?? title,
+        subtitle,
+        fullName: rawSrc,
+        columns: fallbackCols,
+        meta: [
+          ...(nestedStep?.rows !== undefined ? [`${nestedStep.rows.toLocaleString('en-US')} rows`] : []),
+          ...(nestedStep?.fingerprint ? [`#${nestedStep.fingerprint.hash.slice(0, 8)}`] : []),
+        ],
+        ...(nestedSql ? { sql: nestedSql, fullSql: nestedSql, dialect: dialectLabelForStep(nestedStep) } : {}),
+        stepId: nestedStep?.id,
+      })
+    }
+    const joined = upInfo.joins.some(j => j.toLowerCase() === rawSrc.toLowerCase())
+    edges.push({ from: rawId, to: upstreamNodeId, ...(joined ? { label: 'JOIN' } : {}) })
+    if (nestedStep) {
+      addUpstreamSources({
+        upstream: nestedStep,
+        upstreamNodeId: rawId,
+        allSteps,
+        nodes,
+        edges,
+        seenNodeIds,
+        visitedStepIds,
+        depth: depth + 1,
+      })
+    }
+  }
+}
+
 function buildLineageGraph(params: {
-  step?: TraceStep
+  step?: LineageStep
+  allSteps: LineageStep[]
   sql: string
   sqlInfo: SqlLineageInfo
-  upstreamSteps: TraceStep[]
+  upstreamSteps: LineageStep[]
   datasetName: string
   rowCount: number
   colCount: number
@@ -745,9 +909,11 @@ function buildLineageGraph(params: {
   pivotConfig?: Partial<PivotConfig>
   filterFields?: string[]
 }): LineageGraph {
-  const { step, sql, sqlInfo, upstreamSteps, datasetName, rowCount, colCount, viewMode, chartConfig, pivotConfig, filterFields } = params
+  const { step, allSteps, sql, sqlInfo, upstreamSteps, datasetName, rowCount, colCount, viewMode, chartConfig, pivotConfig, filterFields } = params
   const nodes: LineageGraphNode[] = []
   const edges: LineageGraphEdge[] = []
+  const seenNodeIds = new Set<string>()
+  const stepDialect = dialectLabelForStep(step)
 
   const cleaned = sql.trim() ? stripSqlComments(sql) : ''
   const { ctes, mainSql } = cleaned ? splitCtesAndMain(cleaned) : { ctes: [], mainSql: '' }
@@ -755,8 +921,9 @@ function buildLineageGraph(params: {
 
   const nodeIdByRef = new Map<string, string>()
 
-  // Layer 0: Source tables / files / upstream session steps
+  // Source tables / files / upstream session steps (with recursive upstream SQL expansion)
   if (sqlInfo.sources.length > 0) {
+    const visitedStepIds = new Set<string>(step ? [step.id] : [])
     for (const src of sqlInfo.sources) {
       const id = `src:${src.toLowerCase()}`
       const upstream = upstreamSteps.find(s =>
@@ -767,22 +934,41 @@ function buildLineageGraph(params: {
       const cols = collectSourceColumns(src, ctes, mainRefs)
       const fallbackCols = cols.length > 0 ? cols : (upstream?.columns ?? []).slice(0, 10).map(name => ({ name }))
       const isFile = /\.(?:csv|tsv|json|jsonl|parquet|xlsx|xls)$/i.test(src) || src.includes('/')
+      const upstreamSql = upstream ? stepSqlText(upstream) : ''
+      const upstreamBadge = upstream
+        ? (TOOL_BADGES[upstream.sqlTool ?? upstream.tool] ?? 'UPSTREAM')
+        : isFile ? 'FILE' : 'TABLE'
+      seenNodeIds.add(id)
       nodes.push({
         id,
         kind: 'source',
         layer: 0,
-        badge: upstream ? 'UPSTREAM' : isFile ? 'FILE' : 'TABLE',
+        badge: upstreamBadge,
         title: upstream?.datasetName ?? title,
-        subtitle,
+        subtitle: upstream && !subtitle ? (upstream.file ? shortTableName(upstream.file).subtitle : undefined) : subtitle,
         fullName: src,
         columns: fallbackCols,
         meta: [
           ...(upstream?.rows !== undefined ? [`${upstream.rows.toLocaleString('en-US')} rows`] : []),
           ...(upstream?.fingerprint ? [`#${upstream.fingerprint.hash.slice(0, 8)}`] : []),
         ],
+        ...(upstreamSql ? { sql: upstreamSql, fullSql: upstreamSql, dialect: dialectLabelForStep(upstream) } : {}),
         stepId: upstream?.id,
       })
       nodeIdByRef.set(src.toLowerCase(), id)
+
+      if (upstream && upstreamSql) {
+        addUpstreamSources({
+          upstream,
+          upstreamNodeId: id,
+          allSteps,
+          nodes,
+          edges,
+          seenNodeIds,
+          visitedStepIds,
+          depth: 0,
+        })
+      }
     }
   }
   else {
@@ -791,6 +977,7 @@ function buildLineageGraph(params: {
     const { title, subtitle } = filePath ? shortTableName(filePath) : { title: step?.tool === 'load_data' ? 'Inline agent data' : datasetName, subtitle: undefined }
     const whereCols = (step?.where ?? []).map(w => ({ name: w.field, role: 'FILTER' }))
     const fallbackCols = whereCols.length > 0 ? whereCols : (step?.columns ?? []).slice(0, 10).map(name => ({ name }))
+    seenNodeIds.add(id)
     nodes.push({
       id,
       kind: 'source',
@@ -804,30 +991,20 @@ function buildLineageGraph(params: {
         ...(step?.source ? [formatBytes(step.source.bytes)] : []),
         ...(step?.where?.length ? [`${step.where.length} pre-filter${step.where.length === 1 ? '' : 's'}`] : []),
       ],
+      ...(sql.trim() ? { sql: sql.trim(), fullSql: sql.trim(), dialect: stepDialect } : {}),
     })
     nodeIdByRef.set('primary', id)
   }
 
-  // Layers 1..N: CTE stages (topological depth based on dependencies)
-  const layerByNode = new Map<string, number>()
-  for (const n of nodes)
-    layerByNode.set(n.id, 0)
-
-  let maxCteLayer = 0
+  // CTE stages
   for (const cte of ctes) {
     const cteId = `cte:${cte.name.toLowerCase()}`
-    let depth = 1
     const upstreamIds: Array<{ id: string, joined: boolean }> = []
     for (const src of cte.sources) {
       const targetId = nodeIdByRef.get(src.toLowerCase())
-      if (!targetId)
-        continue
-      const parentLayer = layerByNode.get(targetId) ?? 0
-      depth = Math.max(depth, parentLayer + 1)
-      upstreamIds.push({ id: targetId, joined: cte.joins.some(j => j.toLowerCase() === src.toLowerCase()) })
+      if (targetId)
+        upstreamIds.push({ id: targetId, joined: cte.joins.some(j => j.toLowerCase() === src.toLowerCase()) })
     }
-    maxCteLayer = Math.max(maxCteLayer, depth)
-    layerByNode.set(cteId, depth)
     nodeIdByRef.set(cte.name.toLowerCase(), cteId)
 
     const cteCols: LineageGraphColumn[] = (cte.outputs.length > 0 ? cte.outputs : cte.unqualifiedCols)
@@ -842,12 +1019,14 @@ function buildLineageGraph(params: {
     nodes.push({
       id: cteId,
       kind: 'cte',
-      layer: depth,
+      layer: 0,
       badge: 'CTE',
       title: cte.name,
       columns: cteCols,
       meta: cteMeta,
       sql: cte.sql,
+      fullSql: sql.trim() || cte.sql,
+      dialect: stepDialect,
     })
 
     for (const up of upstreamIds) {
@@ -856,7 +1035,6 @@ function buildLineageGraph(params: {
   }
 
   // Output Data Frame node
-  const dfLayer = maxCteLayer + 1
   const dfId = 'df:output'
   const dfColNames = step?.columns?.length
     ? step.columns
@@ -879,12 +1057,14 @@ function buildLineageGraph(params: {
   nodes.push({
     id: dfId,
     kind: 'dataframe',
-    layer: dfLayer,
+    layer: 0,
     badge: sql.trim() ? 'QUERY RESULT' : 'DATA FRAME',
     title: datasetName,
     columns: dfCols,
     meta: dfMeta,
-    sql: mainSql || undefined,
+    sql: (ctes.length > 0 ? mainSql : sql.trim()) || mainSql || undefined,
+    fullSql: sql.trim() || undefined,
+    dialect: stepDialect,
   })
 
   // Connect final query's inputs -> Data Frame
@@ -910,7 +1090,7 @@ function buildLineageGraph(params: {
   nodes.push({
     id: visId,
     kind: 'visual',
-    layer: dfLayer + 1,
+    layer: 0,
     badge: visual.badge,
     title: visual.title,
     columns: visual.columns,
@@ -918,13 +1098,14 @@ function buildLineageGraph(params: {
   })
   edges.push({ from: dfId, to: visId })
 
+  assignTopologicalLayers(nodes, edges)
   return { nodes, edges }
 }
 
 /** Builds a complete, easy-to-read proof-of-work lineage chain and visual DAG for one Studio step. */
 export function buildStepLineage(
-  step: TraceStep | undefined,
-  allSteps: TraceStep[],
+  step: LineageStep | undefined,
+  allSteps: LineageStep[],
   options: {
     datasetName?: string
     rowCount?: number
@@ -935,26 +1116,27 @@ export function buildStepLineage(
     filterFields?: string[]
   } = {},
 ): StepLineage {
-  const sql = step?.sql ?? ''
+  const originStep = resolveOriginStep(step, allSteps)
+  const sql = stepSqlText(originStep)
   const sqlInfo = extractSqlLineage(sql)
-  const upstreamSteps = step ? findUpstreamSteps(step, allSteps, sqlInfo.sources) : []
+  const upstreamSteps = originStep ? findUpstreamSteps(originStep, allSteps, sqlInfo.sources) : []
   const nodes: LineageNode[] = []
 
-  const rowCount = options.rowCount ?? step?.rows ?? 0
-  const colCount = options.columnCount ?? step?.columns?.length ?? 0
-  const datasetName = options.datasetName ?? step?.datasetName ?? 'Dataset'
-  const viewMode = options.viewMode ?? step?.viewMode ?? 'chart'
-  const chartConfig = options.chartConfig ?? step?.chartConfig
-  const pivotConfig = options.pivotConfig ?? step?.pivotConfig
+  const rowCount = options.rowCount ?? step?.rows ?? originStep?.rows ?? 0
+  const colCount = options.columnCount ?? step?.columns?.length ?? originStep?.columns?.length ?? 0
+  const datasetName = options.datasetName ?? step?.datasetName ?? originStep?.datasetName ?? 'Dataset'
+  const viewMode = options.viewMode ?? step?.viewMode ?? originStep?.viewMode ?? 'chart'
+  const chartConfig = options.chartConfig ?? step?.chartConfig ?? originStep?.chartConfig
+  const pivotConfig = options.pivotConfig ?? step?.pivotConfig ?? originStep?.pivotConfig
 
   // 1) Source / Underlying Rows node
-  if (step?.file || step?.source) {
-    const fileName = (step.source?.file ?? step.file ?? '').replace(/^.*[/\\]/, '')
+  if ((originStep?.file || originStep?.source) && !sql) {
+    const fileName = (originStep.source?.file ?? originStep.file ?? '').replace(/^.*[/\\]/, '')
     const details: string[] = []
-    if (step.source)
-      details.push(`${formatBytes(step.source.bytes)} · modified ${new Date(step.source.modifiedAt).toLocaleString()}`)
-    if (step.where?.length)
-      details.push(`Pre-filtered: ${step.where.map(w => `${w.field} IN (${w.equals.join(', ')})`).join(' AND ')}`)
+    if (originStep.source)
+      details.push(`${formatBytes(originStep.source.bytes)} · modified ${new Date(originStep.source.modifiedAt).toLocaleString()}`)
+    if (originStep.where?.length)
+      details.push(`Pre-filtered: ${originStep.where.map(w => `${w.field} IN (${w.equals.join(', ')})`).join(' AND ')}`)
     nodes.push({
       stage: 'source',
       label: 'Source File',
@@ -1089,7 +1271,8 @@ export function buildStepLineage(
   }
 
   const graph = buildLineageGraph({
-    step,
+    step: originStep ? { ...originStep, fingerprint: step?.fingerprint ?? originStep.fingerprint } : step,
+    allSteps,
     sql,
     sqlInfo,
     upstreamSteps,

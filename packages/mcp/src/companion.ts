@@ -426,10 +426,11 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
     }
     if (pathname === '/api/studio/format') {
       const sql = typeof body.sql === 'string' ? body.sql : ''
+      const dialect = typeof body.dialect === 'string' ? body.dialect : undefined
       if (!sql.trim() || sql.length > MAX_SQL_CHARS)
         return sendJson(res, 400, { error: 'Send the SQL to format.' })
       // null: no SQLFluff on this machine, and the Studio formats in the browser.
-      return sendJson(res, 200, { sql: await target.formatSql(sql) })
+      return sendJson(res, 200, { sql: await target.formatSql(sql, dialect) })
     }
     if (pathname === '/api/studio/note') {
       // Never allow sending messages into a live agent from a different/archived session.

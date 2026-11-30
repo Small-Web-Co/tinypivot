@@ -1,18 +1,23 @@
 import type { LineageGraph as LineageGraphData, LineageGraphNode } from '../src/lineage'
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { postToStudio } from './companionApi'
+import { formatSql } from './sqlFormat'
 
 /**
  * Interactive layered DAG visualization for SQL + Chart/Pivot lineage:
- *   Sources (tables/files) -> CTE stages -> Output Data Frame -> Visual (Chart / Pivot)
+ *   Sources (fully-qualified tables/files) -> Upstream Steps & CTE stages -> Output Data Frame -> Visual (Chart / Pivot)
  *
  * Renders exact SVG cubic Bézier edges connecting positioned HTML cards so text stays crisp
- * on every theme, and lets users highlight column flow across nodes or inspect any CTE's SQL.
+ * on every theme, attaches inspectable SQL to every lineage step/CTE/query node, and lets users
+ * highlight column flow across nodes or open any step's SQL directly in the SQL editor.
  */
 
 interface LineageGraphProps {
   graph: LineageGraphData
+  sqlFontSize?: number
   onJumpToStep?: (stepId: string) => void
-  onOpenSql?: () => void
+  onOpenSql?: (sql?: string, dialect?: string) => void
+  notify?: (message: string) => void
 }
 
 interface PlacedNode {
@@ -23,18 +28,39 @@ interface PlacedNode {
   h: number
 }
 
-const NODE_WIDTH = 196
+const NODE_WIDTH = 224
 const COL_GAP = 42
-const ROW_GAP = 12
+const ROW_GAP = 14
 const PAD_X = 12
 const PAD_Y = 10
 
 function estimateNodeHeight(node: LineageGraphNode): number {
-  const headerH = node.subtitle ? 48 : 36
+  const titleLines = Math.max(1, Math.ceil(node.title.length / 26))
+  const subLines = node.subtitle ? Math.max(1, Math.ceil(node.subtitle.length / 30)) : 0
+  const headerH = 22 + titleLines * 15 + subLines * 13
   const colRows = node.columns.length > 0 ? Math.ceil(node.columns.length / 2) : 0
   const colsH = colRows > 0 ? colRows * 20 + 8 : 0
   const metaH = node.meta.length > 0 ? node.meta.length * 14 + 8 : 0
-  return Math.max(68, headerH + colsH + metaH + 6)
+  return Math.max(74, headerH + colsH + metaH + 10)
+}
+
+function dialectArgFromLabel(label?: string): string | undefined {
+  if (!label)
+    return undefined
+  const lower = label.toLowerCase()
+  if (lower.includes('snowflake'))
+    return 'snowflake'
+  if (lower.includes('bigquery'))
+    return 'bigquery'
+  if (lower.includes('postgres'))
+    return 'postgres'
+  if (lower.includes('databricks'))
+    return 'databricks'
+  if (lower.includes('clickhouse'))
+    return 'clickhouse'
+  if (lower.includes('mysql'))
+    return 'mysql'
+  return 'duckdb'
 }
 
 function layoutGraph(graph: LineageGraphData): {
@@ -94,10 +120,17 @@ function edgePath(from: PlacedNode, to: PlacedNode): { d: string, midX: number, 
   }
 }
 
-export function LineageGraph({ graph, onJumpToStep, onOpenSql }: LineageGraphProps) {
+export function LineageGraph({ graph, sqlFontSize = 13, onJumpToStep, onOpenSql, notify }: LineageGraphProps) {
   const [selectedCol, setSelectedCol] = useState<string | null>(null)
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const [fluffSqlByKey, setFluffSqlByKey] = useState<Record<string, string>>({})
+  const inspectRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (selectedNodeId)
+      inspectRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+  }, [selectedNodeId])
 
   const layout = useMemo(() => layoutGraph(graph), [graph])
 
@@ -118,6 +151,45 @@ export function LineageGraph({ graph, onJumpToStep, onOpenSql }: LineageGraphPro
     () => (selectedNodeId ? graph.nodes.find(n => n.id === selectedNodeId) : undefined),
     [graph.nodes, selectedNodeId],
   )
+
+  const selectedSqlKey = selectedNode?.sql ? `${selectedNode.dialect ?? ''}\0${selectedNode.sql}` : null
+  const displayedNodeSql = useMemo(() => {
+    if (!selectedNode?.sql)
+      return ''
+    if (selectedSqlKey && fluffSqlByKey[selectedSqlKey])
+      return fluffSqlByKey[selectedSqlKey]
+    return formatSql(selectedNode.sql)
+  }, [fluffSqlByKey, selectedNode?.sql, selectedSqlKey])
+
+  // Auto-format the selected lineage step's SQL via SQLFluff on the server when available.
+  useEffect(() => {
+    if (!selectedNode?.sql || !selectedSqlKey || fluffSqlByKey[selectedSqlKey])
+      return
+    let cancelled = false
+    const dialect = dialectArgFromLabel(selectedNode.dialect)
+    void postToStudio<{ sql: string | null }>('/api/studio/format', { sql: selectedNode.sql, ...(dialect ? { dialect } : {}) })
+      .then((out) => {
+        if (!cancelled && out.sql) {
+          setFluffSqlByKey(prev => (prev[selectedSqlKey] === out.sql ? prev : { ...prev, [selectedSqlKey]: out.sql! }))
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [fluffSqlByKey, selectedNode?.dialect, selectedNode?.sql, selectedSqlKey])
+
+  const copySelectedSql = async () => {
+    if (!displayedNodeSql)
+      return
+    try {
+      await navigator.clipboard.writeText(displayedNodeSql)
+      notify?.('Copied step SQL')
+    }
+    catch {
+      notify?.('Copy blocked')
+    }
+  }
 
   const isEdgeHighlighted = (from: string, to: string): boolean => {
     if (focusNodeId && (from === focusNodeId || to === focusNodeId))
@@ -188,7 +260,7 @@ export function LineageGraph({ graph, onJumpToStep, onOpenSql }: LineageGraphPro
           {layout.placed.map(({ node, x, y, w, h }) => {
             const matchesCol = !matchingNodeIds || matchingNodeIds.has(node.id)
             const isSelected = selectedNodeId === node.id
-            const canClick = Boolean(node.stepId && onJumpToStep) || Boolean(node.sql)
+            const canClick = Boolean(node.sql) || Boolean(node.stepId && onJumpToStep)
             return (
               <div
                 key={node.id}
@@ -198,20 +270,37 @@ export function LineageGraph({ graph, onJumpToStep, onOpenSql }: LineageGraphPro
                 onMouseEnter={() => setHoveredNodeId(node.id)}
                 onMouseLeave={() => setHoveredNodeId(prev => (prev === node.id ? null : prev))}
                 onClick={() => {
-                  if (node.stepId && onJumpToStep) {
-                    onJumpToStep(node.stepId)
+                  if (node.sql) {
+                    setSelectedNodeId(prev => (prev === node.id ? null : node.id))
                     return
                   }
-                  if (node.sql)
-                    setSelectedNodeId(prev => (prev === node.id ? null : node.id))
+                  if (node.stepId && onJumpToStep)
+                    onJumpToStep(node.stepId)
                 }}
               >
                 <div className="tp-lg-node-head">
                   <span className={`tp-lg-badge is-${node.kind}`}>{node.badge}</span>
-                  {node.stepId && onJumpToStep && <span className="tp-lg-jump">↗</span>}
+                  <span className="tp-lg-node-flags">
+                    {node.sql && <span className="tp-lg-sql-chip" title="Click to inspect attached SQL">SQL</span>}
+                    {node.stepId && onJumpToStep && <span className="tp-lg-jump" title="Links to earlier session step">↗</span>}
+                  </span>
                 </div>
-                <div className="tp-lg-title">{node.title}</div>
-                {node.subtitle && <div className="tp-lg-sub" title={node.fullName ?? node.subtitle}>{node.subtitle}</div>}
+                {node.subtitle && (
+                  <div className="tp-lg-sub" title={node.fullName ?? node.subtitle}>
+                    {node.subtitle.split('.').map((seg, i, arr) => (
+                      <React.Fragment key={`${seg}-${i}`}>
+                        {seg}
+                        {i < arr.length - 1 && (
+                          <>
+                            .
+                            <wbr />
+                          </>
+                        )}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
+                <div className="tp-lg-title" title={node.fullName ?? node.title}>{node.title}</div>
 
                 {node.columns.length > 0 && (
                   <div className="tp-lg-cols" aria-label={`Columns for ${node.title}`}>
@@ -250,21 +339,36 @@ export function LineageGraph({ graph, onJumpToStep, onOpenSql }: LineageGraphPro
       </div>
 
       {selectedNode?.sql && (
-        <div className="tp-lg-sql-inspect">
+        <div ref={inspectRef} className="tp-lg-sql-inspect">
           <div className="tp-lg-sql-inspect-head">
-            <span>
+            <span className="tp-lg-sql-inspect-title">
               <strong>{selectedNode.badge}</strong>
               {' · '}
-              <code>{selectedNode.title}</code>
+              <code>{selectedNode.fullName ?? selectedNode.title}</code>
+              {selectedNode.dialect && (
+                <span className="tp-lg-sql-dialect">{` · ${selectedNode.dialect}`}</span>
+              )}
             </span>
             <div className="tp-lg-sql-inspect-actions">
+              <button type="button" className="tp-run-link" onClick={() => void copySelectedSql()}>Copy SQL</button>
               {onOpenSql && (
-                <button type="button" className="tp-run-link" onClick={onOpenSql}>Open in SQL editor</button>
+                <button
+                  type="button"
+                  className="tp-run-link"
+                  onClick={() => onOpenSql(selectedNode.fullSql ?? selectedNode.sql, dialectArgFromLabel(selectedNode.dialect))}
+                >
+                  Open in SQL editor
+                </button>
+              )}
+              {selectedNode.stepId && onJumpToStep && (
+                <button type="button" className="tp-run-link" onClick={() => onJumpToStep(selectedNode.stepId!)}>
+                  View step rows ↗
+                </button>
               )}
               <button type="button" className="tp-run-link" onClick={() => setSelectedNodeId(null)}>Close</button>
             </div>
           </div>
-          <pre className="tp-ws-fyi-code"><code>{selectedNode.sql}</code></pre>
+          <pre className="tp-ws-fyi-code" style={{ fontSize: `${sqlFontSize}px` }}><code>{displayedNodeSql}</code></pre>
         </div>
       )}
     </div>

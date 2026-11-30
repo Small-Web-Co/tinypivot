@@ -10,11 +10,42 @@ import path from 'node:path'
  * changes what a query means. Without SQLFluff the Studio formats in the browser instead.
  */
 
-export type SqlFormatter = (sql: string) => Promise<string | null>
+export type SqlFormatter = (sql: string, dialect?: string) => Promise<string | null>
 
-/** DuckDB dialect, keywords in capitals, functions in lower case. */
-const CONFIG = `[sqlfluff]
-dialect = duckdb
+const ALLOWED_DIALECTS = new Set([
+  'duckdb',
+  'snowflake',
+  'bigquery',
+  'postgres',
+  'databricks',
+  'clickhouse',
+  'mysql',
+  'ansi',
+])
+
+const TOOL_DIALECTS: Record<string, string> = {
+  query_snowflake: 'snowflake',
+  query_bigquery: 'bigquery',
+  query_postgres: 'postgres',
+  query_databricks: 'databricks',
+  query_clickhouse: 'clickhouse',
+  query_mysql: 'mysql',
+}
+
+/** Maps a TinyPivot MCP tool name to the matching SQLFluff dialect (defaults to `duckdb`). */
+export function sqlfluffDialectForTool(tool?: string): string {
+  return (tool && TOOL_DIALECTS[tool]) || 'duckdb'
+}
+
+function normalizeDialect(dialect?: string): string {
+  const clean = dialect?.trim().toLowerCase()
+  return clean && ALLOWED_DIALECTS.has(clean) ? clean : 'duckdb'
+}
+
+/** Keywords in capitals, functions in lower case, tailored to the active SQL dialect. */
+function configForDialect(dialect: string): string {
+  return `[sqlfluff]
+dialect = ${dialect}
 max_line_length = 80
 
 [sqlfluff:rules:capitalisation.keywords]
@@ -23,6 +54,7 @@ capitalisation_policy = upper
 [sqlfluff:rules:capitalisation.functions]
 extended_capitalisation_policy = lower
 `
+}
 const RULES = 'layout,capitalisation'
 const TIMEOUT_MS = 10_000
 const MAX_CACHED = 500
@@ -42,7 +74,23 @@ function runnersFor(setting: string | undefined): Runner[] {
     return []
   if (setting)
     return [{ command: setting, args: [] }]
-  return [{ command: 'sqlfluff', args: [] }, { command: 'uvx', args: ['--offline', 'sqlfluff'] }]
+  const home = os.homedir()
+  const extraBins = [
+    path.join(home, '.local', 'bin', 'sqlfluff'),
+    '/opt/homebrew/bin/sqlfluff',
+    '/usr/local/bin/sqlfluff',
+  ].filter(p => fs.existsSync(p))
+  const extraUvx = [
+    path.join(home, '.local', 'bin', 'uvx'),
+    '/opt/homebrew/bin/uvx',
+    '/usr/local/bin/uvx',
+  ].filter(p => fs.existsSync(p))
+  return [
+    { command: 'sqlfluff', args: [] },
+    ...extraBins.map(command => ({ command, args: [] })),
+    { command: 'uvx', args: ['--offline', 'sqlfluff'] },
+    ...extraUvx.map(command => ({ command, args: ['--offline', 'sqlfluff'] })),
+  ]
 }
 
 function run(runner: Runner, args: string[], input: string): Promise<RunResult> {
@@ -60,10 +108,12 @@ function run(runner: Runner, args: string[], input: string): Promise<RunResult> 
   })
 }
 
-function configFile(): string {
-  const file = path.join(os.tmpdir(), 'tinypivot-sqlfluff.cfg')
-  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== CONFIG)
-    fs.writeFileSync(file, CONFIG)
+function configFile(dialect: string): string {
+  const safe = normalizeDialect(dialect)
+  const content = configForDialect(safe)
+  const file = path.join(os.tmpdir(), `tinypivot-sqlfluff-${safe}.cfg`)
+  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== content)
+    fs.writeFileSync(file, content)
   return file
 }
 
@@ -88,25 +138,27 @@ export function sqlfluffFormatter(setting = process.env.TINYPIVOT_SQLFLUFF): Sql
     return found
   }
 
-  const format = async (sql: string): Promise<string | null> => {
+  const format = async (sql: string, dialect: string): Promise<string | null> => {
     const runner = await sqlfluff()
     if (!runner)
       return null
-    const out = await run(runner, ['fix', '--config', configFile(), '--rules', RULES, '--nocolor', '-q', '-'], sql)
+    const out = await run(runner, ['fix', '--config', configFile(dialect), '--rules', RULES, '--nocolor', '-q', '-'], sql)
     // 1 means some layout could not be fixed; what it printed is still the formatted query.
     const text = out.stdout.trim()
     return (out.code === 0 || out.code === 1) && text ? text : null
   }
 
-  return (sql) => {
-    if (cache.has(sql))
-      return Promise.resolve(cache.get(sql)!)
-    const result = queue.then(() => format(sql))
+  return (sql, dialect) => {
+    const safeDialect = normalizeDialect(dialect)
+    const cacheKey = `${safeDialect}\0${sql}`
+    if (cache.has(cacheKey))
+      return Promise.resolve(cache.get(cacheKey)!)
+    const result = queue.then(() => format(sql, safeDialect))
     queue = result.catch(() => null)
     return result.then((text) => {
       if (cache.size >= MAX_CACHED)
         cache.delete(cache.keys().next().value!)
-      cache.set(sql, text)
+      cache.set(cacheKey, text)
       return text
     }, () => null)
   }

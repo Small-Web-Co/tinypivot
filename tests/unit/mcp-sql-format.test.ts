@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { formatSql, shownSql, sqlName } from '../../packages/mcp/app/sqlFormat'
-import { sqlfluffFormatter } from '../../packages/mcp/src/sql-format'
+import { starterSql } from '../../packages/mcp/app/SqlPane'
+import { sqlfluffDialectForTool, sqlfluffFormatter } from '../../packages/mcp/src/sql-format'
 import { DatasetStore } from '../../packages/mcp/src/store'
 import { Studio } from '../../packages/mcp/src/studio'
 
@@ -36,12 +37,38 @@ describe('formatting SQL with SQLFluff', () => {
     expect(await sqlfluffFormatter(path.join(os.tmpdir(), 'no-such-sqlfluff'))('select 1')).toBeNull()
   })
 
-  it('gives the Studio each step\'s SQL in SQLFluff\'s layout once it is ready', async () => {
-    const studio = new Studio(new DatasetStore(), { formatSql: async sql => sql.toUpperCase() })
-    await studio.runQuery({ sql: 'select 42 as answer', actor: 'user' })
+  it('gives the Studio each step\'s SQL in SQLFluff\'s layout once it is ready, including inherited chart steps', async () => {
+    const dialectsSeen: Array<string | undefined> = []
+    const store = new DatasetStore()
+    const studio = new Studio(store, {
+      formatSql: async (sql, dialect) => {
+        dialectsSeen.push(dialect)
+        return sql.toUpperCase()
+      },
+    })
+    const ds = store.register({
+      id: 'lai_share',
+      name: 'LAI Share',
+      source: 'snowflake://query',
+      rows: [{ m: '2026-01', share: 0.25 }],
+      viewMode: 'grid',
+    })
+    const rawSql = 'select m, share from da_us_pharma.gtn_prod.gtn_brand_market_share'
+    studio.recordDatasetStep(ds, { actor: 'agent', tool: 'query_snowflake', sql: rawSql })
+    studio.recordDatasetStep(ds, { actor: 'agent', tool: 'configure_chart', why: 'Plot share over time' })
+
     expect(studio.snapshot().steps[0].formattedSql).toBeUndefined()
     await new Promise(resolve => setTimeout(resolve, 0))
-    expect(studio.snapshot().steps[0]).toMatchObject({ editableSql: 'select 42 as answer', formattedSql: 'SELECT 42 AS ANSWER' })
+    const snap = studio.snapshot()
+    expect(snap.steps[0]).toMatchObject({ editableSql: rawSql, formattedSql: rawSql.toUpperCase() })
+    expect(snap.steps[1]).toMatchObject({
+      editableSql: rawSql,
+      formattedSql: rawSql.toUpperCase(),
+      sqlTool: 'query_snowflake',
+    })
+    expect(dialectsSeen).toEqual(['snowflake'])
+    expect(sqlfluffDialectForTool('query_snowflake')).toBe('snowflake')
+    expect(sqlfluffDialectForTool('query')).toBe('duckdb')
   })
 })
 
@@ -50,6 +77,12 @@ describe('sQL in the browser', () => {
     expect(shownSql({ editableSql: 'select 1', formattedSql: 'SELECT\n    1' })).toBe('SELECT\n    1')
     expect(shownSql({ editableSql: 'select a from t' })).toBe(formatSql('select a from t'))
     expect(formatSql('select a from t')).toBe('SELECT\n  a\nFROM\n  t')
+  })
+
+  it('never adds LIMIT truncation to starter SQL', () => {
+    const sql = starterSql([{ id: 'mrr_by_region', name: 'MRR', columns: ['region', 'mrr'] }], 'mrr_by_region')
+    expect(sql).toBe('SELECT *\nFROM mrr_by_region')
+    expect(sql.toUpperCase()).not.toContain('LIMIT')
   })
 
   it('quotes a table or column name only when SQL needs it', () => {

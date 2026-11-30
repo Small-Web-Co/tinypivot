@@ -14,7 +14,7 @@ import { HistoryStore, SESSIONS_DIR, UPLOADS_DIR } from './history.js'
 import { extractSqlLineage } from './lineage.js'
 import { DataMemoryStore } from './memory.js'
 import { groupRuns } from './runs.js'
-import { sqlfluffFormatter } from './sql-format.js'
+import { sqlfluffDialectForTool, sqlfluffFormatter } from './sql-format.js'
 import { DEFAULT_SESSION_KEY } from './store.js'
 
 /**
@@ -296,16 +296,29 @@ export class Studio {
       ? savedSessions
       : [this.history.summarizeSession(this.sessionId, this.steps, pinned), ...savedSessions]
 
+    const originByDataset = new Map<string, { sql: string, tool?: string }>()
+    const steps = this.steps.map((step) => {
+      const ownSql = step.sql ?? (step.file ? fileStepSql(step.file, step.where) : undefined)
+      if (ownSql && step.datasetId)
+        originByDataset.set(step.datasetId, { sql: ownSql, tool: step.tool })
+      const inherited = !ownSql && step.datasetId ? originByDataset.get(step.datasetId) : undefined
+      const editableSql = ownSql ?? inherited?.sql
+      const sqlTool = ownSql ? step.tool : inherited?.tool
+      const formattedSql = editableSql ? this.formatted(editableSql, sqlfluffDialectForTool(sqlTool)) : undefined
+      return {
+        ...step,
+        editableSql,
+        ...(formattedSql ? { formattedSql } : {}),
+        ...(sqlTool && sqlTool !== step.tool ? { sqlTool } : {}),
+      }
+    })
+
     return {
       sessionId: this.sessionId,
       liveSessionId,
       pinned,
       sessions,
-      steps: this.steps.map((step) => {
-        const editableSql = step.sql ?? (step.file ? fileStepSql(step.file, step.where) : undefined)
-        const formattedSql = editableSql ? this.formatted(editableSql) : undefined
-        return { ...step, editableSql, ...(formattedSql ? { formattedSql } : {}) }
-      }),
+      steps,
       history: this.history.enabled ? this.history.list(HISTORY_IN_SNAPSHOT) : [],
       historyEnabled: this.history.enabled,
       loadedIds: this.store.listMetadata(sessionKey).map(meta => meta.id),
@@ -370,16 +383,17 @@ export class Studio {
   }
 
   /** SQL as SQLFluff lays it out, once it has; asks for it the first time, and tells the Studio when it lands. */
-  private formatted(sql: string): string | undefined {
-    if (!this.formattedSql.has(sql)) {
-      this.formattedSql.set(sql, null)
-      void this.formatSql(sql).then((text) => {
-        this.formattedSql.set(sql, text)
+  private formatted(sql: string, dialect = 'duckdb'): string | undefined {
+    const cacheKey = `${dialect}\0${sql}`
+    if (!this.formattedSql.has(cacheKey)) {
+      this.formattedSql.set(cacheKey, null)
+      void this.formatSql(sql, dialect).then((text) => {
+        this.formattedSql.set(cacheKey, text)
         if (text)
           this.changed()
       })
     }
-    return this.formattedSql.get(sql) ?? undefined
+    return this.formattedSql.get(cacheKey) ?? undefined
   }
 
   /** What would let this agent receive Studio messages live, shown while it cannot. */

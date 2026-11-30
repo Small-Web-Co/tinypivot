@@ -9,10 +9,11 @@ description: Preferred default chart, map, YoY/MoM comparison, pivot table, and 
 
 ## Core Workflow Rules
 
-1. **Prefer a single self-contained SQL CTE over intermediate CSV files:**
-   - Whenever an analysis transforms, filters, classifies, joins, or aggregates data (from a warehouse via `query_snowflake` / `query_bigquery` / `query_databricks` / `query_clickhouse` / `query_mysql` / `query_postgres`, or over local files via DuckDB `query`), **build the entire analysis as one self-contained CTE query (`WITH ... AS (...) SELECT ...`)** and pass `chartConfig` / `pivotConfig` in the same call.
-   - **Avoid generating ad-hoc intermediate CSV files** unless the user explicitly asks for a CSV export or no direct database connector is configured. Keeping the full CTE in `query` / `query_*` ensures TinyPivot Studio's **SQL** pane and **Lineage** graph show every source table, CTE stage, and column end-to-end.
-   - When you *must* load a file or inline rows produced by an external SQL/dbt query, pass the upstream query in `sql` on `load_file` / `load_data` so Studio still displays the full SQL and table/column lineage.
+1. **Prefer a single self-contained raw-data workup CTE over intermediate CSV files:**
+   - Whenever an analysis transforms, filters, classifies, joins, or aggregates data (from a warehouse via `query_snowflake` / `query_bigquery` / `query_databricks` / `query_clickhouse` / `query_mysql` / `query_postgres`, or over local files via DuckDB `query`), **build the entire workup from raw tables as one self-contained CTE query (`WITH ... AS (...) SELECT ...`)** using **fully-qualified `database.schema.table` names**, and pass `chartConfig` / `pivotConfig` in the same call.
+   - **Never embed `SELECT * FROM <final_table> LIMIT 100` or truncate analysis results with `LIMIT`** — TinyPivot handles full results locally without dumping rows into LLM context, and users rely on Studio's SQL and Lineage panes to audit the raw-data workup end-to-end.
+   - **Avoid generating ad-hoc intermediate CSV files** unless the user explicitly asks for a CSV export or no direct database connector is configured.
+   - When you *must* load a file or inline rows produced by an external SQL/dbt query, pass the full raw-data workup SQL (with fully-qualified `database.schema.table` names and no `LIMIT`) in `sql` on `load_file` / `load_data` so Studio still displays the full SQL and table/column lineage.
 2. **Render in 1 tool call:** Always pass `chartConfig` and/or `pivotConfig` directly on `query`, `query_*`, `load_file`, or `load_data` so TinyPivot runs the query and renders the exact requested chart or pivot table in a single turn. Avoid loading first and making a second `configure_chart` call unless the user asks to change the view afterward.
 3. **Do not write redundant intermediate CSV files for small in-memory data (up to ~50 rows):**
    - If you already have up to `~50` flat rows in memory (for example, returned by another MCP tool like Stripe, GitHub, or an HTTP API), pass those rows directly to `load_data` with `chartConfig` / `pivotConfig` (and `sql` if a query produced them).

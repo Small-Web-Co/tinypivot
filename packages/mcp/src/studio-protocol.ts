@@ -130,10 +130,12 @@ export interface StudioSnapshot {
   /** Saved sessions on disk that the user can open in full isolation. */
   sessions: SessionSummary[]
   /**
-   * Each step, with the SQL that reproduces it when there is one (file loads included), and that
-   * SQL laid out by SQLFluff once it has been (absent without SQLFluff: the browser formats it).
+   * Each step, with the SQL that reproduces it when there is one (file loads and inherited
+   * chart/pivot views included), and that SQL laid out by SQLFluff once it has been (absent
+   * without SQLFluff: the browser formats it). `sqlTool` records the originating SQL tool when
+   * SQL was inherited by a chart/pivot step so dialect labels and formatting stay accurate.
    */
-  steps: Array<TraceStep & { editableSql?: string, formattedSql?: string }>
+  steps: Array<TraceStep & { editableSql?: string, formattedSql?: string, sqlTool?: string }>
   history: HistoryEntry[]
   historyEnabled: boolean
   /** Ids of the datasets loaded right now in THIS isolated session, so a step can open its dataset directly. */

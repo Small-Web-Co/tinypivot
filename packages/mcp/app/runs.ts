@@ -118,6 +118,10 @@ export interface SessionOutput {
   kind: string
   /** Resolved SQL for this step or its dataset, when available. */
   sql?: string
+  /** Server SQLFluff-formatted SQL for this step or its dataset, when available. */
+  formattedSql?: string
+  /** Originating SQL tool name (e.g. `query_snowflake`, `query`) for dialect labeling & formatting. */
+  sqlTool?: string
 }
 
 const NON_OUTPUT_TOOLS = new Set(['reply', 'note', 'profile'])
@@ -127,19 +131,25 @@ const NON_OUTPUT_TOOLS = new Set(['reply', 'note', 'profile'])
  * step through session outputs in sync with SQL, Chart/Pivot and Data Frame.
  */
 export function collectSessionOutputs(steps: StudioStep[], loaded: ReadonlySet<string>): SessionOutput[] {
-  const sqlByDataset = new Map<string, string>()
+  const sqlByDataset = new Map<string, { sql: string, formattedSql?: string, tool?: string }>()
   const outputs: SessionOutput[] = []
 
   for (const step of steps) {
     const stepSql = step.editableSql ?? step.sql
+    const stepTool = step.sqlTool ?? step.tool
     if (step.datasetId && stepSql) {
-      sqlByDataset.set(step.datasetId, stepSql)
+      sqlByDataset.set(step.datasetId, {
+        sql: stepSql,
+        formattedSql: step.formattedSql,
+        tool: stepTool,
+      })
     }
     if (NON_OUTPUT_TOOLS.has(step.tool))
       continue
     if (!step.datasetId || (!loaded.has(step.datasetId) && !step.historyId))
       continue
 
+    const inherited = sqlByDataset.get(step.datasetId)
     const kind = step.viewMode === 'pivot'
       ? 'pivot'
       : step.view && step.view !== 'table'
@@ -151,7 +161,9 @@ export function collectSessionOutputs(steps: StudioStep[], loaded: ReadonlySet<s
       index: outputs.length + 1,
       label: step.datasetName ?? step.why ?? `Step ${outputs.length + 1}`,
       kind,
-      sql: stepSql ?? sqlByDataset.get(step.datasetId),
+      sql: stepSql ?? inherited?.sql,
+      formattedSql: step.formattedSql ?? inherited?.formattedSql,
+      sqlTool: stepSql ? stepTool : inherited?.tool,
     })
   }
 

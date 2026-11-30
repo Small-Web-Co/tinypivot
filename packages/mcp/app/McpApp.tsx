@@ -956,10 +956,12 @@ export function McpApp() {
   }, [showToast])
 
   const activeTableSql = workbenchTables.find(t => t.id === datasetId)?.sql
+  const activeSqlFormattedByFluff = !sqlOverride && Boolean(activeOutput?.formattedSql)
+  const activeSqlTool = !sqlOverride ? (activeOutput?.sqlTool ?? activeOutput?.step.sqlTool ?? activeOutput?.step.tool) : undefined
   const activeSqlText = sqlOverride
     ? sqlOverride.sql
     : activeOutput?.sql
-      ? shownSql({ ...activeOutput.step, editableSql: activeOutput.sql })
+      ? shownSql({ editableSql: activeOutput.sql, formattedSql: activeOutput.formattedSql })
       : activeTableSql || starterSql(workbenchTables, datasetId)
   const activeSqlSyncKey = sqlOverride
     ? `override:${sqlOverride.nonce}`
@@ -1615,6 +1617,8 @@ export function McpApp() {
                         onSelectOutput={handleSelectOutput}
                         sessionId={studio.sessionId}
                         sqlText={activeSqlText}
+                        sqlFormattedByFluff={activeSqlFormattedByFluff}
+                        sqlTool={activeSqlTool}
                         sqlSyncKey={activeSqlSyncKey}
                         sqlFromStepId={activeSqlFromStepId}
                         stepEditedAt={activeOutput?.step.editedAt}

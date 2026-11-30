@@ -180,4 +180,89 @@ describe('proof-of-work lineage & aggregation tracing', () => {
       { from: dfNode!.id, to: visNode!.id },
     ])
   })
+
+  it('inherits workup SQL on configure_chart steps and recursively expands upstream warehouse tables with SQL attached to each lineage step', () => {
+    const sfSql = `
+      WITH filtered AS (
+        SELECT period_start, gm_brand, trx
+        FROM DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.GTN_BRAND_MARKET_SHARE
+        WHERE market_name = 'LAI'
+      )
+      SELECT period_start, gm_brand, SUM(trx) AS trx
+      FROM filtered
+      GROUP BY 1, 2
+    `
+    const duckSql = `
+      SELECT period_start, SUM(trx) AS total_trx
+      FROM lai_raw
+      GROUP BY 1
+      ORDER BY 1
+    `
+    const stepSf = {
+      id: 'step-sf',
+      at: '2026-11-30T14:00:00Z',
+      actor: 'agent' as const,
+      tool: 'query_snowflake',
+      datasetId: 'lai_raw',
+      datasetName: 'LAI Raw Pull',
+      rows: 120,
+      columns: ['period_start', 'gm_brand', 'trx'],
+      sql: sfSql,
+    }
+    const stepDuck = {
+      id: 'step-duck',
+      at: '2026-11-30T14:01:00Z',
+      actor: 'agent' as const,
+      tool: 'query',
+      datasetId: 'lai_monthly',
+      datasetName: 'LAI Monthly Total',
+      rows: 36,
+      columns: ['period_start', 'total_trx'],
+      sql: duckSql,
+    }
+    const stepChart = {
+      id: 'step-chart',
+      at: '2026-11-30T14:02:00Z',
+      actor: 'agent' as const,
+      tool: 'configure_chart',
+      datasetId: 'lai_monthly',
+      datasetName: 'LAI Monthly Total',
+      rows: 36,
+      columns: ['period_start', 'total_trx'],
+      viewMode: 'chart' as const,
+      chartConfig: {
+        type: 'line' as const,
+        xAxis: { field: 'period_start', role: 'dimension' as const },
+        yAxis: { field: 'total_trx', role: 'measure' as const, aggregation: 'sum' as const },
+      },
+    }
+
+    const lineage = buildStepLineage(stepChart, [stepSf, stepDuck, stepChart])
+    const { graph } = lineage
+
+    const rawTable = graph.nodes.find(n => n.fullName === 'DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.GTN_BRAND_MARKET_SHARE')
+    const upstreamSf = graph.nodes.find(n => n.stepId === 'step-sf')
+    const dfNode = graph.nodes.find(n => n.kind === 'dataframe')
+    const visNode = graph.nodes.find(n => n.kind === 'visual')
+
+    expect(rawTable).toMatchObject({
+      layer: 0,
+      badge: 'TABLE',
+      title: 'GTN_BRAND_MARKET_SHARE',
+      subtitle: 'DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX',
+    })
+    expect(upstreamSf).toMatchObject({
+      layer: 1,
+      badge: 'SNOWFLAKE',
+      dialect: 'Snowflake SQL',
+      stepId: 'step-sf',
+    })
+    expect(upstreamSf?.sql).toContain('DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.GTN_BRAND_MARKET_SHARE')
+    expect(dfNode).toMatchObject({
+      layer: 2,
+      dialect: 'DuckDB SQL',
+    })
+    expect(dfNode?.sql).toContain('FROM lai_raw')
+    expect(visNode).toMatchObject({ layer: 3, badge: 'LINE CHART' })
+  })
 })

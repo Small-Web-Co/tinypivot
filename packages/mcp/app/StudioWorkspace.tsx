@@ -1,5 +1,6 @@
 import type { ChartConfig, ChartSortOrder, ChartThemePreset, DataGridViewMode, DrillThroughResult, PivotConfig, Theme } from '@smallwebco/tinypivot-core'
-import type { StepRevision, TraceStep } from '../src/studio-protocol'
+import type { LineageStep } from '../src/lineage'
+import type { StepRevision } from '../src/studio-protocol'
 import type { SessionOutput } from './runs'
 import type { WorkbenchTable } from './SqlPane'
 import type { DropEdge, WorkspaceLayout, WorkspacePaneId } from './workspaceLayout'
@@ -44,12 +45,14 @@ interface StudioWorkspaceProps {
 
   sessionId?: string
   sqlText: string
+  sqlFormattedByFluff?: boolean
+  sqlTool?: string
   sqlSyncKey: string
   sqlFromStepId?: string
   stepEditedAt?: string
   stepRevisions?: StepRevision[]
-  activeStep?: TraceStep
-  allSteps?: TraceStep[]
+  activeStep?: LineageStep
+  allSteps?: LineageStep[]
   onOpenStepById?: (stepId: string) => void
   onRestoreRevision: (revisionIndex: number) => Promise<void>
   tables: WorkbenchTable[]
@@ -241,6 +244,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     onSelectOutput,
     sessionId,
     sqlText,
+    sqlFormattedByFluff,
+    sqlTool,
     sqlSyncKey,
     sqlFromStepId,
     stepEditedAt,
@@ -735,6 +740,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                           <SqlPane
                             sessionId={sessionId}
                             sql={sqlText}
+                            sqlFormattedByFluff={sqlFormattedByFluff}
+                            sqlTool={sqlTool}
                             syncKey={sqlSyncKey}
                             fromStepId={sqlFromStepId}
                             stepEditedAt={stepEditedAt}
