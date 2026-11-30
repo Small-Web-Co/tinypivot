@@ -66,16 +66,36 @@ export interface DailyMcpInstallPoint {
   initOnly: number
 }
 
+export interface MonthlyMcpMauPoint {
+  month: string
+  active: number
+  startedOnly: number
+}
+
+export interface SubscriberDigestEntry {
+  email: string
+  country: string
+  tier: string
+  source: string
+  day: string
+  isNew24h: boolean
+}
+
 export interface DailyDigestData {
   generatedAt: string
   mcp24h: McpSummary
   mcp7d: McpSummary
   crawlerHits24h: number
-  subscribers?: { activeTotal: number, new24h: number }
+  subscribers?: {
+    activeTotal: number
+    new24h: number
+    recent?: SubscriberDigestEntry[]
+  }
   ownActivity24h?: ExternalUserActivity[]
   recentExternalUsers24h: ExternalUserActivity[]
   npmDaily14d?: DailyNpmInstallPoint[]
   mcpDaily14d?: DailyMcpInstallPoint[]
+  mcpMau6m?: MonthlyMcpMauPoint[]
   topTools7d: Array<{ tool: string, calls: number, errors: number }>
   topGates7d: Array<{ feature: string, anons: number, hits: number }>
   topErrors7d: Array<{ errorCode: string, tool: string, hits: number }>
@@ -205,7 +225,7 @@ export async function queryDailyDigest(options: {
     }
   }
 
-  const [mcp24h, mcp7d, crawlerRow, recentUsers, topTools, topGates, topErrors, npmTrend, npmLatest, ghRows, subRow, ownUsers, npmDailyRows, mcpDailyRows] = await Promise.all([
+  const [mcp24h, mcp7d, crawlerRow, recentUsers, topTools, topGates, topErrors, npmTrend, npmLatest, ghRows, subRow, recentSubRows, ownUsers, npmDailyRows, mcpDailyRows, mcpMauRows] = await Promise.all([
     queryMcpWindow(24),
     queryMcpWindow(168),
     sql`
@@ -341,6 +361,19 @@ export async function queryDailyDigest(options: {
         COUNT(*) FILTER (WHERE unsubscribed_at IS NULL AND subscribed_at >= now() - INTERVAL '24 hours')::int AS new_24h
       FROM update_subscribers
     `.catch(() => [{ active_total: 0, new_24h: 0 }]),
+    sql`
+      SELECT
+        email,
+        COALESCE(country, '?') AS country,
+        COALESCE(tier, 'free') AS tier,
+        COALESCE(source, 'mcp_init') AS source,
+        to_char(subscribed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
+        (subscribed_at >= now() - INTERVAL '24 hours') AS is_new_24h
+      FROM update_subscribers
+      WHERE unsubscribed_at IS NULL
+      ORDER BY subscribed_at DESC
+      LIMIT 15
+    `.catch(() => []),
     excluded.length > 0
       ? sql`
           SELECT
@@ -402,6 +435,38 @@ export async function queryDailyDigest(options: {
       GROUP BY 1
       ORDER BY 1 ASC
     `,
+    sql`
+      WITH months AS (
+        SELECT generate_series(
+          date_trunc('month', now() AT TIME ZONE 'UTC') - INTERVAL '5 months',
+          date_trunc('month', now() AT TIME ZONE 'UTC'),
+          INTERVAL '1 month'
+        )::date AS month_start
+      ),
+      per_month_anon AS (
+        SELECT
+          date_trunc('month', ts AT TIME ZONE 'UTC')::date AS month_start,
+          anon_id,
+          BOOL_OR(event = 'tool_call') AS has_tool,
+          BOOL_OR(event = 'server_start') AS has_start
+        FROM telemetry_events
+        WHERE ts >= date_trunc('month', now() AT TIME ZONE 'UTC') - INTERVAL '5 months'
+          AND anon_id IS NOT NULL
+          AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
+          AND COALESCE(client, '') NOT LIKE '%-local'
+          AND COALESCE(client, '') NOT LIKE '%-probe'
+          AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        GROUP BY 1, 2
+      )
+      SELECT
+        to_char(m.month_start, 'YYYY-MM') AS month,
+        COUNT(p.anon_id) FILTER (WHERE p.has_tool)::int AS active,
+        COUNT(p.anon_id) FILTER (WHERE p.has_start AND NOT p.has_tool)::int AS started_only
+      FROM months m
+      LEFT JOIN per_month_anon p ON p.month_start = m.month_start
+      GROUP BY m.month_start
+      ORDER BY m.month_start ASC
+    `,
   ])
 
   const latestMap = new Map<string, { day: string, value: number, isPublishWindow: boolean }>()
@@ -446,6 +511,14 @@ export async function queryDailyDigest(options: {
   const subscribers = {
     activeTotal: Number(subStats?.active_total ?? 0),
     new24h: Number(subStats?.new_24h ?? 0),
+    recent: (recentSubRows as Array<Record<string, unknown>>).map(r => ({
+      email: String(r.email),
+      country: String(r.country),
+      tier: String(r.tier),
+      source: String(r.source),
+      day: String(r.day),
+      isNew24h: Boolean(r.is_new_24h),
+    })),
   }
 
   const mapUserRows = (rows: unknown): ExternalUserActivity[] =>
@@ -479,6 +552,11 @@ export async function queryDailyDigest(options: {
       active: Number(r.active ?? 0),
       startedOnly: Number(r.started_only ?? 0),
       initOnly: Number(r.init_only ?? 0),
+    })),
+    mcpMau6m: (mcpMauRows as Array<Record<string, unknown>>).map(r => ({
+      month: String(r.month),
+      active: Number(r.active ?? 0),
+      startedOnly: Number(r.started_only ?? 0),
     })),
     topTools7d: (topTools as Array<Record<string, unknown>>).map(r => ({
       tool: String(r.tool),
@@ -601,6 +679,56 @@ function renderMcpInstallsChartHtml(points: DailyMcpInstallPoint[]): string {
         <span style="display:inline-block;width:8px;height:8px;background:#2f7fa3;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Installed &amp; opened (likely user)
         &nbsp;&nbsp;
         <span style="display:inline-block;width:8px;height:8px;background:#cfc7b8;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Setup-only (likely bot)
+      </div>
+    </div>
+  `
+}
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+function fmtMonthShort(ym: string): string {
+  const m = Number.parseInt(ym.slice(5, 7), 10)
+  return m >= 1 && m <= 12 ? MONTH_NAMES[m - 1] : ym
+}
+
+function renderMcpMauChartHtml(points: MonthlyMcpMauPoint[]): string {
+  if (points.length === 0)
+    return ''
+
+  const totals = points.map(p => p.active + p.startedOnly)
+  const scaleMax = Math.max(1, ...totals)
+  const chartHeight = 64
+  const colPct = (100 / points.length).toFixed(2)
+
+  const bars = points.map((p) => {
+    const total = p.active + p.startedOnly
+    const segPx = (v: number) => (v > 0 ? Math.max(6, Math.round((v / scaleMax) * chartHeight)) : 0)
+    const activePx = segPx(p.active)
+    const startedPx = segPx(p.startedOnly)
+    const stack = [
+      startedPx > 0 ? `<div style="height:${startedPx}px;background:#2f7fa3;margin:0 auto;max-width:34px;"></div>` : '',
+      activePx > 0 ? `<div style="height:${activePx}px;background:#1d7a4f;margin:0 auto;max-width:34px;"></div>` : '',
+    ].filter(Boolean).join('') || `<div style="height:2px;background:#e6e0d4;margin:0 auto;max-width:34px;"></div>`
+    const monthLabel = fmtMonthShort(p.month)
+    return `
+      <td width="${colPct}%" valign="bottom" style="padding:0 4px;text-align:center;vertical-align:bottom;">
+        <div style="font-size:10.5px;line-height:1.1;color:${total > 0 ? '#1f1d1a' : '#a0988b'};font-weight:${total > 0 ? '700' : '400'};font-family:ui-monospace,Menlo,monospace;margin-bottom:3px;">${total}</div>
+        <div style="border-radius:3px 3px 0 0;overflow:hidden;max-width:34px;margin:0 auto;">${stack}</div>
+        <div style="font-size:9.5px;line-height:1.2;color:#777064;font-family:ui-monospace,Menlo,monospace;margin-top:4px;white-space:nowrap;">${esc(monthLabel)}</div>
+      </td>
+    `
+  }).join('')
+
+  return `
+    <div style="margin-top:12px;padding-top:10px;border-top:1px solid #eee9df;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:8px;">Monthly MCP Users — MAU (Last ${points.length} Months)</div>
+      <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed;">
+        <tr>${bars}</tr>
+      </table>
+      <div style="margin-top:6px;font-size:10.5px;color:#6d665a;">
+        <span style="display:inline-block;width:8px;height:8px;background:#1d7a4f;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Active (ran a tool)
+        &nbsp;&nbsp;
+        <span style="display:inline-block;width:8px;height:8px;background:#2f7fa3;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Installed &amp; opened (likely user)
       </div>
     </div>
   `
@@ -733,7 +861,20 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
   `).join('')
 
   const mcpChartHtml = renderMcpInstallsChartHtml(data.mcpDaily14d ?? [])
+  const mcpMauChartHtml = renderMcpMauChartHtml(data.mcpMau6m ?? [])
   const npmChartHtml = renderNpmInstallsChartHtml(data.npmDaily14d ?? [])
+
+  const recentSubs = data.subscribers?.recent ?? []
+  const subscriberRowsHtml = recentSubs.length > 0
+    ? `<ul style="margin:8px 0 0;padding-left:18px;">
+        ${recentSubs.map(s => `
+          <li style="margin:0 0 5px;font-size:12.5px;color:#1f1d1a;line-height:1.4;">
+            ${s.isNew24h ? '<span style="background:#dff3e8;color:#145a39;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:5px;">new</span>' : ''}<strong>${esc(s.email)}</strong>
+            <span style="color:#6d665a;"> · ${esc(fmtCountry(s.country))} · ${esc(s.tier)} · ${esc(s.day)}</span>
+          </li>
+        `).join('')}
+      </ul>`
+    : `<p style="margin:6px 0 0;font-size:12.5px;color:#6d665a;">No email signups collected yet.</p>`
 
   const html = `<!DOCTYPE html>
 <html>
@@ -769,6 +910,7 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
       ${ownUsersHtml}
       ${filteredNoteHtml}
       ${mcpChartHtml}
+      ${mcpMauChartHtml}
       ${toolsHtml}
       ${gatesHtml}
       ${errorsHtml}
@@ -793,11 +935,12 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
       <div style="font-size:13px;font-weight:700;margin-bottom:6px;color:#141311;">GitHub</div>
       <ul style="margin:0;padding-left:18px;">${ghRowsHtml}</ul>
     </div>
-${data.subscribers && (data.subscribers.activeTotal > 0 || data.subscribers.new24h > 0)
+${data.subscribers
   ? `
     <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:12px 14px;margin-bottom:12px;">
       <div style="font-size:13px;font-weight:700;margin-bottom:4px;color:#141311;">Email Update Subscribers</div>
-      <div style="font-size:13px;color:#1f1d1a;"><strong>${data.subscribers.activeTotal}</strong> subscribed${data.subscribers.new24h > 0 ? ` <span style="color:#145a39;font-weight:700;">(+${data.subscribers.new24h} in 24h)</span>` : ''}</div>
+      <div style="font-size:13px;color:#1f1d1a;"><strong>${data.subscribers.activeTotal}</strong> total subscribed${data.subscribers.new24h > 0 ? ` <span style="color:#145a39;font-weight:700;">(+${data.subscribers.new24h} in last 24h)</span>` : ''}</div>
+      ${subscriberRowsHtml}
     </div>`
   : ''}
 
@@ -818,8 +961,11 @@ ${data.subscribers && (data.subscribers.activeTotal > 0 || data.subscribers.new2
     ...(ownUsers24h.length > 0
       ? [`Your devices (not counted above): ${ownUsers24h.map(u => `${fmtCountry(u.country)}/${fmtOs(u.os)} (${plural(u.toolCalls, 'tool call')}) [${u.anonPrefix}]`).join('; ')}`]
       : []),
-    ...(data.subscribers && (data.subscribers.activeTotal > 0 || data.subscribers.new24h > 0)
-      ? [`Email Update Subscribers: ${data.subscribers.activeTotal} (+${data.subscribers.new24h} in 24h)`]
+    ...(data.subscribers
+      ? [
+          `Email Update Subscribers: ${data.subscribers.activeTotal} total (+${data.subscribers.new24h} in 24h)`,
+          ...recentSubs.map(s => `  - ${s.isNew24h ? '[NEW] ' : ''}${s.email} (${fmtCountry(s.country)}, ${s.tier}, ${s.day})`),
+        ]
       : []),
     '',
     'UI Library Installs (latest day / 30d weekday avg):',

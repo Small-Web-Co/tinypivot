@@ -311,6 +311,17 @@ describe('daily usage digest email', () => {
         { day: '2026-11-28', active: 0, startedOnly: 0, initOnly: 6 },
         { day: '2026-11-30', active: 0, startedOnly: 1, initOnly: 1 },
       ],
+      mcpMau6m: [
+        { month: '2026-10', active: 0, startedOnly: 0 },
+        { month: '2026-11', active: 0, startedOnly: 2 },
+      ],
+      subscribers: {
+        activeTotal: 1,
+        new24h: 1,
+        recent: [
+          { email: 'early@example.com', country: 'IT', tier: 'free', source: 'mcp_init', day: '2026-11-30', isNew24h: true },
+        ],
+      },
       npmDaily14d: [
         { day: '2026-11-24', react: 110, vue: 13, isPublishWindow: false },
         { day: '2026-11-25', react: 1402, vue: 1288, isPublishWindow: true },
@@ -322,9 +333,12 @@ describe('daily usage digest email', () => {
     expect(html).toContain('Your Devices — Not Counted Above (1)')
     expect(html).toContain('24f68755')
     expect(html).toContain('MCP Installs Over Time')
+    expect(html).toContain('Monthly MCP Users — MAU (Last 2 Months)')
+    expect(html).toContain('early@example.com')
     expect(html).toContain('Daily UI Library Installs (React + Vue, Last 2 Days)')
     expect(html).toContain('2.7k*')
     expect(text).toContain('Italy (Linux, pi): installed & opened 3 times [cd54795f]')
+    expect(text).toContain('[NEW] early@example.com (Italy, free, 2026-11-30)')
     expect(text).toContain('Your devices (not counted above): United States/macOS (6 tool calls) [24f68755]')
   })
 
