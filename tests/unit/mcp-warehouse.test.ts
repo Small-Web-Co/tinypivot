@@ -241,4 +241,32 @@ describe('query_bigquery tool', () => {
     // The query and its re-check; Pro audit probes are separate jobs.
     expect(jobs.filter(job => !job.dryRun && job.query === sql)).toHaveLength(2)
   })
+
+  it('defaults query() to the active live warehouse for self-contained CTEs and matches UPPERCASE columns case-insensitively', async () => {
+    const store = new DatasetStore()
+    const studio = new Studio(store, { history: new HistoryStore({ dir }), duck: noLocalDuck })
+    const rows = [
+      { STATE: 'CA', UNITS: 14000 },
+      { STATE: 'TX', UNITS: 11200 },
+    ]
+    const { client, jobs } = await connect(signer.signLicense('MCPP'), { rows }, studio)
+    const cteSql = 'WITH by_state AS (SELECT state, SUM(units) AS units FROM prod.sales.orders GROUP BY 1) SELECT * FROM by_state'
+
+    // Calling generic `query` without `warehouse` defaults directly to the live warehouse!
+    const res = await client.callTool({
+      name: 'query',
+      arguments: {
+        sql: cteSql,
+        name: 'Units by state',
+        chartConfig: { type: 'choropleth', xAxisField: 'state', yAxisField: 'units' },
+      },
+    })
+    expect(res.isError).toBeFalsy()
+    expect(jobs.some(job => !job.dryRun && job.query === cteSql)).toBe(true)
+
+    const ds = store.get()
+    expect(ds?.chartConfig?.xAxis?.field).toBe('STATE')
+    expect(ds?.chartConfig?.yAxis?.field).toBe('UNITS')
+    expect(studio.recentSteps().at(-1)?.tool).toBe('query_bigquery')
+  })
 })

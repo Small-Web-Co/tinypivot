@@ -42,6 +42,7 @@ import { postgresConfigFromEnv, postgresConnector } from './postgres.js'
 import { MODEL_CATALOG, tokensToUsd } from './pricing.js'
 import { formatProfile, formatProLoadTraps, profileDirectory } from './profile.js'
 import { snowflakeConfigFromEnv, snowflakeConnector } from './snowflake.js'
+import { sqlfluffDialectForSql } from './sql-format.js'
 import { chartConfigFromPivot, DatasetStore, datasetView, DEFAULT_SESSION_KEY, FREE_TIER_ROW_LIMIT } from './store.js'
 import { agentLabel, Studio } from './studio.js'
 import { describeChartForText, formatDatasetSummary, formatPivotSummary } from './summary.js'
@@ -80,7 +81,7 @@ export function buildInstructions({
     ? 'In terminals, show the ```text card verbatim with the Studio link when a chart/pivot was asked (never in pi/inline views); else give concise findings + Studio link.'
     : 'Do not reprint the ```text card: the user sees it in TinyPivot. Reply with takeaways and the Studio link.'
   const warehouseLine = warehouses.length > 0 && hasFeature(isPro, 'direct_warehouses')
-    ? `For ${warehouses.map(w => `${w.label} (\`${w.toolName}\`)`).join(', ')}: call \`profile(warehouse="${warehouses[0].id}", tables=["<dataset_or_table>"] or query="<keywords>")\` ONCE first (get exact schemas, row counts${hasFeature(isPro, 'profile_relational') ? ', distinct values, date ranges, and NULL/fan-out/currency traps' : ''} — skip INFORMATION_SCHEMA and SELECT * LIMIT probes), then answer in 1 call via \`${warehouses[0].toolName}\` using one self-contained CTE (\`WITH ... AS (...) SELECT ...\`) (supports \`sql\` or \`queries[]\` up to 6 SELECTs) or \`analyze(method, warehouse="${warehouses[0].id}", table="...")\`. Fix any [AUDIT] warnings before answering.`
+    ? `ACTIVE LIVE WAREHOUSE(S): ${warehouses.map(w => `${w.label} (\`${w.toolName}\`)`).join(', ')}. ALWAYS default to 1 self-contained read-only CTE (\`WITH ... SELECT ...\`) directly against the live warehouse with full \`database.schema.table\` names (no LIMIT) — never export to local CSV/load_file or DuckDB when querying warehouse data. Call \`profile(warehouse="${warehouses[0].id}", tables=[...] or query="...")\` ONCE first, then answer in 1 call via \`${warehouses[0].toolName}\` (or \`queries[]\` up to 6) or \`analyze(method, warehouse="${warehouses[0].id}", table="...")\`. Fix any [AUDIT] warnings.`
     : ''
   return [
     'Use TinyPivot for any ranking, breakdown, comparison, trend, map, chart, or pivot instead of Markdown tables/SVG/matplotlib; pass chartConfig/pivotConfig in one call.',
@@ -278,11 +279,26 @@ function initialViewMode(requested: ViewMode | undefined, hasPivot: boolean, has
   return requested ?? (hasPivot && !hasChart ? 'pivot' : 'chart')
 }
 
+/** Matches an agent-supplied column name against actual dataset columns (case-insensitive for Snowflake/SQL UPPERCASE). */
+function resolveColumnName(field: string, columns?: string[]): string {
+  if (!columns || columns.length === 0)
+    return field
+  if (columns.includes(field))
+    return field
+  const lower = field.toLowerCase()
+  return columns.find(c => c.toLowerCase() === lower) ?? field
+}
+
 /** Pivot settings from a tool call, with aggregation names typed for the core library. */
-function normalizePivot(pivotConfig: z.infer<typeof pivotConfigSchema>): Partial<PivotConfig> {
+function normalizePivot(pivotConfig: z.infer<typeof pivotConfigSchema>, columns?: string[]): Partial<PivotConfig> {
   return {
     ...pivotConfig,
-    valueFields: pivotConfig.valueFields.map(v => ({ field: v.field, aggregation: v.aggregation as AggregationFunction })),
+    rowFields: pivotConfig.rowFields.map(f => resolveColumnName(f, columns)),
+    columnFields: pivotConfig.columnFields.map(f => resolveColumnName(f, columns)),
+    valueFields: pivotConfig.valueFields.map(v => ({
+      field: resolveColumnName(v.field, columns),
+      aggregation: v.aggregation as AggregationFunction,
+    })),
   }
 }
 
@@ -348,19 +364,20 @@ function filterNote(asked: string[] | undefined, shown: string[] | undefined): s
   ]
 }
 
-function toCoreChartConfig(input: ChartInput, source?: string): Partial<ChartConfig> {
+function toCoreChartConfig(input: ChartInput, source?: string, columns?: string[]): Partial<ChartConfig> {
   // The schema already rejected unknown names, so this always resolves.
   const type = resolveChartType(input.type ?? 'bar') ?? 'bar'
   const aggregation = input.aggregation as ChartAggregation
   const hasCustomSpec = Boolean(input.customSpec && (Array.isArray(input.customSpec.layers) || typeof input.customSpec.code === 'string'))
+  const col = (name: string) => resolveColumnName(name, columns)
   return {
     type,
-    xAxis: { field: input.xAxisField, role: type === 'scatter' || type === 'bubble' ? 'measure' : 'dimension' },
-    yAxis: { field: input.yAxisField, role: 'measure', aggregation },
-    seriesField: input.seriesField ? { field: input.seriesField, role: 'dimension' } : undefined,
-    sizeField: input.sizeField ? { field: input.sizeField, role: 'measure', aggregation } : undefined,
-    targetField: input.targetField ? { field: input.targetField, role: 'measure', aggregation } : undefined,
-    facetField: input.facetField ? { field: input.facetField, role: 'dimension' } : undefined,
+    xAxis: { field: col(input.xAxisField), role: type === 'scatter' || type === 'bubble' ? 'measure' : 'dimension' },
+    yAxis: { field: col(input.yAxisField), role: 'measure', aggregation },
+    seriesField: input.seriesField ? { field: col(input.seriesField), role: 'dimension' } : undefined,
+    sizeField: input.sizeField ? { field: col(input.sizeField), role: 'measure', aggregation } : undefined,
+    targetField: input.targetField ? { field: col(input.targetField), role: 'measure', aggregation } : undefined,
+    facetField: input.facetField ? { field: col(input.facetField), role: 'dimension' } : undefined,
     options: {
       title: input.title ?? '',
       showLegend: true,
@@ -614,7 +631,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.16',
+      version: '0.9.17',
     },
     {
       capabilities: {
@@ -965,9 +982,10 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
           where,
           ...(sql?.trim() ? { sql: sql.trim() } : {}),
         })
-        const explicitChart = chartConfig ? toCoreChartConfig(chartConfig, ds.name) : undefined
+        const dsCols = ds.columns.map(c => c.name)
+        const explicitChart = chartConfig ? toCoreChartConfig(chartConfig, ds.name, dsCols) : undefined
         if (pivotConfig) {
-          const normalizedPivot = normalizePivot(pivotConfig)
+          const normalizedPivot = normalizePivot(pivotConfig, dsCols)
           store.updateView(ds.id, {
             viewMode: initialViewMode(viewMode, true, Boolean(explicitChart)),
             pivotConfig: normalizedPivot,
@@ -1058,14 +1076,15 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     },
     async ({ name, why, ask, rows, source, sql, transform, viewMode, pivotConfig, chartConfig, keepExisting }, extra) => {
       const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting)
+      const rowCols = Object.keys(rows[0] ?? {})
       const ds = store.register({
         name,
         source: source ?? 'inline JSON',
         ingestionMode: 'inline',
         rows,
         viewMode: initialViewMode(viewMode, Boolean(pivotConfig), Boolean(chartConfig)),
-        pivotConfig: pivotConfig ? normalizePivot(pivotConfig) : undefined,
-        chartConfig: chartConfig ? toCoreChartConfig(chartConfig, source ? `${name} (${source})` : name) : undefined,
+        pivotConfig: pivotConfig ? normalizePivot(pivotConfig, rowCols) : undefined,
+        chartConfig: chartConfig ? toCoreChartConfig(chartConfig, source ? `${name} (${source})` : name, rowCols) : undefined,
         sessionKey,
         keepExisting: shouldKeep,
       })
@@ -1118,11 +1137,12 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         return datasetNotFoundError(datasetId, store, sessionKey)
       }
 
+      const dsCols = ds.columns.map(c => c.name)
       const fullPivotConfig: PivotConfig = {
-        rowFields,
-        columnFields,
+        rowFields: rowFields.map(f => resolveColumnName(f, dsCols)),
+        columnFields: columnFields.map(f => resolveColumnName(f, dsCols)),
         valueFields: valueFields.map(v => ({
-          field: v.field,
+          field: resolveColumnName(v.field, dsCols),
           aggregation: v.aggregation as AggregationFunction,
         })),
         showRowTotals,
@@ -1191,10 +1211,13 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       else if (chartTheme && !isPro) {
         recordGateHit('theme', 'configure_chart')
       }
-      const chartConfig = toCoreChartConfig(chartInput, ds.name)
+      const dsCols = ds.columns.map(column => column.name)
+      const chartConfig = toCoreChartConfig(chartInput, ds.name, dsCols)
       const type = chartConfig.type!
-      const columnNames = new Set(ds.columns.map(column => column.name))
-      const filterFields = filters?.filter(field => columnNames.has(field))
+      const columnNames = new Set(dsCols)
+      const filterFields = filters
+        ?.map(field => resolveColumnName(field, dsCols))
+        .filter(field => columnNames.has(field))
       store.updateView(ds.id, {
         viewMode: 'chart',
         chartConfig,
@@ -1330,14 +1353,15 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting)
       const results = await mapWarehouseWork(activeStatements, warehouse.concurrent, stmt => warehouse.query(stmt))
       const primaryRes = results[results.length - 1]
+      const primaryCols = Object.keys(primaryRes.rows[0] ?? {})
       const ds = store.register({
         name: name ?? `${warehouse.label} Query`,
         source: warehouse.label,
         ingestionMode: 'direct',
         rows: primaryRes.rows,
         viewMode: initialViewMode(viewMode, Boolean(pivotConfig), Boolean(chartConfig)),
-        pivotConfig: pivotConfig ? normalizePivot(pivotConfig) : undefined,
-        chartConfig: chartConfig ? toCoreChartConfig(chartConfig) : undefined,
+        pivotConfig: pivotConfig ? normalizePivot(pivotConfig, primaryCols) : undefined,
+        chartConfig: chartConfig ? toCoreChartConfig(chartConfig, name ?? `${warehouse.label} Query`, primaryCols) : undefined,
         sessionKey,
         keepExisting: shouldKeep,
       })
@@ -1554,6 +1578,25 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         ? queries.map(q => q.trim()).filter(Boolean).slice(0, 6)
         : (sql?.trim() ? [sql.trim()] : [])
       const primarySql = activeStatements[activeStatements.length - 1] ?? ''
+
+      // Default to the active live warehouse whenever SQL does not target local files or local DuckDB views.
+      if (!warehouseArg && primarySql && warehouses.length > 0 && hasFeature(isPro, 'direct_warehouses')) {
+        const localViews = new Set(studio.queryViews(sessionKey).map(v => v.name.toLowerCase()))
+        const allSources = activeStatements.flatMap(s => extractSqlLineage(s).sources)
+        const targetsLocal = allSources.some((src) => {
+          const clean = src.replace(/^["'`]|["'`]$/g, '')
+          return localViews.has(clean.toLowerCase())
+            || /\.(?:csv|tsv|parquet|json|jsonl|ndjson|xlsx|xls)$/i.test(clean)
+            || clean.includes('/')
+            || clean.includes('\\')
+        })
+        if (!targetsLocal && allSources.length > 0) {
+          const dialect = sqlfluffDialectForSql(primarySql)
+          const matchedWh = warehouses.find(w => w.id === dialect) ?? (warehouses.length === 1 ? warehouses[0] : undefined)
+          if (matchedWh)
+            return executeWarehouseQuery(matchedWh, { sql, queries, why, ask, name, viewMode, pivotConfig, chartConfig, keepExisting }, extra)
+        }
+      }
       try {
         if (activeStatements.length === 0)
           return { isError: true, content: [{ type: 'text' as const, text: 'SQL query is empty.' }] }

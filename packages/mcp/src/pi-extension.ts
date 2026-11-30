@@ -7,7 +7,7 @@ import { EXTENSION_HEADER } from './agent-bridge.js'
  * when to use them, so tables of figures go through TinyPivot without the user asking.
  */
 export const PI_ENTRY_EXTRAS = {
-  description: 'Show any table of figures, ranking, breakdown, trend, map, chart or pivot to the user. Prefer 1 workup CTE via query/query_* with db.schema.table names, or pass the full workup CTE in sql on load_file/load_data.',
+  description: 'Show any table of figures, ranking, breakdown, trend, map, chart or pivot to the user. ALWAYS default to 1 self-contained CTE against the live warehouse (query_snowflake / query(warehouse=...)) with db.schema.table names when a warehouse is connected; never drop to local files unless analyzing a local file.',
   toolExposure: {
     load_file: 'direct',
     load_data: 'direct',

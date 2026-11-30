@@ -642,13 +642,58 @@ export function McpApp() {
       return
     }
 
+    const syncStateFromServer = async () => {
+      try {
+        const res = await fetch(`/api/state${qs}`, { cache: 'no-store' })
+        if (res.ok && isActive()) {
+          const payload = await res.json() as ToolPayload
+          await applyPayload(payload)
+        }
+      }
+      catch {}
+    }
+
+    const syncStudioFromServer = async () => {
+      try {
+        const res = await fetch(`/api/studio${qs}`, { cache: 'no-store' })
+        if (res.ok && isActive()) {
+          const snapshot = await res.json() as StudioSnapshot
+          setStudio(snapshot)
+          lastStepCountRef.current = snapshot.steps.length
+        }
+      }
+      catch {}
+    }
+
     // Live SSE stream scoped strictly to this session (zero cross-session event bleed)
+    let sseOpenedOnce = false
+    let wasAgentBusy = false
+    let lastOutputSig = ''
+    let stateSyncTimer: ReturnType<typeof setTimeout> | undefined
+    const scheduleStateSync = (delayMs = 120) => {
+      clearTimeout(stateSyncTimer)
+      stateSyncTimer = setTimeout(() => {
+        if (isActive())
+          void syncStateFromServer()
+      }, delayMs)
+    }
+
     try {
       const es = new EventSource(`/api/events${qs}`)
       eventSourceRef.current = es
+      es.onopen = () => {
+        if (!isActive())
+          return
+        if (sseOpenedOnce) {
+          void syncStudioFromServer()
+          void syncStateFromServer()
+        }
+        sseOpenedOnce = true
+      }
       es.addEventListener('update', (ev) => {
         if (!isActive())
           return
+        clearTimeout(stateSyncTimer)
         try {
           const payload = JSON.parse((ev as MessageEvent).data) as ToolPayload
           void applyPayload(payload)
@@ -661,10 +706,19 @@ export function McpApp() {
         try {
           const next = JSON.parse((ev as MessageEvent).data) as StudioSnapshot
           setStudio(next)
-          // When the agent (or user SQL) adds a new step, follow the newest output automatically.
-          if (next.steps.length > lastStepCountRef.current) {
+          const latestOutput = [...next.steps].reverse().find(s => s.tool !== 'reply' && s.tool !== 'note' && s.tool !== 'profile' && Boolean(s.datasetId))
+          const outputSig = latestOutput ? `${latestOutput.id}:${latestOutput.datasetId}:${latestOutput.editedAt ?? ''}:${latestOutput.view ?? ''}` : ''
+          const agentFinished = wasAgentBusy && !next.agent.busy
+          wasAgentBusy = next.agent.busy
+          const stepAdded = next.steps.length > lastStepCountRef.current
+          if (stepAdded) {
             setSelectedStepId(null)
             setSqlOverride(null)
+          }
+          // Guarantee the chart & grid always refresh after new agent steps or completed replies
+          if ((outputSig && outputSig !== lastOutputSig) || stepAdded || agentFinished) {
+            lastOutputSig = outputSig
+            scheduleStateSync(agentFinished ? 60 : 140)
           }
           lastStepCountRef.current = next.steps.length
         }
@@ -672,18 +726,37 @@ export function McpApp() {
       })
     }
     catch {}
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && isActive()) {
+        void syncStudioFromServer()
+        void syncStateFromServer()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      clearTimeout(stateSyncTimer)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
   }, [applyPayload])
 
   useEffect(() => {
     let active = true
     let fallbackTimer: ReturnType<typeof setTimeout> | undefined
+    let cleanupCompanion: (() => void) | undefined
 
     // If opened directly as a top-level browser tab (not inside an iframe), jump straight into Companion mode
     const isTopLevelWindow = typeof window !== 'undefined' && window.self === window.top
     if (isTopLevelWindow) {
-      void connectCompanionSession(activeSessionId, () => active)
+      void connectCompanionSession(activeSessionId, () => active).then((cleanup) => {
+        if (!active)
+          cleanup?.()
+        else
+          cleanupCompanion = cleanup
+      })
       return () => {
         active = false
+        cleanupCompanion?.()
         eventSourceRef.current?.close()
       }
     }

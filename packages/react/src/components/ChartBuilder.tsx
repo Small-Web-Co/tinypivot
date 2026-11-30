@@ -102,6 +102,74 @@ function mergeChartConfig(partial?: Partial<ChartConfig>): ChartConfig {
   }
 }
 
+function resolveFieldCase(field: ChartField | undefined, colMap: Map<string, string>): ChartField | undefined {
+  if (!field)
+    return undefined
+  const matched = colMap.get(field.field.toLowerCase())
+  return matched && matched !== field.field ? { ...field, field: matched } : field
+}
+
+/**
+ * Aligns a chart config to the live dataset's columns (case-insensitive for Snowflake/SQL UPPERCASE)
+ * and falls back to sensible default X/Y columns when switching to a brand-new dataset without a matching config.
+ */
+function reconcileChartConfigWithData(
+  config: ChartConfig,
+  data: Record<string, unknown>[],
+  dimensions: ChartFieldInfo[],
+  measures: ChartFieldInfo[],
+): ChartConfig {
+  if (data.length === 0)
+    return config
+  const colMap = new Map<string, string>()
+  for (const key of Object.keys(data[0] ?? {}))
+    colMap.set(key.toLowerCase(), key)
+  if (colMap.size === 0)
+    return config
+
+  let xAxis = resolveFieldCase(config.xAxis, colMap)
+  let yAxis = resolveFieldCase(config.yAxis, colMap)
+  let seriesField = resolveFieldCase(config.seriesField, colMap)
+  let sizeField = resolveFieldCase(config.sizeField, colMap)
+  let colorField = resolveFieldCase(config.colorField, colMap)
+  let targetField = resolveFieldCase(config.targetField, colMap)
+  let facetField = resolveFieldCase(config.facetField, colMap)
+
+  if (xAxis && !colMap.has(xAxis.field.toLowerCase()))
+    xAxis = undefined
+  if (yAxis && !colMap.has(yAxis.field.toLowerCase()))
+    yAxis = undefined
+  if (seriesField && !colMap.has(seriesField.field.toLowerCase()))
+    seriesField = undefined
+  if (sizeField && !colMap.has(sizeField.field.toLowerCase()))
+    sizeField = undefined
+  if (colorField && !colMap.has(colorField.field.toLowerCase()))
+    colorField = undefined
+  if (targetField && !colMap.has(targetField.field.toLowerCase()))
+    targetField = undefined
+  if (facetField && !colMap.has(facetField.field.toLowerCase()))
+    facetField = undefined
+
+  // Auto-populate sensible defaults if the current config has no valid X/Y for this dataset
+  if (!xAxis && dimensions[0])
+    xAxis = { field: dimensions[0].field, label: dimensions[0].label, role: dimensions[0].role }
+  if (!yAxis && measures[0])
+    yAxis = { field: measures[0].field, label: measures[0].label, role: 'measure', aggregation: 'sum' }
+
+  if (
+    xAxis === config.xAxis
+    && yAxis === config.yAxis
+    && seriesField === config.seriesField
+    && sizeField === config.sizeField
+    && colorField === config.colorField
+    && targetField === config.targetField
+    && facetField === config.facetField
+  ) {
+    return config
+  }
+  return { ...config, xAxis, yAxis, seriesField, sizeField, colorField, targetField, facetField }
+}
+
 export function ChartBuilder({
   data,
   theme = 'light',
@@ -112,16 +180,14 @@ export function ChartBuilder({
   onChartThemeChange,
 }: ChartBuilderProps) {
   // Chart configuration state
-  const [chartConfig, setChartConfig] = useState<ChartConfig>(() => mergeChartConfig(initialConfig))
+  const [rawChartConfig, setChartConfig] = useState<ChartConfig>(() => mergeChartConfig(initialConfig))
   // Null until a preset is chosen, so the default keeps following the grid theme.
   const [localChartTheme, setLocalChartTheme] = useState<ChartThemePreset | null>(
     () => chartTheme ?? initialConfig?.options?.chartTheme ?? null,
   )
 
   useEffect(() => {
-    if (initialConfig) {
-      setChartConfig(mergeChartConfig(initialConfig))
-    }
+    setChartConfig(mergeChartConfig(initialConfig))
   }, [initialConfig])
 
   useEffect(() => {
@@ -163,6 +229,12 @@ export function ChartBuilder({
   const measures = useMemo(
     () => fieldInfos.filter(f => f.role === 'measure'),
     [fieldInfos],
+  )
+
+  // Always reconcile config against the active dataset (handles Snowflake UPPERCASE & fresh datasets without chartConfig)
+  const chartConfig = useMemo(
+    () => reconcileChartConfigWithData(rawChartConfig, data, dimensions, measures),
+    [rawChartConfig, data, dimensions, measures],
   )
 
   // Current guidance message

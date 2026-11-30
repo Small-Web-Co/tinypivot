@@ -583,14 +583,18 @@ export function SqlPane({
       if (byDialect)
         return byDialect.id
     }
+    if (remoteConnectors.length === 0)
+      return 'duckdb'
+    // Stay on DuckDB only when SQL explicitly reads a local file or a local loaded table.
     const localIds = new Set(tables.map(t => t.id.toLowerCase()))
-    const fqdnMatch = /\b(?:FROM|JOIN)\s+[`"]?([A-Z_][\w$]*)[`"]?\.[`"]?[A-Z_][\w$]*[`"]?(?:\.[`"]?[A-Z_][\w$]*[`"]?)?/i.exec(resolvedSql)
-    if (fqdnMatch && !localIds.has(fqdnMatch[1].toLowerCase()) && remoteConnectors.length === 1)
-      return remoteConnectors[0].id
-    if (isOverride && tables.length === 0 && remoteConnectors.length === 1)
-      return remoteConnectors[0].id
-    return 'duckdb'
-  }, [activeSqlTool, connectors, isOverride, remoteConnectors, resolvedSql, tables, workup?.dialectId])
+    const targetsLocalFile = /['"][^'"]+\.(?:csv|tsv|parquet|json|jsonl|ndjson|xlsx|xls)['"]/i.test(resolvedSql)
+    const fromTableMatch = /\b(?:FROM|JOIN)\s+["`]?([A-Z_][\w$]*)["`]?(?!\s*\.)/i.exec(resolvedSql)
+    const targetsLocalView = Boolean(fromTableMatch && localIds.has(fromTableMatch[1].toLowerCase()))
+    if (targetsLocalFile || (targetsLocalView && !workup?.isComposed))
+      return 'duckdb'
+    // Otherwise ALWAYS default to the active live warehouse connection.
+    return remoteConnectors[0].id
+  }, [activeSqlTool, connectors, remoteConnectors, resolvedSql, tables, workup?.dialectId, workup?.isComposed])
 
   const [connectorOverride, setConnectorOverride] = useState<string | null>(null)
   useEffect(() => {

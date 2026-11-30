@@ -109,6 +109,7 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
   let spec = initial
   let generation = 0
   let hasDrawn = false
+  let pendingLayoutRetry = false
   let unmountSandbox: (() => void) | null = null
 
   const storyFor = (next: D3ChartSpec): ChartStory | null =>
@@ -120,9 +121,18 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
     chrome.renderHeader(story, spec.theme, spec.config.options?.variant)
     const width = svgNode.clientWidth || sandboxHost.clientWidth || container.clientWidth
     const height = svgNode.clientHeight || sandboxHost.clientHeight || container.clientHeight
-    // A hidden or collapsed container keeps the last drawing; the resize observer redraws when it opens.
-    if (width <= 0 || height <= 0)
+    // A hidden or newly mounted container retries once on the next frame; ResizeObserver handles later opens.
+    if (width <= 0 || height <= 0) {
+      if (!pendingLayoutRetry && typeof requestAnimationFrame !== 'undefined') {
+        pendingLayoutRetry = true
+        frame = requestAnimationFrame(() => {
+          pendingLayoutRetry = false
+          render()
+        })
+      }
       return
+    }
+    pendingLayoutRetry = false
     const current = ++generation
     unmountSandbox?.()
     unmountSandbox = null

@@ -407,7 +407,7 @@ export class Studio {
       return clean.split('.').filter(Boolean).length >= 2
     })
 
-    if (remoteFqdns.length > 0) {
+    if (this.remoteRuns.size > 0 && sources.length > 0 && !usesLocalSource) {
       const guessedDialect = sqlfluffDialectForSql(sql)
       for (const [id, runner] of this.remoteRuns.entries()) {
         if (runner.dialect === guessedDialect)
@@ -417,10 +417,13 @@ export class Studio {
         const [[id, runner]] = [...this.remoteRuns.entries()]
         return { id, label: runner.label, runner }
       }
-      if (this.remoteRuns.size > 1) {
+      if (remoteFqdns.length > 0) {
         const names = [...this.remoteRuns.values()].map(r => r.label).join(', ')
         throw new Error(`Multiple warehouse connectors are active (${names}). Pick the connector in the SQL toolbar before running.`)
       }
+    }
+
+    if (remoteFqdns.length > 0) {
       throw new Error(
         `This SQL queries warehouse table "${remoteFqdns[0]}", which does not exist in local DuckDB, and no warehouse connector is configured in this Studio session. `
         + 'Click "+ Connect" in the SQL toolbar (or ask your agent to connect your warehouse) to run live warehouse SQL without restarting.',
