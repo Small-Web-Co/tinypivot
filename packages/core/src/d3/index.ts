@@ -103,7 +103,7 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
   sandboxHost.style.display = 'none'
   sandboxHost.style.width = '100%'
   sandboxHost.style.flex = '1 1 auto'
-  container.append(chrome.header, svgNode, sandboxHost, chrome.footer)
+  container.append(chrome.header, chrome.key, svgNode, sandboxHost, chrome.footer)
   const tooltip = createTooltip(container)
   const svg = select(svgNode)
   let spec = initial
@@ -188,8 +188,8 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
     const finish = (): void => {
       if (ctx.isStale())
         return
-      chrome.renderKey(ctx.key, spec.theme)
       const options = spec.config.options ?? {}
+      chrome.renderKey(options.showLegend === false ? [] : ctx.key, spec.theme)
       chrome.renderFooter({ story, source: options.source, footnote: options.footnote, rows: spec.data.length, notes: ctx.notes, variant: options.variant }, spec.theme)
       onStatus?.({ notes: ctx.notes })
     }
@@ -236,6 +236,7 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
       unmountSandbox?.()
       unmountSandbox = null
       chrome.header.remove()
+      chrome.key.remove()
       svgNode.remove()
       sandboxHost.remove()
       chrome.footer.remove()

@@ -15,6 +15,7 @@ import type { KeyEntry } from './context'
 
 export interface ChartChrome {
   header: HTMLElement
+  key: HTMLElement
   footer: HTMLElement
   renderHeader: (story: ChartStory | null, theme: D3ChartTheme, variant?: ChartVariant) => void
   renderKey: (entries: KeyEntry[], theme: D3ChartTheme) => void
@@ -80,11 +81,12 @@ export function createChrome(): ChartChrome {
   const headline = el('h3', 'vpg-d3-headline')
   const dek = el('p', 'vpg-d3-dek')
   const key = el('p', 'vpg-d3-key')
-  header.append(kicker, headline, dek, key)
+  header.append(kicker, headline, dek)
   const footer = el('footer', 'vpg-d3-footer')
 
   return {
     header,
+    key,
     footer,
     renderHeader(story, theme, variant = 'editorial') {
       header.hidden = !story

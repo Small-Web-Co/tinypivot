@@ -311,4 +311,8 @@ export function drawRadialArea(ctx: DrawContext): void {
   const seriesColour = (si: number): string => (ctx.theme.fillMode === 'pattern' || si === lit || !highlight ? ctx.theme.ink : ctx.theme.muted)
   labelSeries(ctx, center, chart, seriesLabelSpoke(chart.series, peakIndex), angleOf, radius, outer, si => (si === lit && highlight && ctx.theme.fillMode !== 'pattern' ? ctx.theme.accent : seriesColour(si)))
   drawAngleLabels(ctx, center, chart.categories, prepared, angleOf, outer)
+  ctx.key = chart.series.slice(0, 8).map((series, si) => ({
+    label: series.name,
+    fill: highlight ? (si === lit ? seriesFill(ctx, 0) : ctx.theme.quiet[2]) : seriesFill(ctx, si),
+  }))
 }

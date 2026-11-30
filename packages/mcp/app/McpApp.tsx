@@ -623,6 +623,19 @@ export function McpApp() {
   const activeChartSort: ChartSortOrder = chartConfig?.options?.sortOrder ?? 'value-desc'
   const activeSortMeta = CHART_SORT_OPTIONS.find(s => s.value === activeChartSort) ?? CHART_SORT_OPTIONS[0]
 
+  const showChartLegend = chartConfig?.options?.showLegend !== false
+
+  const handleToggleChartLegend = useCallback(() => {
+    setChartConfig(prev => ({
+      ...(prev ?? {}),
+      options: {
+        ...(prev?.options ?? {}),
+        showLegend: prev?.options?.showLegend === false,
+      },
+    }))
+    trackLocalAction()
+  }, [trackLocalAction])
+
   const handleSelectChartSort = useCallback((nextOrder: ChartSortOrder) => {
     setChartConfig(prev => ({
       ...(prev ?? {}),
@@ -1632,6 +1645,18 @@ export function McpApp() {
             </div>
           )}
 
+          {!studio && totalRows > 0 && viewMode === 'chart' && (
+            <button
+              type="button"
+              className={`tp-mcp-btn ${showChartLegend ? 'active' : ''}`}
+              aria-pressed={showChartLegend}
+              title={showChartLegend ? 'Hide chart legend' : 'Show chart legend'}
+              onClick={handleToggleChartLegend}
+            >
+              Legend
+            </button>
+          )}
+
           {!studio && totalRows > 0 && viewMode !== 'chart' && (
             <button
               type="button"
@@ -1873,6 +1898,8 @@ export function McpApp() {
                         activeChartSort={activeChartSort}
                         sortOptions={CHART_SORT_OPTIONS}
                         onSelectChartSort={handleSelectChartSort}
+                        showLegend={showChartLegend}
+                        onToggleLegend={handleToggleChartLegend}
                         pivotConfig={pivotConfig}
                         chartConfig={chartConfig}
                         filterFields={filterFields}

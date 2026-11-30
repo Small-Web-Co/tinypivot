@@ -125,4 +125,10 @@ export function drawBullet(ctx: DrawContext): void {
       .attr('stroke', ctx.theme.ink)
       .attr('stroke-opacity', 0.35)
   })
+
+  const hasTarget = bullet.rows.some(r => r.target !== null)
+  ctx.key = [
+    { label: measureLabel(ctx.config.yAxis), fill: ctx.theme.accent },
+    ...(hasTarget ? [{ label: ctx.config.targetField?.label || measureLabel(ctx.config.targetField) || 'Target', fill: ctx.theme.ink }] : []),
+  ]
 }

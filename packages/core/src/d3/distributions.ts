@@ -297,6 +297,13 @@ export function drawBoxplot(ctx: DrawContext): void {
       .attr('text-anchor', 'middle')
       .text(truncate(group.label, Math.max(48, bw + 14), 10.5))
   })
+
+  const hasOutliers = bp.groups.some(g => g.outliers.length > 0)
+  ctx.key = [
+    { label: 'IQR (Q1–Q3)', fill: ctx.theme.accent },
+    { label: 'Median', fill: ctx.theme.ink },
+    ...(hasOutliers ? [{ label: 'Outliers', fill: ctx.theme.accent }] : []),
+  ]
 }
 
 // ---------------------------------------------------------------------------
@@ -394,6 +401,8 @@ export function drawBump(ctx: DrawContext): void {
         .text(`#${last.rank} ${truncate(s.name, labelColW - 44, 10.5)}${deltaStr}`)
     }
   })
+
+  ctx.key = bp.series.slice(0, 8).map((s, idx) => ({ label: s.name, fill: seriesFill(ctx, idx) }))
 }
 
 // ---------------------------------------------------------------------------
@@ -490,16 +499,18 @@ export function drawCalendar(ctx: DrawContext): void {
   })
 
   // Compact 5-step intensity legend at bottom-right
-  const legend = root.append('g').attr('transform', `translate(${Math.max(0, innerW - 150)}, ${innerH + 8})`)
-  styleText(legend.append('text'), ctx, { size: 9, color: ctx.theme.muted }).attr('x', 0).attr('y', 9).text('Less')
-  for (let i = 0; i < 5; i++) {
-    legend.append('rect')
-      .attr('x', 28 + i * 14)
-      .attr('y', 1)
-      .attr('width', 10)
-      .attr('height', 10)
-      .attr('rx', 2)
-      .attr('fill', sequentialFill(ctx, i))
+  if (ctx.config.options?.showLegend !== false) {
+    const legend = root.append('g').attr('transform', `translate(${Math.max(0, innerW - 150)}, ${innerH + 8})`)
+    styleText(legend.append('text'), ctx, { size: 9, color: ctx.theme.muted }).attr('x', 0).attr('y', 9).text('Less')
+    for (let i = 0; i < 5; i++) {
+      legend.append('rect')
+        .attr('x', 28 + i * 14)
+        .attr('y', 1)
+        .attr('width', 10)
+        .attr('height', 10)
+        .attr('rx', 2)
+        .attr('fill', sequentialFill(ctx, i))
+    }
+    styleText(legend.append('text'), ctx, { size: 9, color: ctx.theme.muted }).attr('x', 104).attr('y', 9).text('More')
   }
-  styleText(legend.append('text'), ctx, { size: 9, color: ctx.theme.muted }).attr('x', 104).attr('y', 9).text('More')
 }

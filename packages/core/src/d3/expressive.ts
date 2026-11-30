@@ -282,6 +282,9 @@ export function drawLollipop(ctx: DrawContext): void {
       { label: lol.primaryLabel, fill: ctx.theme.accent },
     ]
   }
+  else {
+    ctx.key = [{ label: lol.primaryLabel, fill: ctx.theme.accent }]
+  }
   if (lol.truncated > 0)
     ctx.notes.push(`Showing top ${lol.rows.length} of ${lol.rows.length + lol.truncated} items.`)
 }

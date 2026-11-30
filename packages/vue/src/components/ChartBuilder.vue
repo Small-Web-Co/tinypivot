@@ -332,6 +332,7 @@ const chartOptions = computed<ApexOptions>(() => {
     },
     legend: {
       show: options.showLegend ?? true,
+      showForSingleSeries: true,
       position: options.legendPosition || 'top',
       horizontalAlign: 'left',
       fontFamily: monoFont,
@@ -710,6 +711,16 @@ onMounted(() => {
             {{ opt.label }}
           </option>
         </select>
+        <button
+          type="button"
+          class="vpg-chart-theme-swatch"
+          :class="{ active: (chartConfig.options?.showLegend ?? true) }"
+          :aria-pressed="chartConfig.options?.showLegend ?? true"
+          :title="(chartConfig.options?.showLegend ?? true) ? 'Hide chart legend' : 'Show chart legend'"
+          @click="updateChartOptions({ showLegend: !(chartConfig.options?.showLegend ?? true) })"
+        >
+          Legend
+        </button>
         <button
           v-for="[presetId, presetMeta] in CHART_THEME_LIST"
           :key="presetId"

@@ -430,6 +430,7 @@ export function ChartBuilder({
       },
       legend: {
         show: options.showLegend ?? true,
+        showForSingleSeries: true,
         position: options.legendPosition || 'top',
         horizontalAlign: 'left',
         fontFamily: monoFont,
@@ -755,8 +756,8 @@ export function ChartBuilder({
       }
       // Use primary accent color from the active visual theme preset
       options.colors = [getChartThemeColors(activeChartTheme)[0]]
-      // Disable legend for heatmap (color scale is self-explanatory)
-      options.legend = { show: false }
+      // Heatmap color scale is shown on cells; respect explicit user legend toggle
+      options.legend = { ...options.legend, show: chartConfig.options?.showLegend === true }
     }
 
     return options
@@ -801,6 +802,15 @@ export function ChartBuilder({
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            className={`vpg-chart-theme-swatch ${(chartConfig.options?.showLegend ?? true) ? 'active' : ''}`}
+            aria-pressed={chartConfig.options?.showLegend ?? true}
+            title={(chartConfig.options?.showLegend ?? true) ? 'Hide chart legend' : 'Show chart legend'}
+            onClick={() => updateChartOptions({ showLegend: !(chartConfig.options?.showLegend ?? true) })}
+          >
+            Legend
+          </button>
           {(chartConfig.type === 'line' || chartConfig.type === 'area') && (
             <select
               className="vpg-chart-theme-swatch"
@@ -966,7 +976,7 @@ export function ChartBuilder({
                         )}
                         >
                           <Chart
-                            key={`${chartConfig.type}-${Boolean(chartOptions.chart?.stacked)}-${theme}-${activeChartTheme}-${JSON.stringify(chartConfig.xAxis)}-${JSON.stringify(chartConfig.yAxis)}-${JSON.stringify(chartConfig.seriesField)}`}
+                            key={`${chartConfig.type}-${Boolean(chartOptions.chart?.stacked)}-${Boolean(chartConfig.options?.showLegend ?? true)}-${theme}-${activeChartTheme}-${JSON.stringify(chartConfig.xAxis)}-${JSON.stringify(chartConfig.yAxis)}-${JSON.stringify(chartConfig.seriesField)}`}
                             type={getApexChartType(chartConfig.type)}
                             options={chartOptionsWithCategories}
                             series={chartSeries}

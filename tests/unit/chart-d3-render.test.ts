@@ -434,4 +434,37 @@ describe('expressive D3 charts & custom layered specs', () => {
     expect(iframe?.getAttribute('srcdoc')).toContain('default-src \'none\'')
     handle.destroy()
   })
+
+  it('shows legends by default on D3 charts and hides them cleanly when showLegend is false', async () => {
+    const theme = getD3ChartTheme(getChartLook('paper', 'paper'), 'paper')
+    const rows = [
+      { region: 'North', category: 'Pro', revenue: 420 },
+      { region: 'South', category: 'Pro', revenue: 310 },
+      { region: 'North', category: 'Team', revenue: 280 },
+      { region: 'South', category: 'Team', revenue: 190 },
+    ]
+    const baseConfig: ChartConfig = {
+      type: 'treemap',
+      xAxis: { field: 'region', label: 'Region', role: 'dimension' },
+      yAxis: { field: 'revenue', label: 'Revenue', role: 'measure', aggregation: 'sum' },
+      seriesField: { field: 'category', label: 'Category', role: 'dimension' },
+    }
+    const { host, handle } = await mount({ config: baseConfig, data: rows, theme, animate: false })
+    const keyEl = host.querySelector('.vpg-d3-key') as HTMLElement | null
+    expect(keyEl).not.toBeNull()
+    expect(keyEl?.hidden).toBe(false)
+    expect(host.querySelectorAll('.vpg-d3-key-item').length).toBeGreaterThanOrEqual(2)
+
+    handle.update({
+      config: { ...baseConfig, options: { showLegend: false } },
+      data: rows,
+      theme,
+      animate: false,
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(keyEl?.hidden).toBe(true)
+    expect(host.querySelectorAll('.vpg-d3-key-item').length).toBe(0)
+    handle.destroy()
+  })
 })

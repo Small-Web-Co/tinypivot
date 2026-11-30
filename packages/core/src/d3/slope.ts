@@ -141,4 +141,8 @@ export function drawSlope(ctx: DrawContext): void {
   }
   drawSide(ctx, ctx.svg.append('g'), rows, 'left', left, y, short, labelWidth)
   drawSide(ctx, ctx.svg.append('g'), rows, 'right', right, y, short, labelWidth)
+  ctx.key = [
+    { label: 'Rising', fill: ctx.theme.accent },
+    { label: 'Declining', fill: ctx.theme.ink },
+  ]
 }

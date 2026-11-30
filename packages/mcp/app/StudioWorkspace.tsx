@@ -81,6 +81,8 @@ interface StudioWorkspaceProps {
   activeChartSort: ChartSortOrder
   sortOptions: SortOption[]
   onSelectChartSort: (order: ChartSortOrder) => void
+  showLegend: boolean
+  onToggleLegend: () => void
 
   pivotConfig?: Partial<PivotConfig>
   chartConfig?: Partial<ChartConfig>
@@ -311,6 +313,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     activeChartSort,
     sortOptions,
     onSelectChartSort,
+    showLegend,
+    onToggleLegend,
     pivotConfig,
     chartConfig,
     filterFields,
@@ -518,6 +522,17 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                   </div>
                 )}
               </div>
+            )}
+            {!collapsed && rows.length > 0 && visualMode === 'chart' && (
+              <button
+                type="button"
+                className={`tp-mcp-btn ${showLegend ? 'active' : ''}`}
+                aria-pressed={showLegend}
+                title={showLegend ? 'Hide chart legend' : 'Show chart legend'}
+                onClick={onToggleLegend}
+              >
+                Legend
+              </button>
             )}
             {!collapsed && rows.length > 0 && visualMode === 'pivot' && (
               <button
