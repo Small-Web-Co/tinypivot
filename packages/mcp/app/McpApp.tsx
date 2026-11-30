@@ -76,6 +76,7 @@ interface ToolPayload {
   datasets?: DatasetMeta[]
   licenseKey?: string | null
   demoToken?: string | null
+  showUpdatesPrompt?: boolean
   modelCatalog?: ModelPricing[]
   tokenStats?: TokenStats
 }
@@ -237,6 +238,8 @@ export function McpApp() {
   const [selectedContext, setSelectedContext] = useState<NoteAttachment | null>(null)
   const [askComment, setAskComment] = useState<string | null>(null)
   const [actionToast, setActionToast] = useState<ActionToast | null>(null)
+  const [showUpdatesBar, setShowUpdatesBar] = useState(false)
+  const updatesDismissedRef = useRef(false)
   const [userSurfaceOverride, setUserSurfaceOverride] = useState(false)
   const [studio, setStudio] = useState<StudioSnapshot | null>(null)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => readSessionFromPath())
@@ -402,6 +405,8 @@ export function McpApp() {
     liveChartConfig.current = undefined
     if (payload.modelCatalog)
       setModelCatalog(payload.modelCatalog)
+    if (typeof payload.showUpdatesPrompt === 'boolean' && !updatesDismissedRef.current)
+      setShowUpdatesBar(payload.showUpdatesPrompt)
     if (payload.tokenStats) {
       setTokenStats(payload.tokenStats)
       setTurnLocalActions(0)
@@ -1011,6 +1016,24 @@ export function McpApp() {
     !studio && !customizeOpen ? 'tp-mcp-focus' : '',
     !studio ? `tp-mcp-view-${viewMode}` : 'tp-mcp-studio-mode',
   ].filter(Boolean).join(' ')
+
+  const handleDismissUpdates = useCallback(() => {
+    updatesDismissedRef.current = true
+    setShowUpdatesBar(false)
+    void postToStudio('/api/updates/dismiss', {}).catch(() => {})
+  }, [])
+
+  const handleSubscribeUpdates = useCallback(async (email: string) => {
+    const res = await postToStudio<{ ok?: boolean, alreadySubscribed?: boolean }>('/api/updates/subscribe', { email })
+    updatesDismissedRef.current = true
+    setShowUpdatesBar(false)
+    showToast(
+      res.alreadySubscribed
+        ? 'You are already subscribed to TinyPivot MCP updates.'
+        : 'Subscribed — we will only email you for meaningful TinyPivot updates.',
+      { durationMs: 4000 },
+    )
+  }, [showToast])
 
   if (studioStopped)
     return <StudioStopped />
@@ -1712,6 +1735,13 @@ export function McpApp() {
             )
           })()}
 
+      {showUpdatesBar && (
+        <UpdatesOptInBar
+          onSubscribe={handleSubscribeUpdates}
+          onDismiss={handleDismissUpdates}
+        />
+      )}
+
       {actionToast && (
         <div className="tp-mcp-toast" role="status" aria-live="polite">
           <span className="tp-mcp-toast-msg">{actionToast.message}</span>
@@ -1735,6 +1765,76 @@ export function McpApp() {
         </div>
       )}
     </div>
+  )
+}
+
+/** One-time dismissible opt-in bar for existing installs that have not seen the init updates prompt. */
+function UpdatesOptInBar({
+  onSubscribe,
+  onDismiss,
+}: {
+  onSubscribe: (email: string) => Promise<void>
+  onDismiss: () => void
+}) {
+  const [email, setEmail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmed = email.trim()
+    if (!trimmed) {
+      setError('Enter your email address.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await onSubscribe(trimmed)
+    }
+    catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to subscribe right now.')
+    }
+    finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <aside className="tp-updates-bar" aria-label="TinyPivot MCP release updates">
+      <div className="tp-updates-copy">
+        <strong>Get TinyPivot MCP updates</strong>
+        <span>New warehouse connectors, AI harness fixes &amp; weekly releases — zero spam, separate from telemetry.</span>
+      </div>
+      <form className="tp-updates-form" onSubmit={e => void submit(e)}>
+        <input
+          type="email"
+          className="tp-updates-input"
+          placeholder="you@company.com"
+          aria-label="Email for TinyPivot MCP release updates"
+          value={email}
+          disabled={busy}
+          onChange={(e) => {
+            setEmail(e.target.value)
+            if (error)
+              setError(null)
+          }}
+        />
+        <button type="submit" className="tp-updates-btn" disabled={busy}>
+          {busy ? 'Joining…' : 'Get updates'}
+        </button>
+        <button
+          type="button"
+          className="tp-updates-dismiss"
+          aria-label="Dismiss updates banner"
+          title="Dismiss"
+          onClick={onDismiss}
+        >
+          ×
+        </button>
+      </form>
+      {error && <div className="tp-updates-error" role="alert">{error}</div>}
+    </aside>
   )
 }
 

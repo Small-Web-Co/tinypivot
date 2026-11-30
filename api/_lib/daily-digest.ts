@@ -56,6 +56,7 @@ export interface DailyDigestData {
   mcp7d: McpSummary
   crawlerHits24h: number
   subscribers?: { activeTotal: number, new24h: number }
+  ownActivity24h?: ExternalUserActivity[]
   recentExternalUsers24h: ExternalUserActivity[]
   topTools7d: Array<{ tool: string, calls: number, errors: number }>
   topGates7d: Array<{ feature: string, anons: number, hits: number }>
@@ -154,7 +155,7 @@ export async function queryDailyDigest(options: {
     }
   }
 
-  const [mcp24h, mcp7d, crawlerRow, recentUsers, topTools, topGates, topErrors, npmTrend, npmLatest, ghRows, subRow] = await Promise.all([
+  const [mcp24h, mcp7d, crawlerRow, recentUsers, topTools, topGates, topErrors, npmTrend, npmLatest, ghRows, subRow, ownUsers] = await Promise.all([
     queryMcpWindow(24),
     queryMcpWindow(168),
     sql`
@@ -289,6 +290,27 @@ export async function queryDailyDigest(options: {
         COUNT(*) FILTER (WHERE unsubscribed_at IS NULL AND subscribed_at >= now() - INTERVAL '24 hours')::int AS new_24h
       FROM update_subscribers
     `.catch(() => [{ active_total: 0, new_24h: 0 }]),
+    excluded.length > 0
+      ? sql`
+          SELECT
+            LEFT(COALESCE(anon_id, 'unknown'), 8) AS anon_prefix,
+            COALESCE(MAX(client), 'unknown') AS client,
+            COALESCE(MAX(os), '?') AS os,
+            COALESCE(MAX(country), '?') AS country,
+            COALESCE(MAX(tier), 'free') AS tier,
+            COUNT(*)::int AS events,
+            COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls
+          FROM telemetry_events
+          WHERE ts >= now() - INTERVAL '24 hours'
+            AND COALESCE(anon_id, '') = ANY(${excluded}::text[])
+            AND COALESCE(client, '') NOT LIKE '%-local'
+            AND COALESCE(client, '') NOT LIKE '%-probe'
+            AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+          GROUP BY anon_id
+          ORDER BY tool_calls DESC, events DESC
+          LIMIT 8
+        `
+      : Promise.resolve([]),
   ])
 
   const latestMap = new Map<string, { day: string, value: number, isPublishWindow: boolean }>()
@@ -335,13 +357,8 @@ export async function queryDailyDigest(options: {
     new24h: Number(subStats?.new_24h ?? 0),
   }
 
-  return {
-    generatedAt: now.toISOString(),
-    mcp24h,
-    mcp7d,
-    crawlerHits24h: Number((crawlerRow as Array<Record<string, unknown>>)[0]?.hits ?? 0),
-    subscribers,
-    recentExternalUsers24h: (recentUsers as Array<Record<string, unknown>>).map(r => ({
+  const mapUserRows = (rows: unknown): ExternalUserActivity[] =>
+    (rows as Array<Record<string, unknown>>).map(r => ({
       anonPrefix: String(r.anon_prefix),
       client: String(r.client),
       os: String(r.os),
@@ -349,7 +366,16 @@ export async function queryDailyDigest(options: {
       tier: String(r.tier),
       events: Number(r.events ?? 0),
       toolCalls: Number(r.tool_calls ?? 0),
-    })),
+    }))
+
+  return {
+    generatedAt: now.toISOString(),
+    mcp24h,
+    mcp7d,
+    crawlerHits24h: Number((crawlerRow as Array<Record<string, unknown>>)[0]?.hits ?? 0),
+    subscribers,
+    ownActivity24h: mapUserRows(ownUsers),
+    recentExternalUsers24h: mapUserRows(recentUsers),
     topTools7d: (topTools as Array<Record<string, unknown>>).map(r => ({
       tool: String(r.tool),
       calls: Number(r.calls ?? 0),
@@ -434,6 +460,16 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
       </div>`
     : ''
 
+  const ownUsers24h = data.ownActivity24h ?? []
+  const ownUsersHtml = ownUsers24h.length > 0
+    ? `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed #e6e0d4;">
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#777064;margin-bottom:4px;">Your Devices — Excluded From Totals (${ownUsers24h.length})</div>
+        <ul style="margin:0;padding-left:18px;color:#6d665a;">
+          ${ownUsers24h.map(u => `<li style="margin:0 0 3px;font-size:12px;color:#6d665a;"><code style="background:#f2eee6;padding:1px 4px;border-radius:3px;">${esc(u.anonPrefix)}</code> <span style="background:#e8eef6;color:#2b4c7e;padding:0 4px;border-radius:3px;font-size:10px;font-weight:700;text-transform:uppercase;">yours</span> ${esc(u.country)} · ${esc(u.os)} · ${esc(u.client)} · ${u.events} ev${u.toolCalls > 0 ? ` (${u.toolCalls} tools)` : ''}</li>`).join('')}
+        </ul>
+      </div>`
+    : ''
+
   const toolsHtml = data.topTools7d.length > 0
     ? `<div style="margin-top:14px;">
         <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:6px;">Top External Tools (7d)</div>
@@ -499,6 +535,7 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
       <div style="font-size:13px;font-weight:700;margin-bottom:8px;color:#141311;">External MCP Activity (Last 24h)</div>
       ${activeUsersHtml}
       ${passiveUsersHtml}
+      ${ownUsersHtml}
       ${data.crawlerHits24h > 0 ? `<p style="margin:8px 0 0;font-size:11.5px;color:#6d665a;">Excluded ${data.crawlerHits24h} automated registry probe hit${data.crawlerHits24h === 1 ? '' : 's'} (e.g. mcpwatch-probe).</p>` : ''}
       ${toolsHtml}
       ${gatesHtml}
@@ -544,6 +581,9 @@ ${data.subscribers && (data.subscribers.activeTotal > 0 || data.subscribers.new2
     `MCP Active (24h): ${data.mcp24h.activeAnons} active (${data.mcp24h.initOnlyAnons} init-only) | ${data.mcp24h.toolCalls} tools, ${data.mcp24h.starts} starts, ${data.mcp24h.inits} inits, ${data.mcp24h.gateHits} gates`,
     `MCP Active (7d):  ${data.mcp7d.activeAnons} active (${data.mcp7d.initOnlyAnons} init-only) | ${data.mcp7d.toolCalls} tools, ${data.mcp7d.gateHits} gates`,
     ...(data.crawlerHits24h > 0 ? [`Excluded crawlers (24h): ${data.crawlerHits24h}`] : []),
+    ...(ownUsers24h.length > 0
+      ? [`Your devices (24h, excluded from totals): ${ownUsers24h.map(u => `${u.anonPrefix} ${u.country}/${u.os} ${u.events}ev (${u.toolCalls} tools)`).join('; ')}`]
+      : []),
     ...(data.subscribers && (data.subscribers.activeTotal > 0 || data.subscribers.new24h > 0)
       ? [`Update Subscribers: ${data.subscribers.activeTotal} active (+${data.subscribers.new24h} in 24h)`]
       : []),

@@ -221,6 +221,7 @@ export function normalizeEmailInput(raw: string): string | null {
 export async function subscribeForUpdates(
   email: string,
   tier: 'free' | 'pro',
+  source: 'mcp_init' | 'studio' = 'mcp_init',
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: boolean, alreadySubscribed?: boolean }> {
   const endpoint = process.env.TINYPIVOT_SUBSCRIBE_URL?.trim() || DEFAULT_SUBSCRIBE_URL
@@ -230,7 +231,7 @@ export async function subscribeForUpdates(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email,
-        source: 'mcp_init',
+        source,
         tier,
         version: getPackageVersion(),
       }),

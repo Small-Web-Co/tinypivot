@@ -282,3 +282,46 @@ describe('links that belong to one conversation', () => {
     }
   })
 })
+
+describe('studio one-time release-updates opt-in', () => {
+  it('exposes showUpdatesPrompt until dismissed or subscribed via Studio endpoints', async () => {
+    const tmpCfg = fs.mkdtempSync(path.join(os.tmpdir(), 'tinypivot-studio-updates-'))
+    const prevXdg = process.env.XDG_CONFIG_HOME
+    process.env.XDG_CONFIG_HOME = tmpCfg
+
+    const store = new DatasetStore()
+    const studio = new Studio(store)
+    const handle = await startCompanionServer({ store, studio, loadHtml: async () => '' })
+    try {
+      const before = await (await fetch(`${handle.url}/api/state`)).json() as { showUpdatesPrompt?: boolean }
+      expect(before.showUpdatesPrompt).toBe(true)
+
+      // Rejects invalid email
+      const bad = await fetch(`${handle.url}/api/updates/subscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [STUDIO_HEADER]: '1' },
+        body: JSON.stringify({ email: 'not-an-email' }),
+      })
+      expect(bad.status).toBe(400)
+
+      // Dismissing sets updatesPrompted=true permanently
+      const dismissed = await fetch(`${handle.url}/api/updates/dismiss`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [STUDIO_HEADER]: '1' },
+        body: '{}',
+      })
+      expect(dismissed.status).toBe(200)
+
+      const after = await (await fetch(`${handle.url}/api/state`)).json() as { showUpdatesPrompt?: boolean }
+      expect(after.showUpdatesPrompt).toBe(false)
+    }
+    finally {
+      await handle.close()
+      if (prevXdg === undefined)
+        delete process.env.XDG_CONFIG_HOME
+      else
+        process.env.XDG_CONFIG_HOME = prevXdg
+      fs.rmSync(tmpCfg, { recursive: true, force: true })
+    }
+  })
+})

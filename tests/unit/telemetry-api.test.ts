@@ -296,16 +296,22 @@ describe('daily usage digest email', () => {
   })
 
   it('reports 0 active when only init-only or zero-tool-call anons are present', () => {
-    const { subject, html } = buildDailyDigestEmail({
+    const { subject, html, text } = buildDailyDigestEmail({
       ...sampleDigest,
       mcp24h: { ...sampleDigest.mcp24h, uniqueAnons: 1, activeAnons: 0, initOnlyAnons: 1, toolCalls: 0 },
       recentExternalUsers24h: [
         { anonPrefix: 'b30ba0bc', client: 'claude,cursor,codex', os: 'linux', country: 'DE', tier: 'free', events: 1, toolCalls: 0 },
       ],
+      ownActivity24h: [
+        { anonPrefix: '24f68755', client: 'pi', os: 'darwin', country: 'US', tier: 'pro', events: 12, toolCalls: 6 },
+      ],
     })
     expect(subject).toBe('TinyPivot Daily: React 90.9/wkday (+67%) · 0 MCP active (24h) · 19★ (+2)')
     expect(html).toContain('No active external tool usage in the last 24h.')
     expect(html).toContain('Init-only / No Tool Calls (1)')
+    expect(html).toContain('Your Devices — Excluded From Totals (1)')
+    expect(html).toContain('24f68755')
+    expect(text).toContain('Your devices (24h, excluded from totals): 24f68755')
   })
 
   it('skips sending when unconfigured and posts to Resend when configured', async () => {

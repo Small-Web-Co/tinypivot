@@ -124,30 +124,50 @@ function parseEnvFileValue(content, keys) {
   return null
 }
 
-function resolveDatabaseUrl(preferUnpooled) {
+function parseExcludedAnonsList(raw) {
+  if (!raw)
+    return []
+  return raw.split(',').map(s => s.trim()).filter(Boolean)
+}
+
+function resolveRuntimeConfig(preferUnpooled) {
   const keys = preferUnpooled
     ? ['DATABASE_URL_UNPOOLED', 'DATABASE_URL', 'POSTGRES_URL']
     : ['DATABASE_URL', 'POSTGRES_URL', 'DATABASE_URL_UNPOOLED']
 
+  let dbUrl = null
   for (const k of keys) {
-    if (process.env[k]?.trim())
-      return process.env[k].trim()
+    if (process.env[k]?.trim()) {
+      dbUrl = process.env[k].trim()
+      break
+    }
+  }
+  let excludedRaw = process.env.REPORT_EXCLUDE_ANONS?.trim() || ''
+
+  if (!dbUrl || !excludedRaw) {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-vercel-env-'))
+    const tmpEnv = path.join(tmpDir, '.env.pulled')
+    try {
+      execFileSync('vercel', ['env', 'pull', tmpEnv, '--environment', 'production', '--yes'], {
+        stdio: 'ignore',
+      })
+      const content = fs.readFileSync(tmpEnv, 'utf8')
+      if (!dbUrl)
+        dbUrl = parseEnvFileValue(content, keys)
+      if (!excludedRaw)
+        excludedRaw = parseEnvFileValue(content, ['REPORT_EXCLUDE_ANONS']) || ''
+    }
+    finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
   }
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-vercel-env-'))
-  const tmpEnv = path.join(tmpDir, '.env.pulled')
-  try {
-    execFileSync('vercel', ['env', 'pull', tmpEnv, '--environment', 'production', '--yes'], {
-      stdio: 'ignore',
-    })
-    const content = fs.readFileSync(tmpEnv, 'utf8')
-    const url = parseEnvFileValue(content, keys)
-    if (!url)
-      throw new Error('DATABASE_URL not found in Vercel production env.')
-    return url
-  }
-  finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+  if (!dbUrl)
+    throw new Error('DATABASE_URL not found in Vercel production env.')
+
+  return {
+    dbUrl,
+    excludedAnons: parseExcludedAnonsList(excludedRaw),
   }
 }
 
@@ -269,8 +289,11 @@ async function runSnapshot(sql, lookbackDays) {
   console.log(`Growth snapshot complete: upserted ${rows.length} rows (${lookbackDays}d npm + GitHub).`)
 }
 
-async function runStats(sql, { days, includeSelf }) {
-  const selfAnonId = includeSelf ? null : readLocalAnonId()
+async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
+  const localAnonId = readLocalAnonId()
+  const excludedAnons = includeSelf
+    ? []
+    : [...new Set([localAnonId, ...configuredExcluded].filter(Boolean))]
   const excludeLocal = !includeSelf
 
   const [totals] = await sql`
@@ -279,7 +302,7 @@ async function runStats(sql, { days, includeSelf }) {
       FROM telemetry_events
       WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
         AND (${excludeLocal} = false OR (
-          COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
+          NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
           AND COALESCE(client, '') NOT LIKE '%-local'
           AND COALESCE(client, '') NOT LIKE '%-probe'
           AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -328,7 +351,7 @@ async function runStats(sql, { days, includeSelf }) {
     FROM telemetry_events
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
       AND (${excludeLocal} = false OR (
-        COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
+        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -347,7 +370,7 @@ async function runStats(sql, { days, includeSelf }) {
     FROM telemetry_events
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
       AND (${excludeLocal} = false OR (
-        COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
+        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -368,7 +391,7 @@ async function runStats(sql, { days, includeSelf }) {
       AND event = 'tool_call'
       AND tool IS NOT NULL
       AND (${excludeLocal} = false OR (
-        COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
+        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -387,7 +410,7 @@ async function runStats(sql, { days, includeSelf }) {
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
       AND error_code IS NOT NULL
       AND (${excludeLocal} = false OR (
-        COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
+        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -406,7 +429,7 @@ async function runStats(sql, { days, includeSelf }) {
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
       AND event = 'gate_hit'
       AND (${excludeLocal} = false OR (
-        COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
+        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -425,7 +448,7 @@ async function runStats(sql, { days, includeSelf }) {
     FROM telemetry_events
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
       AND (${excludeLocal} = false OR (
-        COALESCE(anon_id, '') <> COALESCE(${selfAnonId}, '')
+        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -434,6 +457,26 @@ async function runStats(sql, { days, includeSelf }) {
     ORDER BY active_anons DESC, anons DESC, events DESC
     LIMIT 15
   `
+
+  const ownDevices = excludeLocal && excludedAnons.length > 0
+    ? await sql`
+        SELECT
+          LEFT(anon_id, 8) AS anon_prefix,
+          COALESCE(MAX(country), '?') AS country,
+          COALESCE(MAX(os), '?') AS os,
+          COALESCE(MAX(tier), 'free') AS tier,
+          COUNT(*)::int AS events,
+          COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls
+        FROM telemetry_events
+        WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
+          AND COALESCE(anon_id, '') = ANY(${excludedAnons}::text[])
+          AND COALESCE(client, '') NOT LIKE '%-local'
+          AND COALESCE(client, '') NOT LIKE '%-probe'
+          AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        GROUP BY anon_id
+        ORDER BY tool_calls DESC, events DESC
+      `
+    : []
 
   const npmTrend = await sql`
     SELECT
@@ -523,6 +566,11 @@ async function runStats(sql, { days, includeSelf }) {
     for (const r of byCountry)
       console.log(`  ${r.country.padEnd(10)} active=${String(r.active_anons).padStart(4)}  anons=${String(r.anons).padStart(4)}  events=${String(r.events).padStart(5)}`)
   }
+  if (ownDevices.length > 0) {
+    console.log('\nYour Devices (flagged, excluded from totals):')
+    for (const d of ownDevices)
+      console.log(`  ${d.anon_prefix}  [yours]  ${d.country.padEnd(4)} ${d.os.padEnd(8)} ${d.tier.padEnd(5)} events=${String(d.events).padStart(4)}  tools=${String(d.tool_calls).padStart(4)}`)
+  }
   if (npmTrend.length > 0) {
     console.log('\nnpm Clean Weekday Avg (excluding publish-day mirrors):')
     for (const r of npmTrend)
@@ -544,7 +592,7 @@ async function runStats(sql, { days, includeSelf }) {
 }
 
 const opts = parseArgs(process.argv.slice(2))
-const dbUrl = resolveDatabaseUrl(opts.init)
+const { dbUrl, excludedAnons } = resolveRuntimeConfig(opts.init)
 const sql = neon(dbUrl)
 
 if (opts.init)
@@ -554,4 +602,4 @@ else if (opts.backfillDays)
 else if (opts.snapshot)
   await runSnapshot(sql, 14)
 else
-  await runStats(sql, opts)
+  await runStats(sql, opts, excludedAnons)

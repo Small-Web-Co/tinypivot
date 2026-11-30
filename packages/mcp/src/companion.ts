@@ -6,10 +6,11 @@ import fs from 'node:fs/promises'
 import http from 'node:http'
 import path from 'node:path'
 import { buildStandaloneHtmlReport } from './export-html.js'
+import { normalizeEmailInput, subscribeForUpdates } from './init.js'
 import { isMcpLicenseKey, isValidDemoToken } from './license.js'
 import { INTERACTIVE_ROW_LIMIT } from './limits.js'
 import { MODEL_CATALOG, tokensToUsd } from './pricing.js'
-import { DatasetStore, datasetView, FREE_TIER_ROW_LIMIT, getPreferencesPath } from './store.js'
+import { DatasetStore, datasetView, FREE_TIER_ROW_LIMIT, getPreferencesPath, hasPromptedForUpdates, markUpdatesPrompted } from './store.js'
 import { STUDIO_HEADER } from './studio-protocol.js'
 import { Studio } from './studio.js'
 import { cardTitle, datasetCard } from './summary.js'
@@ -240,6 +241,7 @@ function buildFullCompanionPayload(
     datasets: store.listMetadata(),
     licenseKey: validMcpKey(opts.licenseKey),
     demoToken: isValidDemoToken(opts.demoToken) ? opts.demoToken! : null,
+    showUpdatesPrompt: !hasPromptedForUpdates(),
     modelCatalog: MODEL_CATALOG,
     tokenStats: {
       ingestionMode: ds.ingestionMode,
@@ -698,6 +700,30 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       const dsId = typeof body.datasetId === 'string' ? body.datasetId : undefined
       const result = options.store.recordLocalAction(dsId)
       sendJson(res, 200, result)
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/updates/subscribe') {
+      const body = await readJsonBody(req)
+      const email = typeof body.email === 'string' ? normalizeEmailInput(body.email) : null
+      if (!email) {
+        sendJson(res, 400, { error: 'Enter a valid email address.' })
+        return
+      }
+      const tier = isProCompanion(options) ? 'pro' : 'free'
+      const result = await subscribeForUpdates(email, tier, 'studio')
+      if (!result.ok) {
+        sendJson(res, 502, { error: 'Could not reach tiny-pivot.com right now. Try again shortly.' })
+        return
+      }
+      markUpdatesPrompted()
+      sendJson(res, 200, { ok: true, alreadySubscribed: Boolean(result.alreadySubscribed) })
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/updates/dismiss') {
+      markUpdatesPrompted()
+      sendJson(res, 200, { ok: true })
       return
     }
 
