@@ -92,7 +92,8 @@ export function createChrome(): ChartChrome {
       if (!story)
         return
       kicker.textContent = story.kicker
-      kicker.style.color = theme.muted
+      kicker.style.color = theme.accent
+      kicker.style.fontFamily = theme.fontLabel
       headline.textContent = story.headline
       // Decks set the action title in the theme's working face; editorial pages use the display face.
       headline.style.fontFamily = variant === 'deck' ? theme.fontLabel : theme.fontDisplay

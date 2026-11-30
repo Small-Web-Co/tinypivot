@@ -9,6 +9,10 @@
  * legacy chart look, and the original chart presets keep their colours.
  */
 import type { ChartThemePreset, ChartType, ResolvedTheme, Theme } from '../types'
+import { EXTENDED_THEMES, hexToRgbTuple, isExtendedTheme } from './extended-themes'
+
+export { EXTENDED_THEME_IDS, EXTENDED_THEMES, getExtendedThemeCssVars, isExtendedTheme } from './extended-themes'
+export type { ExtendedThemeDef, ExtendedThemeId } from './extended-themes'
 
 /** Themes that exist as both a grid `Theme` and a `ChartThemePreset`. */
 export const UNIFIED_THEME_IDS = ['daylight', 'sand', 'graphite', 'paper', 'greenbar', 'onebit', 'crt-amber', 'crt-green'] as const
@@ -264,6 +268,22 @@ export function getChartLook(
   gridTheme: Theme | ResolvedTheme | undefined,
   chartTheme: ChartThemePreset,
 ): ChartLook {
+  if (isExtendedTheme(chartTheme)) {
+    const ext = EXTENDED_THEMES[chartTheme]
+    const isDark = ext.appearance === 'dark'
+    const [ar, ag, ab] = hexToRgbTuple(ext.accent)
+    return {
+      isDark,
+      foreColor: ext.fg,
+      mutedColor: ext.muted,
+      hairlineColor: ext.border,
+      titleColor: ext.fg,
+      surfaceColor: ext.bg,
+      radarFill: [`rgba(${ar},${ag},${ab},0.08)`, 'transparent'],
+      ...legacyStyle(isDark),
+      glow: null,
+    }
+  }
   const isDark = isDarkTheme(gridTheme)
   const surface = isUnifiedTheme(gridTheme) ? UNIFIED_SURFACE[gridTheme] : LEGACY_SURFACE[isDark ? 'dark' : 'light']
   const style = isUnifiedTheme(chartTheme) ? UNIFIED_STYLE[chartTheme] : legacyStyle(isDark)
@@ -316,21 +336,21 @@ export const TERMINAL_PALETTES: Record<ChartThemePreset, TerminalPalette> = {
   },
   'daylight': {
     label: 'Daylight',
-    accent: [37, 99, 235],
-    accent2: [13, 148, 136],
-    series: [[37, 99, 235], [13, 148, 136], [124, 58, 237], [217, 119, 6]],
-    muted: [100, 116, 139],
-    border: [148, 163, 184],
-    text: [15, 23, 42],
+    accent: [96, 165, 250],
+    accent2: [45, 212, 191],
+    series: [[96, 165, 250], [45, 212, 191], [167, 139, 250], [251, 191, 36]],
+    muted: [148, 163, 184],
+    border: [100, 116, 139],
+    text: [226, 232, 240],
   },
   'sand': {
     label: 'Sand',
-    accent: [29, 78, 216],
-    accent2: [15, 118, 110],
-    series: [[29, 78, 216], [15, 118, 110], [194, 65, 12], [109, 40, 217]],
-    muted: [120, 113, 108],
-    border: [168, 162, 158],
-    text: [28, 25, 23],
+    accent: [96, 165, 250],
+    accent2: [45, 212, 191],
+    series: [[96, 165, 250], [45, 212, 191], [234, 128, 66], [167, 139, 250]],
+    muted: [168, 162, 158],
+    border: [120, 113, 108],
+    text: [242, 235, 224],
   },
   'graphite': {
     label: 'Graphite',
@@ -422,4 +442,18 @@ export const TERMINAL_PALETTES: Record<ChartThemePreset, TerminalPalette> = {
     border: [47, 106, 73],
     text: [183, 245, 207],
   },
+  ...(Object.fromEntries(
+    Object.values(EXTENDED_THEMES).map(t => [
+      t.id,
+      {
+        label: t.label,
+        accent: hexToRgbTuple(t.accent),
+        accent2: hexToRgbTuple(t.colors[1]),
+        series: t.colors.slice(0, 4).map(hexToRgbTuple),
+        muted: hexToRgbTuple(t.muted),
+        border: hexToRgbTuple(t.border),
+        text: hexToRgbTuple(t.fg),
+      },
+    ]),
+  ) as Record<keyof typeof EXTENDED_THEMES, TerminalPalette>),
 }

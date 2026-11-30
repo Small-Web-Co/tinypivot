@@ -130,9 +130,17 @@ export async function executeReadOnlyPostgresQuery(
 
 /** Postgres settings from DATABASE_URL and TINYPIVOT_ALLOWED_TABLES, or undefined when no database is set. */
 export function postgresConfigFromEnv(env: NodeJS.ProcessEnv = process.env): PostgresConfig | undefined {
-  if (!env.DATABASE_URL)
+  let connectionString = env.DATABASE_URL?.trim()
+  if (!connectionString && env.PGHOST?.trim() && env.PGDATABASE?.trim()) {
+    const user = env.PGUSER?.trim() ? encodeURIComponent(env.PGUSER.trim()) : ''
+    const pass = env.PGPASSWORD ? `:${encodeURIComponent(env.PGPASSWORD)}` : ''
+    const auth = user ? `${user}${pass}@` : ''
+    const port = env.PGPORT?.trim() ? `:${env.PGPORT.trim()}` : ''
+    connectionString = `postgres://${auth}${env.PGHOST.trim()}${port}/${encodeURIComponent(env.PGDATABASE.trim())}`
+  }
+  if (!connectionString)
     return undefined
-  return { connectionString: env.DATABASE_URL, allowedTables: listFromEnv(env.TINYPIVOT_ALLOWED_TABLES) }
+  return { connectionString, allowedTables: listFromEnv(env.TINYPIVOT_ALLOWED_TABLES) }
 }
 
 async function describePostgresTables(config: PostgresConfig, requested?: string[]): Promise<WarehouseTableSchema[]> {

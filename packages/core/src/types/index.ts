@@ -1,3 +1,5 @@
+import type { ExtendedThemeId } from '../theme/extended-themes'
+
 /**
  * TinyPivot Core - Type Definitions
  * Framework-agnostic types used across Vue and React packages
@@ -558,6 +560,7 @@ export type ChartThemePreset
   = | 'code' | 'daylight' | 'sand' | 'graphite'
     | 'phosphor' | 'nord' | 'thermal' | 'mono'
     | 'paper' | 'greenbar' | 'onebit' | 'crt-amber' | 'crt-green'
+    | ExtendedThemeId
 
 /** Category sort order for charts ('data' preserves active DataGrid row order) */
 export type ChartSortOrder = 'value-desc' | 'value-asc' | 'label-asc' | 'label-desc' | 'data'

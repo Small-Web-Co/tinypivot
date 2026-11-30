@@ -15,6 +15,7 @@ import type {
   FieldRole,
   FieldRoleOverrides,
 } from '../types'
+import { EXTENDED_THEMES } from '../theme/extended-themes'
 import { looksLikeDate } from '../utils'
 import { getChartTypeInfo } from './registry'
 
@@ -127,6 +128,16 @@ export const CHART_THEME_PRESETS: Record<ChartThemePreset, { label: string, desc
     description: 'Glowing green phosphor on a dark screen',
     colors: ['#35d689', '#a3e635', '#2dd4bf', '#8ff0bd', '#e6e66a', '#10b981', '#5fe0d4', '#c8e66a'],
   },
+  ...(Object.fromEntries(
+    Object.values(EXTENDED_THEMES).map(t => [
+      t.id,
+      {
+        label: t.label,
+        description: `${t.appearance === 'light' ? 'Light' : 'Dark'} standard palette`,
+        colors: [...t.colors],
+      },
+    ]),
+  ) as Record<keyof typeof EXTENDED_THEMES, { label: string, description: string, colors: string[] }>),
 }
 
 /** Every chart preset id, in menu order. */
@@ -307,11 +318,13 @@ export function analyzeFieldsForChart(
  */
 export function formatFieldLabel(field: string): string {
   return field
-    .replace(/([A-Z])/g, ' $1')
-    .replace(/[_-]/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .split(' ')
+    .filter(Boolean)
     .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
     .join(' ')
 }

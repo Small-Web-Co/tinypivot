@@ -1,4 +1,5 @@
 import { format } from 'sql-formatter'
+import { compactSqlInLists } from '../src/sql-in-list'
 
 /**
  * SQL formatted in the browser: DuckDB dialect, keywords in capitals, one clause per line. The
@@ -7,10 +8,10 @@ import { format } from 'sql-formatter'
  */
 export function formatSql(sql: string): string {
   try {
-    return format(sql, { language: 'duckdb', keywordCase: 'upper', functionCase: 'lower', tabWidth: 2 })
+    return compactSqlInLists(format(sql, { language: 'duckdb', keywordCase: 'upper', functionCase: 'lower', tabWidth: 2 }))
   }
   catch {
-    return sql.trim()
+    return compactSqlInLists(sql.trim())
   }
 }
 
@@ -21,7 +22,7 @@ export function sqlOneLine(sql: string): string {
 
 /** A step's SQL as the Studio shows it: SQLFluff's layout when the server has it, else formatted here. */
 export function shownSql(step: { editableSql?: string, formattedSql?: string }): string {
-  return step.formattedSql ?? (step.editableSql ? formatSql(step.editableSql) : '')
+  return step.formattedSql ? compactSqlInLists(step.formattedSql) : (step.editableSql ? formatSql(step.editableSql) : '')
 }
 
 /** A name as SQL must write it: quoted when it is not a plain identifier (e.g. it starts with a digit). */

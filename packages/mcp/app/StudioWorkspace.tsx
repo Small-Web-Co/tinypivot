@@ -4,9 +4,11 @@ import type { SqlConnectorInfo, StepRevision } from '../src/studio-protocol'
 import type { SessionOutput } from './runs'
 import type { WorkbenchTable } from './SqlPane'
 import type { DropEdge, WorkspaceLayout, WorkspacePaneId } from './workspaceLayout'
-import { isUnifiedTheme } from '@smallwebco/tinypivot-core'
+import { EXTENDED_THEMES, isExtendedTheme, isUnifiedTheme } from '@smallwebco/tinypivot-core'
 import { DataGrid } from '@smallwebco/tinypivot-react'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { extractSqlLineage } from '../src/lineage'
+import { exportChartElementToGif, exportChartElementToPng } from './exportChartImage'
 import { SqlPane } from './SqlPane'
 import { isRowCollapsed, rowHeightWeight } from './workspaceLayout'
 
@@ -31,8 +33,6 @@ interface StudioWorkspaceProps {
   onToggleCollapse: (id: WorkspacePaneId) => void
   onSetOpen: (id: WorkspacePaneId, open: boolean) => void
   onDockPane: (fromId: WorkspacePaneId, targetId: WorkspacePaneId, edge: DropEdge) => void
-  onStepRow: (id: WorkspacePaneId, delta: -1 | 1) => void
-  onToggleSplit: (id: WorkspacePaneId) => void
   onResizeRows: (upperRowIdx: number, lowerRowIdx: number, deltaPx: number, totalOpenPx: number) => void
   onResizeCols: (leftId: WorkspacePaneId, rightId: WorkspacePaneId, deltaPx: number, rowWidthPx: number) => void
   onResizeTablesWidth: (width: number) => void
@@ -54,6 +54,9 @@ interface StudioWorkspaceProps {
   activeStep?: LineageStep
   allSteps?: LineageStep[]
   connectors?: SqlConnectorInfo[]
+  agentLive?: boolean
+  agentName?: string
+  onAskAgent?: (text: string, fallbackCopy?: string) => void | Promise<void>
   onOpenStepById?: (stepId: string) => void
   onRestoreRevision: (revisionIndex: number) => Promise<void>
   tables: WorkbenchTable[]
@@ -229,14 +232,42 @@ function detectDropEdge(event: React.DragEvent<HTMLDivElement>): DropEdge {
   return rx < 0.5 ? 'left' : 'right'
 }
 
+const CONNECTOR_LABELS: Record<string, string> = {
+  query_snowflake: 'Snowflake',
+  query_bigquery: 'BigQuery',
+  query_databricks: 'Databricks',
+  query_postgres: 'Postgres',
+  query_clickhouse: 'ClickHouse',
+  query_mysql: 'MySQL',
+}
+
+function summarizeSqlFilters(sql: string): string[] {
+  const filters: string[] = []
+  const whereRe = /\bWHERE\b([\s\S]*?)(?:\bGROUP\s+BY\b|\bORDER\s+BY\b|\bHAVING\b|\bLIMIT\b|\bQUALIFY\b|\bUNION\b|\)\s*(?:SELECT|,|AS\b)|$)/gi
+  let match: RegExpExecArray | null
+  while ((match = whereRe.exec(sql)) !== null) {
+    const raw = match[1].replace(/\s+/g, ' ').trim()
+    if (!raw)
+      continue
+    const parts = raw.split(/\bAND\b/i).map(p => p.trim()).filter(Boolean)
+    for (const part of parts) {
+      const condensed = part.replace(/\b(NOT\s+)?IN\s*\(([^()]{40,})\)/gi, (m, notKw: string | undefined, body: string) => {
+        const count = body.split(',').filter(s => s.trim().length > 0).length
+        return count > 3 ? `${notKw ?? ''}IN (${count} values)` : m
+      })
+      if (condensed.length > 0 && !filters.includes(condensed))
+        filters.push(condensed.length > 96 ? `${condensed.slice(0, 93)}…` : condensed)
+    }
+  }
+  return filters.slice(0, 4)
+}
+
 export function StudioWorkspace(props: StudioWorkspaceProps) {
   const {
     layout,
     onToggleCollapse,
     onSetOpen,
     onDockPane,
-    onStepRow,
-    onToggleSplit,
     onResizeRows,
     onResizeCols,
     onResizeTablesWidth,
@@ -256,6 +287,9 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     activeStep,
     allSteps,
     connectors,
+    agentLive,
+    agentName,
+    onAskAgent,
     onOpenStepById,
     onRestoreRevision,
     tables,
@@ -295,8 +329,40 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const activeChipRef = useRef<HTMLButtonElement | null>(null)
 
   const [sortMenuOpen, setSortMenuOpen] = useState(false)
+  const [exportMenuOpen, setExportMenuOpen] = useState(false)
+  const [exportingKind, setExportingKind] = useState<'png' | 'gif' | null>(null)
   const [dragPane, setDragPane] = useState<WorkspacePaneId | null>(null)
   const [dropTarget, setDropTarget] = useState<{ pane: WorkspacePaneId, edge: DropEdge } | null>(null)
+
+  const chartMetaFooter = useMemo(() => {
+    const tool = sqlTool ?? activeStep?.sqlTool ?? activeStep?.tool
+    const connector = tool ? CONNECTOR_LABELS[tool] : undefined
+    const lineage = sqlText ? extractSqlLineage(sqlText) : null
+    const sourceTables = (lineage?.sources ?? []).filter(s => !s.startsWith('\'')).slice(0, 2)
+    const sourceLabel = connector
+      ? (sourceTables.length > 0 ? `${connector} · ${sourceTables.join(', ')}` : connector)
+      : (activeStep?.file ? `Local file · ${activeStep.file.split(/[\\/]/).pop()}` : sourceTables.length > 0 ? sourceTables.join(', ') : undefined)
+    const filters = sqlText ? summarizeSqlFilters(sqlText) : []
+    return { sourceLabel, filters }
+  }, [activeStep?.file, activeStep?.sqlTool, activeStep?.tool, sqlText, sqlTool])
+
+  const handleExportChart = useCallback(async (kind: 'png' | 'gif') => {
+    setExportMenuOpen(false)
+    setExportingKind(kind)
+    try {
+      const title = chartConfig?.options?.title || datasetName || 'chart'
+      const filename = kind === 'png'
+        ? await exportChartElementToPng(visualPaneRef.current, title)
+        : await exportChartElementToGif(visualPaneRef.current, title)
+      notify(`Exported ${filename}`)
+    }
+    catch (err) {
+      notify(err instanceof Error ? err.message : `Could not export chart ${kind.toUpperCase()}.`)
+    }
+    finally {
+      setExportingKind(null)
+    }
+  }, [chartConfig?.options?.title, datasetName, notify])
 
   // Keep active session chip scrolled into view as new charts arrive or the user steps through them.
   useEffect(() => {
@@ -305,7 +371,11 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
 
   const openRowCount = layout.rows.filter(row => !isRowCollapsed(row, layout.collapsed)).length
   const totalOpenRowWeight = layout.rows.reduce((sum, row) => sum + rowHeightWeight(row, layout), 0) || 1
-  const resolvedTheme = isUnifiedTheme(visualTheme) ? visualTheme : gridTheme
+  const resolvedTheme: Theme = isExtendedTheme(visualTheme)
+    ? EXTENDED_THEMES[visualTheme].appearance
+    : isUnifiedTheme(visualTheme)
+      ? visualTheme
+      : gridTheme
   const activeSortMeta = sortOptions.find(s => s.value === activeChartSort) ?? sortOptions[0]
   const columnCount = rows.length > 0 ? Object.keys(rows[0]).length : 0
 
@@ -363,7 +433,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     },
   })
 
-  const renderVisualPane = (canMoveUp: boolean, canMoveDown: boolean, isSplit: boolean) => {
+  const renderVisualPane = () => {
     const collapsed = layout.collapsed.visual
     return (
       <section className={`tp-ws-pane tp-ws-pane-visual ${collapsed ? 'is-collapsed' : ''}`} aria-label="Chart and Pivot">
@@ -459,6 +529,47 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                 MD
               </button>
             )}
+            {!collapsed && rows.length > 0 && visualMode === 'chart' && (
+              <div className="tp-mcp-theme-wrap">
+                <button
+                  type="button"
+                  className={`tp-mcp-btn ${exportMenuOpen ? 'active' : ''}`}
+                  disabled={exportingKind !== null}
+                  aria-haspopup="menu"
+                  aria-expanded={exportMenuOpen}
+                  title="Export chart as PNG image or animated GIF"
+                  onClick={() => setExportMenuOpen(prev => !prev)}
+                >
+                  {exportingKind === 'gif' ? 'GIF…' : exportingKind === 'png' ? 'PNG…' : 'Export ▾'}
+                </button>
+                {exportMenuOpen && (
+                  <div className="tp-mcp-theme-popover tp-mcp-sort-popover" role="menu" aria-label="Export chart">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tp-mcp-theme-option"
+                      onClick={() => void handleExportChart('png')}
+                    >
+                      <span className="tp-mcp-theme-opt-text">
+                        <span className="tp-mcp-theme-opt-label">PNG image (2×)</span>
+                        <span className="tp-mcp-theme-opt-desc">High-res exhibit with header, source &amp; filters</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tp-mcp-theme-option"
+                      onClick={() => void handleExportChart('gif')}
+                    >
+                      <span className="tp-mcp-theme-opt-text">
+                        <span className="tp-mcp-theme-opt-label">Animated GIF</span>
+                        <span className="tp-mcp-theme-opt-desc">Captures motion or smooth reveal for decks &amp; Slack</span>
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             {!collapsed && rows.length > 0 && (
               <button
                 type="button"
@@ -469,19 +580,6 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                 {customizeOpen ? 'Done' : 'Customize'}
               </button>
             )}
-            <div className="tp-ws-reorder" role="group" aria-label="Arrange Chart pane">
-              <button
-                type="button"
-                className="tp-ws-move-btn"
-                title={isSplit ? 'Stack Chart pane into its own row' : 'Dock Chart pane side-by-side'}
-                aria-label={isSplit ? 'Stack Chart pane into its own row' : 'Dock Chart pane side-by-side'}
-                onClick={() => onToggleSplit('visual')}
-              >
-                {isSplit ? '▭' : '◫'}
-              </button>
-              <button type="button" className="tp-ws-move-btn" disabled={!canMoveUp} title="Move pane up" aria-label="Move Chart pane up" onClick={() => onStepRow('visual', -1)}>↑</button>
-              <button type="button" className="tp-ws-move-btn" disabled={!canMoveDown} title="Move pane down" aria-label="Move Chart pane down" onClick={() => onStepRow('visual', 1)}>↓</button>
-            </div>
           </div>
         </header>
 
@@ -549,13 +647,33 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                       <span>Ask your AI agent to load a CSV/JSON file, query DuckDB/Postgres, or run SQL above.</span>
                     </div>
                   )}
+            {visualMode === 'chart' && rows.length > 0 && (chartMetaFooter.sourceLabel || chartMetaFooter.filters.length > 0) && (
+              <div className="tp-visual-footer" aria-label="Chart source and filters">
+                {chartMetaFooter.sourceLabel && (
+                  <span className="tp-visual-footer-line">
+                    <strong>Source:</strong>
+                    {' '}
+                    {chartMetaFooter.sourceLabel}
+                    {' · '}
+                    {`${totalRows.toLocaleString()} rows`}
+                  </span>
+                )}
+                {chartMetaFooter.filters.length > 0 && (
+                  <span className="tp-visual-footer-line">
+                    <strong>Filters:</strong>
+                    {' '}
+                    {chartMetaFooter.filters.join(' · ')}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
       </section>
     )
   }
 
-  const renderDataPane = (canMoveUp: boolean, canMoveDown: boolean, isSplit: boolean) => {
+  const renderDataPane = () => {
     const collapsed = layout.collapsed.data
     return (
       <section className={`tp-ws-pane tp-ws-pane-data ${collapsed ? 'is-collapsed' : ''}`} aria-label="Data frame">
@@ -589,19 +707,6 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                 MD
               </button>
             )}
-            <div className="tp-ws-reorder" role="group" aria-label="Arrange Data Frame pane">
-              <button
-                type="button"
-                className="tp-ws-move-btn"
-                title={isSplit ? 'Stack Data Frame pane into its own row' : 'Dock Data Frame pane side-by-side'}
-                aria-label={isSplit ? 'Stack Data Frame pane into its own row' : 'Dock Data Frame pane side-by-side'}
-                onClick={() => onToggleSplit('data')}
-              >
-                {isSplit ? '▭' : '◫'}
-              </button>
-              <button type="button" className="tp-ws-move-btn" disabled={!canMoveUp} title="Move pane up" aria-label="Move Data Frame pane up" onClick={() => onStepRow('data', -1)}>↑</button>
-              <button type="button" className="tp-ws-move-btn" disabled={!canMoveDown} title="Move pane down" aria-label="Move Data Frame pane down" onClick={() => onStepRow('data', 1)}>↓</button>
-            </div>
           </div>
         </header>
 
@@ -722,8 +827,6 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               >
                 {row.map((paneId, colIdx) => {
                   const isCollapsed = layout.collapsed[paneId]
-                  const canMoveUp = isSplitRow || rowIdx > 0
-                  const canMoveDown = isSplitRow || rowIdx < layout.rows.length - 1
                   const nextOpenCol = !isCollapsed
                     ? row.slice(colIdx + 1).find(nextId => !layout.collapsed[nextId])
                     : undefined
@@ -764,6 +867,9 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                             activeStep={activeStep}
                             allSteps={allSteps}
                             connectors={connectors}
+                            agentLive={agentLive}
+                            agentName={agentName}
+                            onAskAgent={onAskAgent}
                             onOpenStepById={onOpenStepById}
                             datasetId={datasetId}
                             rowCount={totalRows}
@@ -782,17 +888,11 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                             onExpand={() => onSetOpen('sql', true)}
                             onNewSql={onNewSql}
                             notify={notify}
-                            canMoveUp={canMoveUp}
-                            canMoveDown={canMoveDown}
-                            isSplit={isSplitRow}
-                            onMoveUp={() => onStepRow('sql', -1)}
-                            onMoveDown={() => onStepRow('sql', 1)}
-                            onToggleSplit={() => onToggleSplit('sql')}
                             draggableHeaderProps={makeHeaderDragProps('sql')}
                           />
                         )}
-                        {paneId === 'visual' && renderVisualPane(canMoveUp, canMoveDown, isSplitRow)}
-                        {paneId === 'data' && renderDataPane(canMoveUp, canMoveDown, isSplitRow)}
+                        {paneId === 'visual' && renderVisualPane()}
+                        {paneId === 'data' && renderDataPane()}
                       </div>
                       {nextOpenCol && (
                         <PaneVerticalResizer

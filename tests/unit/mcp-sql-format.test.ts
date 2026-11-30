@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { formatSql, shownSql, sqlName } from '../../packages/mcp/app/sqlFormat'
 import { starterSql } from '../../packages/mcp/app/SqlPane'
 import { sqlfluffDialectForTool, sqlfluffFormatter } from '../../packages/mcp/src/sql-format'
+import { compactSqlInLists } from '../../packages/mcp/src/sql-in-list'
 import { DatasetStore } from '../../packages/mcp/src/store'
 import { Studio } from '../../packages/mcp/src/studio'
 
@@ -89,5 +90,16 @@ describe('sQL in the browser', () => {
     expect(sqlName('mrr_by_region')).toBe('mrr_by_region')
     expect(sqlName('2026_mrr_by_region')).toBe('"2026_mrr_by_region"')
     expect(sqlName('Order "ID"')).toBe('"Order ""ID"""')
+  })
+
+  it('wraps long IN (...) scalar lists horizontally instead of 1 item per line, leaving subqueries untouched', () => {
+    const states = ['AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY']
+    const vertical = `SELECT state, units\nFROM rx\nWHERE state IN (\n${states.map(s => `  '${s}'`).join(',\n')}\n)`
+    const compacted = compactSqlInLists(vertical)
+    expect(compacted.split('\n').length).toBeLessThanOrEqual(10)
+    expect(compacted).toContain('\'CA\', \'CO\', \'CT\'')
+
+    const withSubquery = 'SELECT * FROM rx WHERE state IN (SELECT state FROM top_states)'
+    expect(compactSqlInLists(withSubquery)).toBe(withSubquery)
   })
 })

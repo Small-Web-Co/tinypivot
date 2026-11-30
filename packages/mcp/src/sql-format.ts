@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { compactSqlInLists } from './sql-in-list.js'
 
 /**
  * SQL formatting with SQLFluff, when this machine has it: `sqlfluff` on the PATH, or the copy uv
@@ -161,7 +162,7 @@ export function sqlfluffFormatter(setting = process.env.TINYPIVOT_SQLFLUFF): Sql
     const out = await run(runner, ['fix', '--config', configFile(dialect), '--rules', RULES, '--nocolor', '-q', '-'], sql)
     // 1 means some layout could not be fixed; what it printed is still the formatted query.
     const text = out.stdout.trim()
-    return (out.code === 0 || out.code === 1) && text ? text : null
+    return (out.code === 0 || out.code === 1) && text ? compactSqlInLists(text) : null
   }
 
   return (sql, dialect) => {

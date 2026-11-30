@@ -12,8 +12,10 @@ import {
   commonLabelPrefix,
   describeUnmatchedRegions,
   detectGeography,
+  EXTENDED_THEMES,
   formatChartValue,
   formatCompactChartValue,
+  formatFieldLabel,
   getChartGuidance,
   getChartLook,
   getChartRenderer,
@@ -22,6 +24,7 @@ import {
   getEffectiveChartOptions,
   HIERARCHY_MAX_LEAVES,
   isChartConfigValid,
+  isExtendedTheme,
   matchRegion,
   matchRegions,
   mixColor,
@@ -35,6 +38,8 @@ import {
   UNIFIED_THEME_IDS,
 } from '../../packages/core/src'
 import { footerLines } from '../../packages/core/src/d3/chrome'
+import { encodeGif89a } from '../../packages/mcp/app/gifEncoder'
+import { adaptPaletteForTerminal, resolveTerminalPalette } from '../../packages/mcp/src/card'
 
 const measure = (field: string) => ({ field, role: 'measure' as const, aggregation: 'sum' as const })
 const dimension = (field: string) => ({ field, role: 'dimension' as const })
@@ -316,11 +321,16 @@ describe('d3 theme tokens', () => {
   })
 
   it('keeps the classic presets on the legacy surface and without a line-only glow', () => {
-    for (const id of CHART_THEME_IDS.filter(t => !UNIFIED_THEME_IDS.includes(t as never))) {
+    for (const id of CHART_THEME_IDS.filter(t => !UNIFIED_THEME_IDS.includes(t as never) && !isExtendedTheme(t))) {
       const dark = themeFor(id, 'dark')
       expect(dark.isDark).toBe(true)
       expect(dark.glow).toBeNull()
       expect(dark.fillMode).toBe('solid')
+    }
+    for (const ext of Object.values(EXTENDED_THEMES)) {
+      const resolved = themeFor(ext.id, 'dark')
+      expect(resolved.isDark).toBe(ext.appearance === 'dark')
+      expect(resolved.surface).toBe(ext.bg)
     }
   })
 
@@ -477,5 +487,30 @@ describe('house style', () => {
       expect(new Set(theme.quiet).size).toBe(3)
       expect(theme.quiet).not.toContain(theme.accent)
     }
+  })
+
+  it('formats uppercase SQL column names cleanly without spacing every letter', () => {
+    expect(formatFieldLabel('PATIENTS')).toBe('Patients')
+    expect(formatFieldLabel('HCP_STATE_ABR')).toBe('Hcp State Abr')
+    expect(formatFieldLabel('TOTAL_RX_UNITS')).toBe('Total Rx Units')
+    expect(formatFieldLabel('unitPrice')).toBe('Unit Price')
+    expect(chartKicker({ type: 'choropleth', xAxis: dimension('STATE'), yAxis: measure('PATIENTS') })).toBe('Patients by state')
+  })
+
+  it('adapts terminal palettes so sand/daylight stay legible on dark terminals and paper stays legible on light terminals', () => {
+    const lum = ([r, g, b]: [number, number, number]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+    const sandDark = resolveTerminalPalette('sand', { TINYPIVOT_TERMINAL_BG: 'dark' })!
+    expect(lum(sandDark.text)).toBeGreaterThan(0.7)
+    expect(lum(sandDark.accent)).toBeGreaterThan(0.35)
+
+    const paperLight = adaptPaletteForTerminal(resolveTerminalPalette('paper', { TINYPIVOT_TERMINAL_BG: 'dark' })!, true)
+    expect(lum(paperLight.text)).toBeLessThan(0.25)
+  })
+
+  it('encodes valid GIF89a bytes with NETSCAPE2.0 loop header and trailer', () => {
+    const rgba = new Uint8ClampedArray(4 * 4 * 4).fill(255)
+    const bytes = encodeGif89a(4, 4, [{ rgba, delayCs: 10 }])
+    expect(String.fromCharCode(...bytes.slice(0, 6))).toBe('GIF89a')
+    expect(bytes[bytes.length - 1]).toBe(0x3B)
   })
 })

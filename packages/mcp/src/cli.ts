@@ -418,6 +418,20 @@ Options:
     for (const wh of autoDetectWarehouses()) {
       studio.registerRerun(wh.toolName, async sql => (await wh.query(sql)).rows, { label: wh.label, dialect: wh.id })
     }
+    studio.setWarehouseConnectHandler(async ({ warehouse }) => {
+      const requested = warehouse?.trim().toLowerCase()
+      const found = autoDetectWarehouses(process.env, { silent: true })
+        .filter(wh => !requested || wh.id === requested)
+      for (const wh of found)
+        studio.registerRerun(wh.toolName, async sql => (await wh.query(sql)).rows, { label: wh.label, dialect: wh.id })
+      const connected = found.map(wh => ({ id: wh.id, label: wh.label, source: 'auto-detected' }))
+      return {
+        connected,
+        message: connected.length > 0
+          ? `Connected live: ${connected.map(c => c.label).join(', ')}.`
+          : `No local configuration found for ${requested ?? 'any supported warehouse'}.`,
+      }
+    })
   }
   const hydratedCount = await studio.hydrateFromHistory()
 

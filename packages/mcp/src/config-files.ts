@@ -127,11 +127,106 @@ export function mysqlOptionFile(env: NodeJS.ProcessEnv = process.env, home = os.
   return env.MYSQL_OPTION_FILE || path.join(home, '.my.cnf')
 }
 
-/* dbt: ~/.dbt/profiles.yml (or DBT_PROFILES_DIR/profiles.yml) for Snowflake targets. */
+/* dbt: ~/.dbt/profiles.yml (or DBT_PROFILES_DIR/profiles.yml or ./profiles.yml) for Snowflake targets. */
 
 export function dbtProfilesFile(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
   const dir = env.DBT_PROFILES_DIR?.trim()
   return dir ? path.join(expandHome(dir, home), 'profiles.yml') : path.join(home, '.dbt', 'profiles.yml')
+}
+
+export interface SnowsqlConnection {
+  file: string
+  name: string
+  settings: Record<string, string>
+}
+
+/** Reads `~/.snowsql/config` (`[connections]` and `[connections.<name>]` INI sections). */
+export function readSnowsqlConnections(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): SnowsqlConnection[] {
+  const file = env.SNOWSQL_CONFIG?.trim() ? expandHome(env.SNOWSQL_CONFIG.trim(), home) : path.join(home, '.snowsql', 'config')
+  const ini = readIniFile(file)
+  if (!ini)
+    return []
+  const base = ini.connections ?? {}
+  const out: SnowsqlConnection[] = []
+  const normalize = (raw: Record<string, string>): Record<string, string> => {
+    const res: Record<string, string> = {}
+    const map: Record<string, string> = {
+      accountname: 'account',
+      account: 'account',
+      username: 'user',
+      user: 'user',
+      password: 'password',
+      authenticator: 'authenticator',
+      private_key_path: 'private_key_path',
+      warehousename: 'warehouse',
+      warehouse: 'warehouse',
+      dbname: 'database',
+      database: 'database',
+      schemaname: 'schema',
+      schema: 'schema',
+      rolename: 'role',
+      role: 'role',
+    }
+    for (const [k, v] of Object.entries(raw)) {
+      const target = map[k.toLowerCase()]
+      if (target && v.trim())
+        res[target] = v.trim()
+    }
+    return res
+  }
+
+  for (const [section, values] of Object.entries(ini)) {
+    if (section.startsWith('connections.')) {
+      const name = section.slice('connections.'.length).trim()
+      const merged = normalize({ ...base, ...values })
+      if (name && merged.account && merged.user)
+        out.push({ file, name, settings: merged })
+    }
+  }
+  const baseNorm = normalize(base)
+  if (baseNorm.account && baseNorm.user)
+    out.unshift({ file, name: 'default', settings: baseNorm })
+  return out
+}
+
+/** Saved TinyPivot warehouse pointers/configs created via in-session `connect_warehouse`. */
+export function savedConnectionsFile(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+  const xdg = env.XDG_CONFIG_HOME?.trim() || path.join(home, '.config')
+  return path.join(xdg, 'tinypivot', 'connections.json')
+}
+
+export interface SavedConnectionsStore {
+  /** Keyed by warehouse id (`snowflake`, `postgres`, `bigquery`, `databricks`, `clickhouse`, `mysql`). */
+  warehouses: Record<string, Record<string, string>>
+}
+
+export function readSavedConnections(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): SavedConnectionsStore {
+  const text = readTextFile(savedConnectionsFile(env, home))
+  if (!text)
+    return { warehouses: {} }
+  try {
+    const parsed = JSON.parse(text) as Partial<SavedConnectionsStore>
+    if (parsed && typeof parsed.warehouses === 'object' && parsed.warehouses !== null)
+      return { warehouses: parsed.warehouses }
+  }
+  catch {
+    // Ignore malformed saved file
+  }
+  return { warehouses: {} }
+}
+
+export function writeSavedConnection(
+  warehouseId: string,
+  envVars: Record<string, string>,
+  env: NodeJS.ProcessEnv = process.env,
+  home = os.homedir(),
+): string {
+  const file = savedConnectionsFile(env, home)
+  const current = readSavedConnections(env, home)
+  current.warehouses[warehouseId] = { ...envVars }
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, `${JSON.stringify(current, null, 2)}\n`, { mode: 0o600 })
+  return file
 }
 
 export interface DbtSnowflakeProfile {

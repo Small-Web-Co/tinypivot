@@ -2,9 +2,10 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { parseIni } from '../../packages/mcp/src/config-files'
+import { parseIni, writeSavedConnection } from '../../packages/mcp/src/config-files'
 import { runInitCommand } from '../../packages/mcp/src/init'
-import { autoDetectWarehouses } from '../../packages/mcp/src/server'
+import { autoDetectWarehouses, buildWarehouseEnvFromConfig } from '../../packages/mcp/src/server'
+import { snowflakeConfigFromEnv } from '../../packages/mcp/src/snowflake'
 import { detectWarehouses } from '../../packages/mcp/src/warehouse-detect'
 
 describe('finding warehouse sign-ins a person already has', () => {
@@ -122,6 +123,50 @@ describe('finding warehouse sign-ins a person already has', () => {
     }
     finally {
       await fs.rm(dbtHome, { recursive: true, force: true })
+    }
+  })
+
+  it('auto-detects SnowSQL config, libpq PGHOST+PGDATABASE, saved connections.json, and configurable Snowflake limits', async () => {
+    const tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), 'tp-snowsql-'))
+    try {
+      await fs.mkdir(path.join(tmpHome, '.snowsql'), { recursive: true })
+      await fs.writeFile(
+        path.join(tmpHome, '.snowsql', 'config'),
+        '[connections]\naccountname = myorg-acct\nusername = BRICE\nauthenticator = externalbrowser\nwarehousename = ANALYTICS_WH\n',
+      )
+      // SnowSQL + libpq PGHOST/PGDATABASE connect Snowflake AND Postgres simultaneously!
+      const both = autoDetectWarehouses(
+        { PGHOST: 'localhost', PGDATABASE: 'analytics', PGUSER: 'readonly' },
+        { home: tmpHome, silent: true },
+      )
+      expect(both.map(w => w.id).sort()).toEqual(['postgres', 'snowflake'])
+
+      // Saved connection persists across restarts via ~/.config/tinypivot/connections.json
+      const savedHome = await fs.mkdtemp(path.join(os.tmpdir(), 'tp-saved-'))
+      try {
+        const mapped = buildWarehouseEnvFromConfig('snowflake', {
+          account: 'saved-org',
+          user: 'ANALYST',
+          authenticator: 'externalbrowser',
+          maxRows: '100000',
+          timeoutS: '300',
+          maxGb: '0',
+        })
+        writeSavedConnection('snowflake', mapped, { XDG_CONFIG_HOME: path.join(savedHome, '.config') }, savedHome)
+        const restored = autoDetectWarehouses({ XDG_CONFIG_HOME: path.join(savedHome, '.config') }, { home: savedHome, silent: true })
+        expect(restored.map(w => w.id)).toEqual(['snowflake'])
+        const cfg = snowflakeConfigFromEnv(mapped, savedHome)
+        expect(cfg).toMatchObject({ maxRows: 100_000, timeoutS: 300, maxBytes: 0 })
+        // Default limits raised to 50,000 rows & 180s timeout
+        const defaults = snowflakeConfigFromEnv({ TINYPIVOT_SNOWFLAKE_ACCOUNT: 'a', TINYPIVOT_SNOWFLAKE_USER: 'u' }, savedHome)
+        expect(defaults).toMatchObject({ maxRows: 50_000, timeoutS: 180 })
+      }
+      finally {
+        await fs.rm(savedHome, { recursive: true, force: true })
+      }
+    }
+    finally {
+      await fs.rm(tmpHome, { recursive: true, force: true })
     }
   })
 })

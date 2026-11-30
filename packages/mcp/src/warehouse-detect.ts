@@ -1,6 +1,6 @@
 import type { WarehouseConnector } from './warehouse.js'
 import os from 'node:os'
-import { clickHouseClientConfigFile, databricksConfigFile, detectGcloudProject, mysqlOptionFile, readDbtSnowflakeProfiles, readIniFile, readSnowflakeConnections, readTextFile } from './config-files.js'
+import { clickHouseClientConfigFile, databricksConfigFile, detectGcloudProject, mysqlOptionFile, readDbtSnowflakeProfiles, readIniFile, readSnowflakeConnections, readSnowsqlConnections, readTextFile } from './config-files.js'
 
 /**
  * Warehouse sign-ins a person already has on this machine, found by `init` so it can offer to
@@ -28,6 +28,9 @@ function detectSnowflake(env: NodeJS.ProcessEnv, home: string): DetectedWarehous
   const name = file && (file.connections[file.defaultName] ? file.defaultName : Object.keys(file.connections)[0])
   if (name)
     return { id: 'snowflake', label: 'Snowflake', found: `connection "${name}" in ${file!.file}`, env: { TINYPIVOT_SNOWFLAKE_CONNECTION: name } }
+  const snowsql = readSnowsqlConnections(env, home)[0]
+  if (snowsql)
+    return { id: 'snowflake', label: 'Snowflake', found: `SnowSQL "${snowsql.name}" in ${snowsql.file}`, env: { TINYPIVOT_SNOWFLAKE_SNOWSQL_CONNECTION: snowsql.name } }
   const dbt = readDbtSnowflakeProfiles(env, home)[0]
   if (dbt)
     return { id: 'snowflake', label: 'Snowflake', found: `dbt profile "${dbt.profile}" (${dbt.target}) in ${dbt.file}`, env: { TINYPIVOT_SNOWFLAKE_DBT_PROFILE: dbt.profile } }

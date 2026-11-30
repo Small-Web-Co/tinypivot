@@ -1,6 +1,6 @@
 import type { ChartConfig, PivotConfig } from '@smallwebco/tinypivot-core'
 import type { LineageStep } from '../src/lineage'
-import type { SqlConnectorInfo, StepRevision } from '../src/studio-protocol'
+import type { SqlConnectorInfo, StepRevision, TransformStep } from '../src/studio-protocol'
 import { SQLDialect, sql as sqlLanguage } from '@codemirror/lang-sql'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { Compartment, Prec } from '@codemirror/state'
@@ -33,17 +33,7 @@ export interface WorkbenchTable {
   mine?: boolean
 }
 
-export interface PaneReorderProps {
-  canMoveUp: boolean
-  canMoveDown: boolean
-  isSplit: boolean
-  onMoveUp: () => void
-  onMoveDown: () => void
-  onToggleSplit: () => void
-  draggableHeaderProps: React.HTMLAttributes<HTMLElement>
-}
-
-interface SqlPaneProps extends PaneReorderProps {
+interface SqlPaneProps {
   /** Which isolated session SQL edits and removals target. */
   sessionId?: string
   /** Active step's SQL, synced into the editor when `syncKey` changes. */
@@ -64,6 +54,9 @@ interface SqlPaneProps extends PaneReorderProps {
   activeStep?: LineageStep
   allSteps?: LineageStep[]
   connectors?: SqlConnectorInfo[]
+  agentLive?: boolean
+  agentName?: string
+  onAskAgent?: (text: string, fallbackCopy?: string) => void | Promise<void>
   onOpenStepById?: (stepId: string) => void
   /** Active dataset & chart/pivot metadata for the read-only Lineage / Proof-of-Work tab. */
   datasetId?: string
@@ -84,6 +77,7 @@ interface SqlPaneProps extends PaneReorderProps {
   onExpand: () => void
   onNewSql: () => void
   notify: (message: string) => void
+  draggableHeaderProps: React.HTMLAttributes<HTMLElement>
 }
 
 /** DuckDB functions offered as the user types, beside SQL keywords and the loaded tables. */
@@ -235,49 +229,184 @@ function shortTime(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-interface TableDrawerProps {
-  tables: WorkbenchTable[]
-  onInsert: (text: string) => void
-  onStartFrom: (sql: string) => void
-  onRemove: (table: WorkbenchTable) => void
+const CONNECTABLE_WAREHOUSES = [
+  { id: 'snowflake', label: 'Snowflake', hint: 'connections.toml, SnowSQL, dbt, SSO' },
+  { id: 'postgres', label: 'Postgres', hint: 'DATABASE_URL or PGHOST/PGDATABASE' },
+  { id: 'bigquery', label: 'BigQuery', hint: 'gcloud ADC or project id' },
+  { id: 'databricks', label: 'Databricks', hint: '~/.databrickscfg or SQL warehouse' },
+  { id: 'clickhouse', label: 'ClickHouse', hint: 'ClickHouse HTTP/S URL' },
+  { id: 'mysql', label: 'MySQL', hint: '~/.my.cnf or MySQL URL' },
+] as const
+
+interface LineageDrawerProps {
+  steps: LineageStep[]
+  activeStepId?: string
+  onSelectStep?: (stepId: string) => void
 }
 
-function TableDrawer({ tables, onInsert, onStartFrom, onRemove }: TableDrawerProps) {
-  const [open, setOpen] = useState<string | null>(tables.at(-1)?.id ?? null)
-  if (tables.length === 0)
-    return <p className="tp-wb-empty">No tables loaded yet. Query a file directly: FROM &apos;/path/to/file.csv&apos;.</p>
+function LineageDrawer({ steps, activeStepId, onSelectStep }: LineageDrawerProps) {
+  const querySteps = useMemo(
+    () => steps.filter(s => s.tool !== 'reply' && s.tool !== 'note' && s.tool !== 'profile' && Boolean(s.sql || s.editableSql || s.file)),
+    [steps],
+  )
+  if (querySteps.length === 0)
+    return <p className="tp-wb-empty">Query lineage appears here as steps run in this session.</p>
   return (
-    <ul className="tp-wb-tables">
-      {tables.map(table => (
-        <li key={table.id}>
-          <div className="tp-wb-table">
-            <button type="button" className="tp-wb-toggle" aria-expanded={open === table.id} onClick={() => setOpen(prev => (prev === table.id ? null : table.id))}>
-              {open === table.id ? '▾' : '▸'}
-            </button>
-            <button type="button" className="tp-wb-name" title={`Insert ${sqlName(table.id)}`} onClick={() => onInsert(sqlName(table.id))}>{table.name}</button>
-            {table.mine && (
-              <button type="button" className="tp-wb-remove" aria-label={`Delete ${table.name}`} title="Delete this table and its step" onClick={() => onRemove(table)}>×</button>
-            )}
-          </div>
-          {open === table.id && (
-            <>
-              <ul className="tp-wb-columns">
-                {table.columns.map(column => (
-                  <li key={column}>
-                    <button type="button" onClick={() => onInsert(sqlName(column))}>{column}</button>
-                  </li>
-                ))}
-              </ul>
-              {table.sql && (
-                <div className="tp-wb-table-sql">
-                  <button type="button" className="tp-run-link" onClick={() => onStartFrom(table.sql!)}>Load this SQL</button>
-                </div>
-              )}
-            </>
-          )}
-        </li>
-      ))}
-    </ul>
+    <div className="tp-lineage-rail">
+      <div className="tp-lineage-rail-head">Query Lineage</div>
+      <ol className="tp-lineage-rail-list">
+        {querySteps.map((step, idx) => {
+          const isActive = step.id === activeStepId
+          const tool = step.sqlTool ?? step.tool
+          const badge = WAREHOUSE_DIALECT_LABELS[tool] ?? (step.file ? 'Local file' : 'DuckDB')
+          const preview = step.sql || step.editableSql
+            ? sqlOneLine(step.sql ?? step.editableSql ?? '').slice(0, 72)
+            : (step.file?.split(/[\\/]/).pop() ?? step.datasetId ?? '')
+          return (
+            <li key={step.id} className={`tp-lineage-rail-item ${isActive ? 'is-active' : ''}`}>
+              <button
+                type="button"
+                className="tp-lineage-rail-btn"
+                title={step.why ?? step.datasetName ?? `Step ${idx + 1}`}
+                onClick={() => onSelectStep?.(step.id)}
+              >
+                <span className="tp-lineage-rail-top">
+                  <span className="tp-lineage-rail-num">{`#${idx + 1}`}</span>
+                  <span className="tp-lineage-rail-title">{step.datasetName ?? step.why ?? 'Query'}</span>
+                </span>
+                <span className="tp-lineage-rail-meta">
+                  <span>{badge}</span>
+                  {typeof step.rows === 'number' && <span>{`${step.rows.toLocaleString()} rows`}</span>}
+                </span>
+                {preview && <span className="tp-lineage-rail-sql">{preview}</span>}
+              </button>
+            </li>
+          )
+        })}
+      </ol>
+    </div>
+  )
+}
+
+interface TransformAccordionsProps {
+  items: TransformStep[]
+  sqlFontSize: number
+  notify: (message: string) => void
+}
+
+function TransformAccordions({ items, sqlFontSize, notify }: TransformAccordionsProps) {
+  if (items.length === 0)
+    return null
+  const copyCode = async (code: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(code)
+      notify(`Copied ${label}`)
+    }
+    catch {
+      notify('Could not copy to clipboard')
+    }
+  }
+  return (
+    <div className="tp-transform-wrap" aria-label="Post-SQL data transformations">
+      <div className="tp-transform-head">
+        <span>{`Post-SQL transforms (${items.length})`}</span>
+      </div>
+      <div className="tp-transform-list">
+        {items.map((item, idx) => (
+          <details key={`${item.label}-${idx}`} className="tp-transform-item">
+            <summary className="tp-transform-summary">
+              <span className="tp-transform-caret" aria-hidden="true">▸</span>
+              {item.language && <span className={`tp-transform-lang is-${item.language}`}>{item.language}</span>}
+              <span className="tp-transform-label">{item.label}</span>
+              {item.summary && <span className="tp-transform-desc">{item.summary}</span>}
+            </summary>
+            <div className="tp-transform-body">
+              {item.code
+                ? (
+                    <>
+                      <div className="tp-transform-body-bar">
+                        <span>{item.summary || item.label}</span>
+                        <button
+                          type="button"
+                          className="tp-mcp-btn"
+                          onClick={() => void copyCode(item.code!, item.label)}
+                        >
+                          Copy
+                        </button>
+                      </div>
+                      <pre className="tp-transform-code" style={{ fontSize: `${Math.max(11, sqlFontSize - 1)}px` }}><code>{item.code}</code></pre>
+                    </>
+                  )
+                : (
+                    <p className="tp-transform-plain">{item.summary || item.label}</p>
+                  )}
+            </div>
+          </details>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+interface WarehouseConnectMenuProps {
+  connectors: SqlConnectorInfo[]
+  detecting: boolean
+  agentLive?: boolean
+  agentName?: string
+  onDetect: () => void
+  onPickWarehouse: (id: string, label: string) => void
+}
+
+function WarehouseConnectMenu({
+  connectors,
+  detecting,
+  agentLive,
+  agentName,
+  onDetect,
+  onPickWarehouse,
+}: WarehouseConnectMenuProps) {
+  const activeDialects = new Set(connectors.map(c => c.dialect.toLowerCase()))
+  return (
+    <div className="tp-mcp-theme-popover tp-connect-popover" role="menu" aria-label="Connect warehouse">
+      <div className="tp-ws-rev-head">Connect read-only warehouse</div>
+      <button
+        type="button"
+        role="menuitem"
+        className="tp-mcp-theme-option tp-connect-detect-btn"
+        disabled={detecting}
+        onClick={onDetect}
+      >
+        <span className="tp-mcp-theme-opt-text">
+          <span className="tp-mcp-theme-opt-label">{detecting ? 'Scanning local configs…' : 'Auto-detect local setups'}</span>
+          <span className="tp-mcp-theme-opt-desc">Checks Snowflake CLI, SnowSQL, dbt, Postgres, gcloud &amp; Databricks</span>
+        </span>
+      </button>
+      <div className="tp-connect-divider">
+        {agentLive
+          ? `Or ask ${agentName ?? 'agent'} to connect live:`
+          : 'Or copy 1-line setup command:'}
+      </div>
+      {CONNECTABLE_WAREHOUSES.map((wh) => {
+        const isConnected = activeDialects.has(wh.id)
+        return (
+          <button
+            key={wh.id}
+            type="button"
+            role="menuitem"
+            className={`tp-mcp-theme-option ${isConnected ? 'active' : ''}`}
+            onClick={() => onPickWarehouse(wh.id, wh.label)}
+          >
+            <span className="tp-mcp-theme-opt-text">
+              <span className="tp-mcp-theme-opt-label">
+                {wh.label}
+                {isConnected ? ' · connected' : ''}
+              </span>
+              <span className="tp-mcp-theme-opt-desc">{wh.hint}</span>
+            </span>
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -382,6 +511,9 @@ export function SqlPane({
   activeStep,
   allSteps = [],
   connectors = [{ id: 'duckdb', label: 'DuckDB', dialect: 'duckdb' }],
+  agentLive,
+  agentName,
+  onAskAgent,
   onOpenStepById,
   datasetId,
   rowCount,
@@ -400,12 +532,6 @@ export function SqlPane({
   onExpand,
   onNewSql,
   notify,
-  canMoveUp,
-  canMoveDown,
-  isSplit,
-  onMoveUp,
-  onMoveDown,
-  onToggleSplit,
   draggableHeaderProps,
 }: SqlPaneProps) {
   const [codeTab, setCodeTab] = useState<'sql' | 'fyi'>('sql')
@@ -413,10 +539,15 @@ export function SqlPane({
   const [name, setName] = useState('')
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [tablesOpen, setTablesOpen] = useState(false)
+  const [trailOpen, setTrailOpen] = useState(false)
   const [revisionsOpen, setRevisionsOpen] = useState(false)
+  const [connectMenuOpen, setConnectMenuOpen] = useState(false)
+  const [overflowOpen, setOverflowOpen] = useState(false)
+  const [detectingWarehouses, setDetectingWarehouses] = useState(false)
   const [resizingTables, setResizingTables] = useState(false)
   const [sqlFontSize, setSqlFontSize] = useState<number>(() => loadSqlFontSize())
+  const [headerWidth, setHeaderWidth] = useState(960)
+  const headerRef = useRef<HTMLElement | null>(null)
   const isOverride = syncKey.startsWith('override:')
   const workup = useMemo(
     () => (isOverride ? null : composeFullWorkupSql(activeStep, allSteps)),
@@ -428,7 +559,6 @@ export function SqlPane({
     ? formatSql(workup.fullSql)
     : (sql || starterSql(tables, datasetId))
   const effectiveFluffed = !showingComposedFullCte && sqlFormattedByFluff
-  const [autoFluffed, setAutoFluffed] = useState(effectiveFluffed)
   const [draftSql, setDraftSql] = useState(() => resolvedSql)
 
   const sqlHostRef = useRef<HTMLDivElement | null>(null)
@@ -516,7 +646,6 @@ export function SqlPane({
     lastSyncedSqlRef.current = resolvedSql
     isDirtyRef.current = false
     setDraftSql(resolvedSql)
-    setAutoFluffed(effectiveFluffed)
     if (effectiveFluffed)
       autoFormattedInputRef.current = resolvedSql
     setError(null)
@@ -543,8 +672,6 @@ export function SqlPane({
     void formatted(raw, sqlfluffDialect).then((out) => {
       if (cancelled || isDirtyRef.current)
         return
-      if (out.byFluff)
-        setAutoFluffed(true)
       if (!out.sql || out.sql === lastSyncedSqlRef.current)
         return
       lastSyncedSqlRef.current = out.sql
@@ -616,23 +743,6 @@ export function SqlPane({
 
   const getSql = () => sqlViewRef.current?.state.doc.toString() ?? draftSql
 
-  const setSqlDoc = useCallback((text: string) => {
-    setDraftSql(text)
-    const view = sqlViewRef.current
-    if (view) {
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
-      view.focus()
-    }
-  }, [])
-
-  const insertSqlText = useCallback((text: string) => {
-    const view = sqlViewRef.current
-    if (!view)
-      return
-    view.dispatch(view.state.replaceSelection(text))
-    view.focus()
-  }, [])
-
   const runSql = useCallback(async (mode: 'update' | 'new') => {
     const query = getSql().trim()
     if (!query || running)
@@ -661,14 +771,6 @@ export function SqlPane({
   }, [activeConnectorId, draftSql, fromStepId, name, notify, running, sessionId])
   runSqlRef.current = () => void runSql(fromStepId ? 'update' : 'new')
 
-  const format = useCallback(async () => {
-    const out = await formatted(getSql(), sqlfluffDialect)
-    setSqlDoc(out.sql)
-    if (out.byFluff)
-      setAutoFluffed(true)
-    notify(out.byFluff ? 'Formatted with SQLFluff' : 'Formatted SQL')
-  }, [notify, setSqlDoc, sqlfluffDialect])
-
   const openLineageSql = useCallback((stepSql?: string, dialect?: string) => {
     setCodeTab('sql')
     if (collapsed)
@@ -688,8 +790,6 @@ export function SqlPane({
       if (!out.sql || out.sql === immediate)
         return
       setDraftSql(out.sql)
-      if (out.byFluff)
-        setAutoFluffed(true)
       const sv = sqlViewRef.current
       if (sv && sv.state.doc.toString() === immediate) {
         syncingEditorRef.current = true
@@ -699,29 +799,140 @@ export function SqlPane({
     })
   }, [collapsed, onExpand, sqlfluffDialect])
 
-  const remove = useCallback(async (table: WorkbenchTable) => {
-    if (!window.confirm(`Delete "${table.name}" and its step from the trace? This cannot be undone.`))
-      return
+  const handleDetectWarehouses = useCallback(async () => {
+    setDetectingWarehouses(true)
     try {
-      await postToStudio('/api/studio/remove', { sessionId, datasetId: table.id })
-      notify(`Deleted ${table.name}`)
+      const res = await postToStudio<{ connected: Array<{ id: string, label: string, source: string }>, message: string }>('/api/studio/connect', { sessionId })
+      if (res.connected.length > 0) {
+        setConnectMenuOpen(false)
+        notify(`Connected ${res.connected.map(c => c.label).join(', ')} live`)
+      }
+      else {
+        notify('No local warehouse configs found — pick a warehouse below to connect')
+      }
     }
     catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      notify(err instanceof Error ? err.message : 'Warehouse auto-detect failed')
+    }
+    finally {
+      setDetectingWarehouses(false)
     }
   }, [notify, sessionId])
 
+  const handlePickWarehouse = useCallback((id: string, label: string) => {
+    setConnectMenuOpen(false)
+    const prompt = `Connect TinyPivot to ${label} using connect_warehouse (check my local ${label}/dbt/CLI configs or ask me for connection details), then re-run this analysis live against ${label}.`
+    const cli = `npx -y @smallwebco/tinypivot-mcp@latest init --connect=${id}`
+    void onAskAgent?.(prompt, cli)
+  }, [onAskAgent])
+
+  useEffect(() => {
+    const el = headerRef.current
+    if (!el || typeof ResizeObserver === 'undefined')
+      return
+    const update = () => {
+      const width = el.getBoundingClientRect().width
+      if (width > 0)
+        setHeaderWidth(width)
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
   const previewLine = useMemo(() => {
     const text = (draftSql || resolvedSql || '').trim()
-    return text ? sqlOneLine(text) : 'Write or edit DuckDB SQL over loaded tables…'
+    return text ? sqlOneLine(text) : 'Write or edit SQL over loaded tables…'
   }, [draftSql, resolvedSql])
 
+  const queryStepCount = useMemo(
+    () => allSteps.filter(s => s.tool !== 'reply' && s.tool !== 'note' && s.tool !== 'profile' && Boolean(s.sql || s.editableSql || s.file)).length,
+    [allSteps],
+  )
   const revisionCount = stepRevisions?.length ?? 0
+  const isLocalFileMode = Boolean(workup?.isLocalFileOnly || workup?.isInlineDataOnly)
   const warehouseLabel = workup?.dialectLabel ?? (activeSqlTool ? WAREHOUSE_DIALECT_LABELS[activeSqlTool] : undefined)
 
+  const postSqlTransforms = useMemo<TransformStep[]>(() => {
+    const items: TransformStep[] = []
+    if (activeStep?.transforms?.length)
+      items.push(...activeStep.transforms)
+    if (workup?.isComposed && workup.stepSql) {
+      items.push({
+        label: 'Local DuckDB step',
+        language: 'sql',
+        summary: 'Transformed upstream SQL output locally before rendering',
+        code: formatSql(workup.stepSql),
+      })
+    }
+    if (visualMode === 'pivot' && pivotConfig?.valueFields?.length) {
+      const vals = pivotConfig.valueFields.map(v => `${v.aggregation}(${v.field})`).join(', ')
+      const rowsDesc = pivotConfig.rowFields?.length ? `rows: ${pivotConfig.rowFields.join(', ')}` : ''
+      const colsDesc = pivotConfig.columnFields?.length ? `cols: ${pivotConfig.columnFields.join(', ')}` : ''
+      items.push({
+        label: 'Client-side pivot aggregation',
+        language: 'typescript',
+        summary: [vals, rowsDesc, colsDesc].filter(Boolean).join(' · '),
+        code: buildReactSnippet({ datasetName, viewMode: 'pivot', pivotConfig, filterFields }),
+      })
+    }
+    else if (visualMode === 'chart' && chartConfig?.yAxis?.field) {
+      const agg = chartConfig.yAxis.aggregation ?? 'sum'
+      const xField = chartConfig.xAxis?.field
+      const customCode = chartConfig.options?.customSpec?.code
+      const customTransforms = (chartConfig.options?.customSpec?.layers ?? [])
+        .map(l => l.transform)
+        .filter((t): t is NonNullable<typeof t> => Boolean(t))
+      const sortOrder = chartConfig.options?.sortOrder
+      const hasClientShaping = Boolean(
+        customCode
+        || customTransforms.length > 0
+        || chartConfig.facetField?.field
+        || (filterFields && filterFields.length > 0)
+        || (sortOrder && sortOrder !== 'data')
+        || (xField && activeStep?.tool === 'configure_chart'),
+      )
+      if (hasClientShaping) {
+        const parts = [
+          xField ? `${agg}(${chartConfig.yAxis.field}) by ${xField}` : `${agg}(${chartConfig.yAxis.field})`,
+          chartConfig.seriesField?.field ? `series: ${chartConfig.seriesField.field}` : '',
+          chartConfig.facetField?.field ? `facets: ${chartConfig.facetField.field}` : '',
+          customTransforms.length ? `transforms: ${customTransforms.join(', ')}` : '',
+          sortOrder && sortOrder !== 'data' ? `sort: ${sortOrder}` : '',
+          filterFields?.length ? `filters: ${filterFields.join(', ')}` : '',
+        ].filter(Boolean)
+        items.push({
+          label: customCode ? 'Custom D3 script' : 'Chart aggregation & shaping',
+          language: customCode ? 'javascript' : 'typescript',
+          summary: parts.join(' · '),
+          code: customCode || buildReactSnippet({ datasetName, viewMode: 'chart', chartConfig, filterFields }),
+        })
+      }
+    }
+    return items
+  }, [activeStep?.tool, activeStep?.transforms, chartConfig, datasetName, filterFields, pivotConfig, visualMode, workup?.isComposed, workup?.stepSql])
+
+  // Progressive priority overflow so toolbar controls never overlap or squish at any pane width.
+  const leftBudget = (workup?.isComposed ? 128 : 0) + (revisionCount > 0 ? 54 : 0) + (remoteConnectors.length === 0 ? 90 : 32)
+  const avail = headerWidth - leftBudget
+  const showNameInput = avail >= 760
+  const showFontCtrl = avail >= 620
+  const showNewStepBtn = avail >= 520
+  const showTrailBtn = avail >= 450 && queryStepCount > 0
+  const showLeftExtrasInline = headerWidth >= 490
+  const compactRunLabel = headerWidth < 500
+  const hasOverflow = !collapsed && codeTab === 'sql' && (
+    !showNameInput
+    || !showFontCtrl
+    || (Boolean(fromStepId) && !showNewStepBtn)
+    || (queryStepCount > 0 && !showTrailBtn)
+    || (!showLeftExtrasInline && (Boolean(workup?.isComposed) || revisionCount > 0))
+  )
+
   return (
-    <section className={`tp-ws-pane tp-ws-pane-sql ${collapsed ? 'is-collapsed' : ''}`} aria-label="SQL and Chart JS inspector">
-      <header className="tp-ws-pane-head" {...draggableHeaderProps}>
+    <section className={`tp-ws-pane tp-ws-pane-sql ${collapsed ? 'is-collapsed' : ''}`} aria-label="SQL and Lineage inspector">
+      <header ref={headerRef} className="tp-ws-pane-head" {...draggableHeaderProps}>
         <div className="tp-ws-pane-head-left">
           <span className="tp-ws-grip" title="Drag onto any pane edge (top, bottom, left, right)" aria-hidden="true">⋮⋮</span>
           <button
@@ -778,7 +989,7 @@ export function SqlPane({
             : codeTab === 'sql'
               ? (
                   <>
-                    {workup?.isComposed && (
+                    {workup?.isComposed && showLeftExtrasInline && (
                       <div className="tp-mcp-segmented" role="group" aria-label="SQL scope">
                         <button
                           type="button"
@@ -800,27 +1011,66 @@ export function SqlPane({
                     )}
                     {remoteConnectors.length > 0
                       ? (
-                          <select
-                            className="tp-sql-connector-select"
-                            aria-label="SQL execution connector"
-                            title={`Run SQL against ${activeConnector?.label ?? 'DuckDB'}`}
-                            value={activeConnectorId}
-                            onChange={e => setConnectorOverride(e.target.value)}
-                          >
-                            {connectors.map(c => (
-                              <option key={c.id} value={c.id}>{c.label}</option>
-                            ))}
-                          </select>
+                          <div className="tp-mcp-theme-wrap tp-sql-connector-group">
+                            <select
+                              className="tp-sql-connector-select"
+                              aria-label="SQL execution connector"
+                              title={`Run SQL against ${activeConnector?.label ?? 'DuckDB'}`}
+                              value={activeConnectorId}
+                              onChange={e => setConnectorOverride(e.target.value)}
+                            >
+                              {connectors.map(c => (
+                                <option key={c.id} value={c.id}>{c.label}</option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              className={`tp-sql-connect-plus ${connectMenuOpen ? 'active' : ''}`}
+                              title="Connect another warehouse (Snowflake, Postgres, BigQuery, Databricks…)"
+                              aria-label="Connect another warehouse"
+                              onClick={() => { setConnectMenuOpen(o => !o); setOverflowOpen(false); setRevisionsOpen(false) }}
+                            >
+                              +
+                            </button>
+                            {connectMenuOpen && (
+                              <WarehouseConnectMenu
+                                connectors={connectors}
+                                detecting={detectingWarehouses}
+                                agentLive={agentLive}
+                                agentName={agentName}
+                                onDetect={() => void handleDetectWarehouses()}
+                                onPickWarehouse={handlePickWarehouse}
+                              />
+                            )}
+                          </div>
                         )
                       : (
-                          <span className="tp-ws-pane-meta tp-ws-connector-pill" title={warehouseLabel ? `${warehouseLabel} (no live warehouse connector configured in Studio)` : 'Local DuckDB'}>
-                            {workup?.isLocalFileOnly
-                              ? 'DuckDB · local file'
-                              : warehouseLabel
-                                ? `${warehouseLabel}`
-                                : 'DuckDB'}
-                            {autoFluffed ? ' · SQLFluff' : ''}
-                          </span>
+                          <div className="tp-mcp-theme-wrap tp-sql-connector-group">
+                            <span
+                              className={`tp-ws-pane-meta tp-ws-connector-pill ${isLocalFileMode ? 'is-local-file' : ''}`}
+                              title={isLocalFileMode ? 'Local file mode — running against a local file snapshot in DuckDB' : warehouseLabel ? `${warehouseLabel} (no live connector active)` : 'Local DuckDB'}
+                            >
+                              {isLocalFileMode ? 'Local file' : warehouseLabel ?? 'DuckDB'}
+                            </span>
+                            <button
+                              type="button"
+                              className={`tp-sql-connect-btn ${connectMenuOpen ? 'active' : ''}`}
+                              title="Connect Snowflake, Postgres, BigQuery, Databricks, ClickHouse, or MySQL"
+                              onClick={() => { setConnectMenuOpen(o => !o); setOverflowOpen(false); setRevisionsOpen(false) }}
+                            >
+                              {headerWidth < 460 ? '+ DB' : '+ Connect'}
+                            </button>
+                            {connectMenuOpen && (
+                              <WarehouseConnectMenu
+                                connectors={connectors}
+                                detecting={detectingWarehouses}
+                                agentLive={agentLive}
+                                agentName={agentName}
+                                onDetect={() => void handleDetectWarehouses()}
+                                onPickWarehouse={handlePickWarehouse}
+                              />
+                            )}
+                          </div>
                         )}
                   </>
                 )
@@ -828,13 +1078,13 @@ export function SqlPane({
                   <span className="tp-ws-pane-meta">Visual lineage · tables, CTEs, columns &amp; chart bindings</span>
                 )}
 
-          {revisionCount > 0 && (
+          {revisionCount > 0 && showLeftExtrasInline && (
             <div className="tp-mcp-theme-wrap">
               <button
                 type="button"
                 className={`tp-ws-rev-pill ${revisionsOpen ? 'active' : ''}`}
                 title={`Step edited ${stepEditedAt ? shortTime(stepEditedAt) : ''} · ${revisionCount} prior SQL revision${revisionCount === 1 ? '' : 's'} saved`}
-                onClick={() => setRevisionsOpen(open => !open)}
+                onClick={() => { setRevisionsOpen(open => !open); setConnectMenuOpen(false); setOverflowOpen(false) }}
               >
                 {`v${revisionCount + 1} ▾`}
               </button>
@@ -873,7 +1123,7 @@ export function SqlPane({
         </div>
 
         <div className="tp-ws-pane-head-right">
-          {!collapsed && (
+          {!collapsed && showFontCtrl && (
             <div className="tp-sql-font-ctrl" role="group" aria-label="SQL font size">
               <button
                 type="button"
@@ -922,22 +1172,26 @@ export function SqlPane({
             : codeTab === 'sql'
               ? (
                   <>
-                    <button
-                      type="button"
-                      className={`tp-mcp-btn ${tablesOpen ? 'active' : ''}`}
-                      onClick={() => setTablesOpen(open => !open)}
-                    >
-                      {`Tables (${tables.length})`}
-                    </button>
-                    <button type="button" className="tp-mcp-btn" title="Format SQL with SQLFluff" onClick={() => void format()}>Format</button>
-                    <input
-                      className="tp-ws-sql-name"
-                      placeholder="Result name…"
-                      value={name}
-                      aria-label="Result table name"
-                      onChange={e => setName(e.target.value)}
-                    />
-                    {fromStepId && (
+                    {showTrailBtn && (
+                      <button
+                        type="button"
+                        className={`tp-mcp-btn ${trailOpen ? 'active' : ''}`}
+                        title="Toggle query lineage sidebar"
+                        onClick={() => setTrailOpen(open => !open)}
+                      >
+                        {`Trail (${queryStepCount})`}
+                      </button>
+                    )}
+                    {showNameInput && (
+                      <input
+                        className="tp-ws-sql-name"
+                        placeholder="Result name…"
+                        value={name}
+                        aria-label="Result table name"
+                        onChange={e => setName(e.target.value)}
+                      />
+                    )}
+                    {fromStepId && showNewStepBtn && (
                       <button
                         type="button"
                         className="tp-mcp-btn"
@@ -955,38 +1209,113 @@ export function SqlPane({
                       title={fromStepId ? 'Update this step in place (previous SQL kept in revision history)' : 'Run SQL as a new step'}
                       onClick={() => void runSql(fromStepId ? 'update' : 'new')}
                     >
-                      {running ? 'Running…' : fromStepId ? 'Save & Run ⌘↵' : 'Run ⌘↵'}
+                      {running ? 'Running…' : compactRunLabel ? (fromStepId ? 'Save ⌘↵' : 'Run ⌘↵') : (fromStepId ? 'Save & Run ⌘↵' : 'Run ⌘↵')}
                     </button>
+                    {hasOverflow && (
+                      <div className="tp-mcp-theme-wrap">
+                        <button
+                          type="button"
+                          className={`tp-mcp-btn tp-sql-overflow-btn ${overflowOpen ? 'active' : ''}`}
+                          aria-haspopup="menu"
+                          aria-expanded={overflowOpen}
+                          title="More SQL actions"
+                          aria-label="More SQL actions"
+                          onClick={() => { setOverflowOpen(o => !o); setConnectMenuOpen(false); setRevisionsOpen(false) }}
+                        >
+                          ⋯
+                        </button>
+                        {overflowOpen && (
+                          <div className="tp-mcp-theme-popover tp-sql-overflow-popover" role="menu" aria-label="More SQL controls">
+                            {!showNameInput && (
+                              <div className="tp-sql-overflow-row">
+                                <input
+                                  className="tp-ws-sql-name tp-ws-sql-name-full"
+                                  placeholder="Result name…"
+                                  value={name}
+                                  aria-label="Result table name"
+                                  onChange={e => setName(e.target.value)}
+                                />
+                              </div>
+                            )}
+                            {fromStepId && !showNewStepBtn && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="tp-mcp-theme-option"
+                                disabled={running}
+                                onClick={() => { setOverflowOpen(false); void runSql('new') }}
+                              >
+                                <span className="tp-mcp-theme-opt-label">Run as new step</span>
+                              </button>
+                            )}
+                            {queryStepCount > 0 && !showTrailBtn && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className={`tp-mcp-theme-option ${trailOpen ? 'active' : ''}`}
+                                onClick={() => { setOverflowOpen(false); setTrailOpen(open => !open) }}
+                              >
+                                <span className="tp-mcp-theme-opt-label">{`${trailOpen ? 'Hide' : 'Show'} query lineage (${queryStepCount})`}</span>
+                              </button>
+                            )}
+                            {workup?.isComposed && !showLeftExtrasInline && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="tp-mcp-theme-option"
+                                onClick={() => { setOverflowOpen(false); setSqlScope(s => (s === 'full' ? 'step' : 'full')) }}
+                              >
+                                <span className="tp-mcp-theme-opt-label">{sqlScope === 'full' ? 'Switch to Step SQL' : 'Switch to Full CTE'}</span>
+                              </button>
+                            )}
+                            {revisionCount > 0 && !showLeftExtrasInline && stepRevisions && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="tp-mcp-theme-option"
+                                onClick={() => { setOverflowOpen(false); void onRestoreRevision(stepRevisions.length - 1) }}
+                              >
+                                <span className="tp-mcp-theme-opt-label">{`Restore previous SQL (v${revisionCount})`}</span>
+                              </button>
+                            )}
+                            {!showFontCtrl && (
+                              <div className="tp-sql-overflow-row tp-sql-overflow-font">
+                                <span className="tp-sql-overflow-lbl">Font size</span>
+                                <div className="tp-sql-font-ctrl" role="group" aria-label="SQL font size">
+                                  <button type="button" className="tp-sql-font-btn" disabled={sqlFontSize <= SQL_FONT_MIN} onClick={() => changeSqlFontSize(p => p - 1)}>A−</button>
+                                  <button type="button" className="tp-sql-font-val" onClick={() => changeSqlFontSize(SQL_FONT_DEFAULT)}>{`${sqlFontSize}px`}</button>
+                                  <button type="button" className="tp-sql-font-btn" disabled={sqlFontSize >= SQL_FONT_MAX} onClick={() => changeSqlFontSize(p => p + 1)}>A+</button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </>
                 )
               : null}
-          <div className="tp-ws-reorder" role="group" aria-label="Rearrange SQL pane">
-            <button type="button" className="tp-ws-move-btn" title={isSplit ? 'Stack SQL pane on its own row' : 'Dock SQL pane side-by-side'} aria-label={isSplit ? 'Stack SQL pane' : 'Dock SQL pane side-by-side'} onClick={onToggleSplit}>{isSplit ? '▭' : '◫'}</button>
-            <button type="button" className="tp-ws-move-btn" disabled={!canMoveUp} title="Move pane up" aria-label="Move SQL pane up" onClick={onMoveUp}>↑</button>
-            <button type="button" className="tp-ws-move-btn" disabled={!canMoveDown} title="Move pane down" aria-label="Move SQL pane down" onClick={onMoveDown}>↓</button>
-          </div>
         </div>
       </header>
 
       {!collapsed && codeTab === 'sql' && (
         <div className="tp-ws-sql-body">
-          {tablesOpen && (
+          {trailOpen && (
             <>
-              <aside ref={tablesRef} className="tp-ws-sql-tables" style={{ width: `${tablesWidth}px`, flexBasis: `${tablesWidth}px` }} aria-label="Loaded tables">
-                <TableDrawer
-                  tables={tables}
-                  onInsert={insertSqlText}
-                  onStartFrom={next => setSqlDoc(next)}
-                  onRemove={table => void remove(table)}
+              <aside ref={tablesRef} className="tp-ws-sql-tables" style={{ width: `${tablesWidth}px`, flexBasis: `${tablesWidth}px` }} aria-label="Query lineage">
+                <LineageDrawer
+                  steps={allSteps}
+                  activeStepId={activeStep?.id}
+                  onSelectStep={id => onOpenStepById?.(id)}
                 />
               </aside>
               <div
                 className={`tp-ws-vresizer ${resizingTables ? 'is-dragging' : ''}`}
                 role="separator"
                 aria-orientation="vertical"
-                aria-label="Resize tables drawer"
+                aria-label="Resize query lineage drawer"
                 tabIndex={0}
-                title="Drag to resize tables list. Double-click to reset."
+                title="Drag to resize query lineage sidebar. Double-click to reset."
                 onPointerDown={(e) => {
                   e.preventDefault()
                   setResizingTables(true)
@@ -1006,25 +1335,64 @@ export function SqlPane({
             </>
           )}
           <div className="tp-ws-sql-editor-col">
-            {(workup?.isLocalFileOnly || workup?.isInlineDataOnly) && (
+            {isLocalFileMode && (
               <div className="tp-sql-file-note" role="note">
-                <span>
-                  {workup.isLocalFileOnly
+                <div className="tp-sql-file-note-copy">
+                  <span className="tp-sql-local-badge">
+                    {workup?.isLocalFileOnly ? 'Local file mode' : 'Inline snapshot'}
+                  </span>
+                  <span>
+                    {workup?.isLocalFileOnly
+                      ? (
+                          <>
+                            Running in local DuckDB on
+                            {' '}
+                            <code>{workup.localFileName ?? 'file'}</code>
+                            {' — not live warehouse data.'}
+                          </>
+                        )
+                      : 'Running on inline rows in DuckDB — not live warehouse data.'}
+                  </span>
+                </div>
+                <div className="tp-sql-file-note-actions">
+                  {remoteConnectors.length === 0
                     ? (
                         <>
-                          Loaded from local file
-                          {' '}
-                          <code>{workup.localFileName ?? 'file'}</code>
+                          <button
+                            type="button"
+                            className="tp-mcp-btn"
+                            disabled={detectingWarehouses}
+                            onClick={() => void handleDetectWarehouses()}
+                          >
+                            {detectingWarehouses ? 'Detecting…' : 'Detect warehouses'}
+                          </button>
+                          <button
+                            type="button"
+                            className="tp-mcp-btn tp-mcp-btn-primary"
+                            onClick={() => setConnectMenuOpen(true)}
+                          >
+                            Connect warehouse
+                          </button>
                         </>
                       )
-                    : 'Loaded from inline rows via load_data'}
-                  {' — no upstream warehouse SQL was attached by the agent. Ask your agent to run a self-contained warehouse CTE with full database.schema.table names (or pass '}
-                  <code>sql</code>
-                  {' on load_file / load_data).'}
-                </span>
+                    : (
+                        <button
+                          type="button"
+                          className="tp-mcp-btn"
+                          onClick={() => {
+                            const primary = remoteConnectors[0]
+                            const prompt = `Re-run this analysis live against ${primary.label} using a self-contained CTE with full database.schema.table names instead of the local file.`
+                            void onAskAgent?.(prompt, prompt)
+                          }}
+                        >
+                          {`Re-run live in ${remoteConnectors[0].label}`}
+                        </button>
+                      )}
+                </div>
               </div>
             )}
             <div className="tp-ws-sql-editor" ref={sqlHostRef} />
+            <TransformAccordions items={postSqlTransforms} sqlFontSize={sqlFontSize} notify={notify} />
             {error && <div className="tp-studio-error" role="alert">{error}</div>}
           </div>
         </div>

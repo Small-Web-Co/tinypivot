@@ -229,10 +229,79 @@ export function buildBottomBorder(footerLeft: string, footerRight: string, inner
   return `╰${'─'.repeat(innerWidth + 2)}╯`
 }
 
-export function resolveTerminalPalette(theme?: ChartThemePreset): TerminalPalette | undefined {
+function rgbLuminance([r, g, b]: [number, number, number]): number {
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+}
+
+function liftRgb([r, g, b]: [number, number, number], minLum: number): [number, number, number] {
+  const lum = rgbLuminance([r, g, b])
+  if (lum >= minLum)
+    return [r, g, b]
+  const t = Math.min(0.85, (minLum - lum) / Math.max(0.05, 1 - lum))
+  return [
+    Math.round(r + (245 - r) * t),
+    Math.round(g + (245 - g) * t),
+    Math.round(b + (245 - b) * t),
+  ]
+}
+
+function darkenRgb([r, g, b]: [number, number, number], maxLum: number): [number, number, number] {
+  const lum = rgbLuminance([r, g, b])
+  if (lum <= maxLum)
+    return [r, g, b]
+  const scale = maxLum / Math.max(0.05, lum)
+  return [
+    Math.round(r * scale),
+    Math.round(g * scale),
+    Math.round(b * scale),
+  ]
+}
+
+/** Detects whether the host terminal uses a light background via TINYPIVOT_TERMINAL_BG or COLORFGBG. */
+export function isLightTerminal(env: NodeJS.ProcessEnv = process.env): boolean {
+  const explicit = env.TINYPIVOT_TERMINAL_BG?.trim().toLowerCase()
+  if (explicit === 'light')
+    return true
+  if (explicit === 'dark')
+    return false
+  const fgbg = env.COLORFGBG?.trim()
+  if (fgbg) {
+    const bg = Number(fgbg.split(';').pop())
+    if (Number.isFinite(bg) && (bg === 7 || bg === 15))
+      return true
+  }
+  return false
+}
+
+/** Adapts any theme's terminal RGB palette so text, borders, and bars stay legible on dark OR light terminals. */
+export function adaptPaletteForTerminal(pal: TerminalPalette, light = isLightTerminal()): TerminalPalette {
+  if (light) {
+    return {
+      ...pal,
+      text: darkenRgb(pal.text, 0.16),
+      muted: darkenRgb(pal.muted, 0.42),
+      border: darkenRgb(pal.border, 0.62),
+      accent: darkenRgb(pal.accent, 0.48),
+      accent2: darkenRgb(pal.accent2, 0.48),
+      series: pal.series.map(c => darkenRgb(c, 0.54)),
+    }
+  }
+  return {
+    ...pal,
+    text: liftRgb(pal.text, 0.78),
+    muted: liftRgb(pal.muted, 0.48),
+    border: liftRgb(pal.border, 0.32),
+    accent: liftRgb(pal.accent, 0.42),
+    accent2: liftRgb(pal.accent2, 0.42),
+    series: pal.series.map(c => liftRgb(c, 0.36)),
+  }
+}
+
+export function resolveTerminalPalette(theme?: ChartThemePreset, env: NodeJS.ProcessEnv = process.env): TerminalPalette | undefined {
   if (!theme)
     return undefined
-  return TERMINAL_PALETTES[theme] ?? TERMINAL_PALETTES.code
+  const base = TERMINAL_PALETTES[theme] ?? TERMINAL_PALETTES.code
+  return adaptPaletteForTerminal(base, isLightTerminal(env))
 }
 
 export function wrapInCard(

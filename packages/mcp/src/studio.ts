@@ -2,7 +2,7 @@ import type { ChartConfig, DataGridViewMode, PivotConfig } from '@smallwebco/tin
 import type { ClaimSource } from './claims.js'
 import type { HistoryEntry, RecordInput } from './history.js'
 import type { SqlFormatter } from './sql-format.js'
-import type { DatasetStore, RowFilter, StoredDataset } from './store.js'
+import type { RowFilter, StoredDataset } from './store.js'
 import type { AgentHint, Fingerprint, NoteAttachment, SourceFile, SqlConnectorInfo, StepActor, StepCheck, StepRevision, StudioFile, StudioNote, StudioSnapshot, TraceStep } from './studio-protocol.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -15,7 +15,7 @@ import { extractSqlLineage } from './lineage.js'
 import { DataMemoryStore } from './memory.js'
 import { groupRuns } from './runs.js'
 import { sqlfluffDialectForSql, sqlfluffFormatter } from './sql-format.js'
-import { DEFAULT_SESSION_KEY } from './store.js'
+import { DatasetStore, DEFAULT_SESSION_KEY } from './store.js'
 
 /**
  * The Studio is the local workspace behind TinyPivot: a trace of every data step the agent and
@@ -55,6 +55,18 @@ interface RemoteRunner {
   run: (sql: string) => Promise<Record<string, unknown>[]>
   label: string
   dialect: string
+}
+
+export interface WarehouseConnectRequest {
+  warehouse?: string
+  config?: Record<string, string>
+  save?: boolean
+}
+
+export interface WarehouseConnectResult {
+  connected: Array<{ id: string, label: string, source: string }>
+  connectors: SqlConnectorInfo[]
+  message: string
 }
 
 /** Steps kept in memory and shown in the Studio; the file keeps more. */
@@ -260,6 +272,7 @@ export class Studio {
   private readonly formattedSql = new Map<string, string | null>()
   /** Tools whose SQL runs in a database or warehouse, with how to run it there again. */
   private readonly remoteRuns = new Map<string, RemoteRunner>()
+  private warehouseConnectHandler?: (req: WarehouseConnectRequest) => Promise<Omit<WarehouseConnectResult, 'connectors'>>
 
   /**
    * Which conversation this Studio belongs to. Each server process is one conversation, so its
@@ -291,12 +304,36 @@ export class Studio {
       label: meta?.label ?? fallback.label,
       dialect: meta?.dialect ?? fallback.dialect,
     })
+    this.changed()
+  }
+
+  /** Wires live warehouse discovery/connection so Studio's Connect button activates connectors without restart. */
+  setWarehouseConnectHandler(
+    handler: (req: WarehouseConnectRequest) => Promise<Omit<WarehouseConnectResult, 'connectors'>>,
+  ): void {
+    this.warehouseConnectHandler = handler
+  }
+
+  /** Runs live warehouse auto-detection or explicit connection and refreshes Studio connectors. */
+  async connectWarehouses(req: WarehouseConnectRequest = {}): Promise<WarehouseConnectResult> {
+    if (!this.warehouseConnectHandler) {
+      return {
+        connected: [],
+        connectors: this.connectors(),
+        message: 'Live warehouse discovery is not wired in this Studio instance. Ask your agent to run connect_warehouse or run npx @smallwebco/tinypivot-mcp@latest init.',
+      }
+    }
+    const result = await this.warehouseConnectHandler(req)
+    this.changed()
+    return { ...result, connectors: this.connectors() }
   }
 
   /** Copies registered warehouse connectors onto an isolated/reopened session Studio. */
   copyRerunsFrom(other: Studio): void {
     for (const [tool, entry] of other.remoteRuns.entries())
       this.remoteRuns.set(tool, entry)
+    if (other.warehouseConnectHandler)
+      this.warehouseConnectHandler = other.warehouseConnectHandler
   }
 
   /** Lists active SQL connectors available in Studio (DuckDB + any configured warehouses). */
@@ -386,7 +423,7 @@ export class Studio {
       }
       throw new Error(
         `This SQL queries warehouse table "${remoteFqdns[0]}", which does not exist in local DuckDB, and no warehouse connector is configured in this Studio session. `
-        + 'Configure your warehouse connector (e.g. TINYPIVOT_SNOWFLAKE_CONNECTION=default or TINYPIVOT_SNOWFLAKE_ACCOUNT + TINYPIVOT_SNOWFLAKE_USER) and restart to run warehouse SQL directly from Studio.',
+        + 'Click "+ Connect" in the SQL toolbar (or ask your agent to connect your warehouse) to run live warehouse SQL without restarting.',
       )
     }
 
@@ -441,20 +478,28 @@ export class Studio {
       ? savedSessions
       : [this.history.summarizeSession(this.sessionId, this.steps, pinned), ...savedSessions]
 
-    const originByDataset = new Map<string, { sql: string, tool?: string }>()
+    const originByDataset = new Map<string, { sql: string, tool?: string, transforms?: TraceStep['transforms'] }>()
     const steps = this.steps.map((step) => {
       const ownSql = step.sql ?? (step.file ? fileStepSql(step.file, step.where) : undefined)
-      if (ownSql && step.datasetId)
-        originByDataset.set(step.datasetId, { sql: ownSql, tool: step.tool })
-      const inherited = !ownSql && step.datasetId ? originByDataset.get(step.datasetId) : undefined
-      const editableSql = ownSql ?? inherited?.sql
+      if ((ownSql || step.transforms?.length) && step.datasetId) {
+        const prev = originByDataset.get(step.datasetId)
+        originByDataset.set(step.datasetId, {
+          sql: ownSql ?? prev?.sql ?? '',
+          tool: ownSql ? step.tool : prev?.tool,
+          transforms: step.transforms?.length ? step.transforms : prev?.transforms,
+        })
+      }
+      const inherited = step.datasetId ? originByDataset.get(step.datasetId) : undefined
+      const editableSql = ownSql ?? (inherited?.sql || undefined)
       const sqlTool = ownSql ? step.tool : inherited?.tool
+      const transforms = step.transforms?.length ? step.transforms : inherited?.transforms
       const formattedSql = editableSql ? this.formatted(editableSql, sqlfluffDialectForSql(editableSql, sqlTool)) : undefined
       return {
         ...step,
         editableSql,
         ...(formattedSql ? { formattedSql } : {}),
         ...(sqlTool && sqlTool !== step.tool ? { sqlTool } : {}),
+        ...(transforms?.length ? { transforms } : {}),
       }
     })
 
@@ -635,7 +680,7 @@ export class Studio {
   }
 
   /** Records a step about a dataset, filling in its name, size, columns, fingerprint, view and saved pull. */
-  recordDatasetStep(dataset: StoredDataset, step: Pick<TraceStep, 'actor' | 'tool' | 'why' | 'ask' | 'sql' | 'file' | 'where'>): TraceStep {
+  recordDatasetStep(dataset: StoredDataset, step: Pick<TraceStep, 'actor' | 'tool' | 'why' | 'ask' | 'sql' | 'file' | 'where' | 'transforms'>): TraceStep {
     const source = step.file ? sourceFile(step.file) : undefined
     return this.record({
       ...step,
@@ -775,17 +820,41 @@ export class Studio {
    * Non-mutating lookup of a step's dataset (for rendering historical cells in Notebook view),
    * reopening from history if no longer in memory without switching the active dataset.
    */
+  /**
+   * Reads the dataset behind one trace step WITHOUT mutating the live store's active dataset.
+   * When a step has its own `historyId` that differs from whatever currently occupies `datasetId`
+   * in memory, reads that exact historical snapshot cleanly so exports and step previews never drift.
+   */
   async getStepDataset(stepId: string, sessionKey = DEFAULT_SESSION_KEY): Promise<{ step: TraceStep, dataset: StoredDataset }> {
     const step = this.steps.find(s => s.id === stepId)
     if (!step?.datasetId)
       throw new Error('That step has no data to show.')
-    let dataset = this.store.get(step.datasetId, sessionKey)
-    if (!dataset) {
-      if (!step.historyId)
-        throw new Error('That data is no longer loaded and was not saved to history.')
-      dataset = await this.reopen(step.historyId, { actor: 'user', sessionKey, record: false })
+    const live = this.store.get(step.datasetId, sessionKey)
+    const livePullId = this.pullsByDataset.get(step.datasetId)?.id
+    if (live && (!step.historyId || !livePullId || livePullId === step.historyId))
+      return { step, dataset: live }
+
+    if (step.historyId) {
+      const entry = this.history.get(step.historyId)
+      if (entry) {
+        const rows = this.history.readRows(entry)
+        const isolated = new DatasetStore({ maxRowsPerDataset: Number.POSITIVE_INFINITY })
+        const dataset = isolated.register({
+          name: entry.name ?? step.datasetName ?? step.datasetId,
+          source: entry.source,
+          ingestionMode: 'direct',
+          rows,
+          viewMode: step.viewMode ?? (entry.chartConfig ? 'chart' : entry.pivotConfig ? 'pivot' : 'grid'),
+          chartConfig: step.chartConfig ?? entry.chartConfig,
+          pivotConfig: step.pivotConfig ?? entry.pivotConfig,
+        })
+        return { step, dataset }
+      }
     }
-    return { step, dataset }
+
+    if (live)
+      return { step, dataset: live }
+    throw new Error('That data is no longer loaded and was not saved to history.')
   }
 
   /**

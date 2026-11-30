@@ -1,9 +1,11 @@
 import type { ChartConfig, ChartThemePreset } from '@smallwebco/tinypivot-core'
 import type { StepLineage } from './lineage.js'
-import type { Claim, TraceStep } from './studio-protocol.js'
+import type { Claim } from './studio-protocol.js'
 import type { Studio } from './studio.js'
+import { EXTENDED_THEMES, isExtendedTheme } from '@smallwebco/tinypivot-core'
 import { buildStepLineage } from './lineage.js'
 import { groupRuns } from './runs.js'
+import { compactSqlInLists } from './sql-in-list.js'
 
 /**
  * Builds a single-file, zero-dependency offline HTML notebook report for ONE isolated Studio session.
@@ -187,10 +189,13 @@ function renderClaimBadge(claims?: Claim[]): string {
 
 export async function buildStandaloneHtmlReport(
   studio: Studio,
-  options: { theme?: ChartThemePreset, showBranding?: boolean } = {},
+  options: { theme?: ChartThemePreset, showBranding?: boolean, capturedSvgs?: Record<string, string> } = {},
 ): Promise<string> {
-  const isLight = options.theme === 'paper' || options.theme === 'greenbar' || options.theme === 'onebit'
-  const steps = studio.recentSteps()
+  const extTheme = options.theme && isExtendedTheme(options.theme) ? EXTENDED_THEMES[options.theme] : null
+  const isLight = extTheme
+    ? extTheme.appearance === 'light'
+    : (options.theme === 'paper' || options.theme === 'sand' || options.theme === 'daylight' || options.theme === 'greenbar' || options.theme === 'onebit')
+  const steps = studio.snapshot().steps
   const runs = groupRuns(steps)
   const title = runs.find(r => r.prompt)?.prompt ?? `TinyPivot Session ${studio.sessionId}`
 
@@ -204,7 +209,22 @@ export async function buildStandaloneHtmlReport(
     const anchor = `turn-${i + 1}`
     outlineItems.push(`<li><a href="#${anchor}"><span class="num">#${i + 1}</span><span>${escapeHtml(heading)}</span></a></li>`)
 
-    const outputs = run.steps.filter((s: TraceStep) => s.tool !== 'reply' && s.tool !== 'note' && s.tool !== 'profile' && Boolean(s.datasetId))
+    const rawOutputs = run.steps.filter(s => s.tool !== 'reply' && s.tool !== 'note' && s.tool !== 'profile' && Boolean(s.datasetId))
+    // Keep the final rendered view for each dataset within a turn (mirrors Studio's pane pairing)
+    const outputs: Array<typeof steps[number]> = []
+    for (const step of rawOutputs) {
+      const prev = outputs.at(-1)
+      if (prev && prev.datasetId && prev.datasetId === step.datasetId && (step.tool === 'configure_chart' || step.tool === 'configure_pivot')) {
+        outputs[outputs.length - 1] = {
+          ...step,
+          editableSql: step.editableSql ?? prev.editableSql ?? prev.sql,
+          formattedSql: step.formattedSql ?? prev.formattedSql,
+        }
+      }
+      else {
+        outputs.push(step)
+      }
+    }
     const cellHtmls: string[] = []
     for (const step of outputs) {
       outIndex += 1
@@ -219,7 +239,8 @@ export async function buildStandaloneHtmlReport(
       }
       catch {}
 
-      const lineage = buildStepLineage(step, steps, {
+      const stepSql = step.formattedSql ?? step.editableSql ?? step.sql
+      const lineage = buildStepLineage(stepSql ? { ...step, sql: stepSql } : step, steps, {
         datasetName: step.datasetName,
         rowCount: rows.length || step.rows,
         columnCount: rows[0] ? Object.keys(rows[0]).length : step.columns?.length,
@@ -245,10 +266,13 @@ export async function buildStandaloneHtmlReport(
         catch {}
       }
 
-      const sqlHtml = step.sql
-        ? `<details class="sql-details"><summary>SQL${step.editedAt ? ' (edited)' : ''}</summary><pre><code>${escapeHtml(step.sql)}</code></pre></details>`
+      const sqlHtml = stepSql
+        ? `<details class="sql-details"><summary>SQL${step.editedAt ? ' (edited)' : ''}</summary><pre><code>${escapeHtml(compactSqlInLists(stepSql))}</code></pre></details>`
         : ''
-      const svg = renderSvgChart(rows, chartCfg)
+      const capturedSvg = options.capturedSvgs?.[step.id]
+      const svg = capturedSvg && /^<svg[\s>]/i.test(capturedSvg.trim())
+        ? capturedSvg
+        : renderSvgChart(rows, chartCfg)
       const table = renderDataTable(rows, `tbl-${outIndex}`, `Aggregated / Output Data Frame (${rows.length.toLocaleString('en-US')} rows × ${rows[0] ? Object.keys(rows[0]).length : 0} cols)`)
       cellHtmls.push(`<article class="cell">
         <header class="cell-head">
@@ -282,9 +306,11 @@ export async function buildStandaloneHtmlReport(
     </section>`)
   }
 
-  const palette = isLight
-    ? '--bg:#f4f0e6;--panel:#ece7dc;--text:#111111;--muted:#4a463f;--border:rgba(17,17,17,0.16);--accent:#e8502a;--ok:#0f7a4f;--warn:#b45309;'
-    : '--bg:#0b101b;--panel:#111827;--text:#e2e8f0;--muted:#94a3b8;--border:rgba(148,163,184,0.2);--accent:#38bdf8;--ok:#34d399;--warn:#f59e0b;'
+  const palette = extTheme
+    ? `--bg:${extTheme.bg};--panel:${extTheme.surface2};--text:${extTheme.fg};--muted:${extTheme.muted};--border:${extTheme.border};--accent:${extTheme.accent};--ok:${extTheme.colors[1]};--warn:${extTheme.colors[3]};`
+    : isLight
+      ? '--bg:#f4f0e6;--panel:#ece7dc;--text:#111111;--muted:#4a463f;--border:rgba(17,17,17,0.16);--accent:#e8502a;--ok:#0f7a4f;--warn:#b45309;'
+      : '--bg:#0b101b;--panel:#111827;--text:#e2e8f0;--muted:#94a3b8;--border:rgba(148,163,184,0.2);--accent:#38bdf8;--ok:#34d399;--warn:#f59e0b;'
 
   return `<!doctype html>
 <html lang="en">

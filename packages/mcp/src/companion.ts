@@ -5,6 +5,7 @@ import fsSync, { unwatchFile, watchFile } from 'node:fs'
 import fs from 'node:fs/promises'
 import http from 'node:http'
 import path from 'node:path'
+import { CHART_THEME_IDS } from '@smallwebco/tinypivot-core'
 import { buildStandaloneHtmlReport } from './export-html.js'
 import { normalizeEmailInput, subscribeForUpdates } from './init.js'
 import { isMcpLicenseKey, isValidDemoToken } from './license.js'
@@ -434,6 +435,53 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       // null: no SQLFluff on this machine, and the Studio formats in the browser.
       return sendJson(res, 200, { sql: await target.formatSql(sql, dialect) })
     }
+    if (pathname === '/api/studio/connect') {
+      const warehouse = typeof body.warehouse === 'string' && body.warehouse.trim() ? body.warehouse.trim() : undefined
+      const rawConfig = body.config && typeof body.config === 'object' && !Array.isArray(body.config)
+        ? Object.fromEntries(
+            Object.entries(body.config as Record<string, unknown>)
+              .filter(([, v]) => typeof v === 'string' && v.trim().length > 0)
+              .map(([k, v]) => [k, String(v).trim()]),
+          )
+        : undefined
+      const save = typeof body.save === 'boolean' ? body.save : undefined
+      try {
+        const result = await studio.connectWarehouses({ warehouse, config: rawConfig, save })
+        if (target !== studio)
+          target.copyRerunsFrom(studio)
+        sendSessionUpdate(target)
+        return sendJson(res, 200, { ...result, connectors: target.connectors() })
+      }
+      catch (error) {
+        return sendJson(res, 400, { error: errorMessage(error) })
+      }
+    }
+    if (pathname === '/api/studio/export-html') {
+      const isPro = isProCompanion(options)
+      const requestedTheme = typeof body.theme === 'string' && CHART_THEME_IDS.includes(body.theme as ChartThemePreset)
+        ? body.theme as ChartThemePreset
+        : undefined
+      const theme = isPro ? (requestedTheme ?? target.store.getVisualTheme()) : 'code'
+      const rawSvgs = body.capturedSvgs && typeof body.capturedSvgs === 'object' && !Array.isArray(body.capturedSvgs)
+        ? Object.fromEntries(
+            Object.entries(body.capturedSvgs as Record<string, unknown>)
+              .filter(([, v]) => typeof v === 'string' && v.length <= 1_500_000)
+              .map(([k, v]) => [k, String(v)]),
+          )
+        : undefined
+      const html = await buildStandaloneHtmlReport(target, {
+        theme,
+        showBranding: !hasFeature(isPro, 'white_label_export'),
+        capturedSvgs: rawSvgs,
+      })
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store, max-age=0',
+        'Content-Disposition': `attachment; filename="tinypivot-${target.sessionId}.html"`,
+      })
+      res.end(html)
+      return
+    }
     if (pathname === '/api/studio/note') {
       // Never allow sending messages into a live agent from a different/archived session.
       if (!liveSessionId || target.sessionId !== liveSessionId)
@@ -605,10 +653,14 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       if (!target)
         return sendJson(res, 404, { error: 'Studio session not found.' })
       const isPro = isProCompanion(options)
-      const theme = isPro ? target.store.getVisualTheme() : 'code'
+      const reqTheme = urlObj.searchParams.get('theme') ?? undefined
+      const theme = isPro
+        ? (reqTheme && CHART_THEME_IDS.includes(reqTheme as ChartThemePreset) ? reqTheme as ChartThemePreset : target.store.getVisualTheme())
+        : 'code'
       const html = await buildStandaloneHtmlReport(target, { theme, showBranding: !hasFeature(isPro, 'white_label_export') })
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store, max-age=0',
         'Content-Disposition': `attachment; filename="tinypivot-${target.sessionId}.html"`,
       })
       res.end(html)

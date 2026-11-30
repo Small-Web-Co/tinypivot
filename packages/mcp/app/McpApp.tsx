@@ -5,6 +5,9 @@ import type { WorkbenchTable } from './SqlPane'
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps'
 import {
   CHART_THEME_PRESETS,
+  EXTENDED_THEMES,
+  getExtendedThemeCssVars,
+  isExtendedTheme,
   isUnifiedTheme,
 } from '@smallwebco/tinypivot-core'
 import { DataGrid, enableDemoMode, setLicenseKey } from '@smallwebco/tinypivot-react'
@@ -141,7 +144,14 @@ const VISUAL_THEMES = (Object.entries(CHART_THEME_PRESETS) as Array<[ChartThemeP
     label: meta.label,
     description: meta.description,
     swatches: [meta.colors[0], meta.colors[1]] as [string, string],
+    group: isExtendedTheme(id) ? (EXTENDED_THEMES[id].appearance === 'light' ? 'light' as const : 'dark' as const) : 'classic' as const,
   }))
+
+const THEME_GROUPS: Array<{ id: 'classic' | 'light' | 'dark', label: string }> = [
+  { id: 'classic', label: 'Classic' },
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' },
+]
 
 /** The saved theme the Studio server put in the page, so the first paint is already in it. */
 function readServedTheme(): ChartThemePreset {
@@ -947,13 +957,52 @@ export function McpApp() {
     }
   }, [showToast])
 
-  const handleExportHtml = useCallback((sessionId: string) => {
-    const a = document.createElement('a')
-    a.href = `/api/studio/export-html?sessionId=${encodeURIComponent(sessionId)}`
-    a.download = `tinypivot-${sessionId}.html`
-    a.click()
-    showToast('Exported interactive HTML notebook')
-  }, [showToast])
+  const handleExportHtml = useCallback(async (sessionId: string) => {
+    const targetSession = sessionId || activeSessionId || studio?.sessionId
+    if (!targetSession)
+      return
+    const capturedSvgs: Record<string, string> = {}
+    const activeStepId = activeOutput?.step.id
+    if (activeStepId && targetSession === studio?.sessionId) {
+      const svg = document.querySelector<SVGSVGElement>('.tp-ws-pane-visual .vpg-d3-host svg, .tp-ws-pane-visual .apexcharts-svg')
+      if (svg) {
+        const clone = svg.cloneNode(true) as SVGSVGElement
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+        const rect = svg.getBoundingClientRect()
+        if (!clone.getAttribute('viewBox') && rect.width > 0 && rect.height > 0)
+          clone.setAttribute('viewBox', `0 0 ${Math.round(rect.width)} ${Math.round(rect.height)}`)
+        capturedSvgs[activeStepId] = new XMLSerializer().serializeToString(clone)
+      }
+    }
+    try {
+      const res = await fetch('/api/studio/export-html', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-TinyPivot-Studio': '1',
+        },
+        body: JSON.stringify({
+          sessionId: targetSession,
+          theme: visualTheme,
+          capturedSvgs,
+        }),
+      })
+      if (!res.ok)
+        throw new Error(`Export failed (${res.status})`)
+      const html = await res.text()
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `tinypivot-${targetSession}.html`
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 5000)
+      showToast('Exported interactive HTML notebook')
+    }
+    catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not export HTML notebook')
+    }
+  }, [activeOutput?.step.id, activeSessionId, showToast, studio?.sessionId, visualTheme])
 
   const activeTableSql = workbenchTables.find(t => t.id === datasetId)?.sql
   const activeSqlFormattedByFluff = !sqlOverride && Boolean(activeOutput?.formattedSql)
@@ -989,6 +1038,29 @@ export function McpApp() {
     openStepInWorkspace(step)
   }, [openStepInWorkspace, workspace])
 
+  const isLiveStudioSession = Boolean(studio?.agent.live && studio.sessionId && studio.sessionId === studio.liveSessionId)
+  const handleAskAgent = useCallback(async (text: string, fallbackCopy?: string) => {
+    if (isLiveStudioSession) {
+      try {
+        await postToStudio('/api/studio/note', { text, stepId: activeSqlFromStepId })
+        showToast(`Sent to ${studio?.agent.name ?? 'agent'}`)
+        return
+      }
+      catch (err) {
+        showToast(err instanceof Error ? err.message : String(err))
+        return
+      }
+    }
+    const copyText = fallbackCopy ?? text
+    try {
+      await navigator.clipboard.writeText(copyText)
+      showToast(`Copied: ${copyText}`)
+    }
+    catch {
+      showToast(copyText)
+    }
+  }, [activeSqlFromStepId, isLiveStudioSession, showToast, studio?.agent.name])
+
   /** Sends the selected row or slice, with the user's comment, into the host's chat (desktop and IDE hosts). */
   const handleSendToChat = useCallback(async () => {
     const app = appRef.current
@@ -1011,13 +1083,19 @@ export function McpApp() {
     }
   }, [askComment, canMessageHost, canUpdateContext, selectedContext, showToast])
 
+  const extendedSurface = isExtendedTheme(visualTheme) ? EXTENDED_THEMES[visualTheme].appearance : null
+  const effectiveSurface = extendedSurface ?? (gridTheme === 'dark' ? 'dark' : 'light')
   const shellClass = [
     'tp-mcp-shell',
     `tp-theme-${visualTheme}`,
-    (userSurfaceOverride || transportMode === 'companion') ? `tp-surface-${gridTheme === 'dark' ? 'dark' : 'light'}` : '',
+    (extendedSurface || userSurfaceOverride || transportMode === 'companion') ? `tp-surface-${effectiveSurface}` : '',
     !studio && !customizeOpen ? 'tp-mcp-focus' : '',
     !studio ? `tp-mcp-view-${viewMode}` : 'tp-mcp-studio-mode',
   ].filter(Boolean).join(' ')
+  const shellStyle: React.CSSProperties = {
+    ...(isExtendedTheme(visualTheme) ? getExtendedThemeCssVars(visualTheme) : {}),
+    height: inlineHeight ? `${inlineHeight}px` : '100vh',
+  }
 
   const handleDismissUpdates = useCallback(() => {
     updatesDismissedRef.current = true
@@ -1043,7 +1121,7 @@ export function McpApp() {
   return (
     <div
       className={shellClass}
-      style={inlineHeight ? { height: `${inlineHeight}px` } : { height: '100vh' }}
+      style={shellStyle}
     >
       <header className="tp-mcp-bar">
         <div className="tp-mcp-bar-left">
@@ -1184,7 +1262,7 @@ export function McpApp() {
               title={tier === 'free'
                 ? 'Export this isolated session as a standalone offline HTML notebook (Pro removes footer & unlocks styled .xlsx)'
                 : 'Export this isolated session as a standalone white-label offline HTML notebook'}
-              onClick={() => handleExportHtml(studio.sessionId)}
+              onClick={() => void handleExportHtml(activeSessionId ?? studio.sessionId)}
             >
               Export .html
             </button>
@@ -1324,36 +1402,41 @@ export function McpApp() {
                 </button>
 
                 {themeMenuOpen && (
-                  <div className="tp-mcp-theme-popover" role="menu" aria-label="Visual theme">
-                    {VISUAL_THEMES.map((t) => {
-                      const isActive = visualTheme === t.id
-                      const isLocked = tier === 'free' && t.id !== 'code'
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={isActive}
-                          className={`tp-mcp-theme-option ${isActive ? 'active' : ''} ${isLocked ? 'locked' : ''}`}
-                          onClick={() => {
-                            void handleVisualThemeChange(t.id)
-                            setThemeMenuOpen(false)
-                          }}
-                        >
-                          <span className="tp-mcp-theme-dots" aria-hidden="true">
-                            <span className="tp-mcp-theme-dot" style={{ backgroundColor: t.swatches[0] }} />
-                            <span className="tp-mcp-theme-dot" style={{ backgroundColor: t.swatches[1] }} />
-                          </span>
-                          <span className="tp-mcp-theme-opt-text">
-                            <span className="tp-mcp-theme-opt-label">
-                              {t.label}
-                              {isLocked && <span className="tp-mcp-pro-badge">PRO</span>}
-                            </span>
-                            <span className="tp-mcp-theme-opt-desc">{t.description}</span>
-                          </span>
-                        </button>
-                      )
-                    })}
+                  <div className="tp-mcp-theme-popover tp-mcp-theme-popover-scroll" role="menu" aria-label="Visual theme">
+                    {THEME_GROUPS.map(group => (
+                      <div key={group.id} className="tp-mcp-theme-group">
+                        <div className="tp-mcp-theme-group-head">{group.label}</div>
+                        {VISUAL_THEMES.filter(t => t.group === group.id).map((t) => {
+                          const isActive = visualTheme === t.id
+                          const isLocked = tier === 'free' && t.id !== 'code'
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={isActive}
+                              className={`tp-mcp-theme-option ${isActive ? 'active' : ''} ${isLocked ? 'locked' : ''}`}
+                              onClick={() => {
+                                void handleVisualThemeChange(t.id)
+                                setThemeMenuOpen(false)
+                              }}
+                            >
+                              <span className="tp-mcp-theme-dots" aria-hidden="true">
+                                <span className="tp-mcp-theme-dot" style={{ backgroundColor: t.swatches[0] }} />
+                                <span className="tp-mcp-theme-dot" style={{ backgroundColor: t.swatches[1] }} />
+                              </span>
+                              <span className="tp-mcp-theme-opt-text">
+                                <span className="tp-mcp-theme-opt-label">
+                                  {t.label}
+                                  {isLocked && <span className="tp-mcp-pro-badge">PRO</span>}
+                                </span>
+                                <span className="tp-mcp-theme-opt-desc">{t.description}</span>
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ))}
                     <div className="tp-mcp-theme-sep" />
                     <button
                       type="button"
@@ -1550,7 +1633,7 @@ export function McpApp() {
               onDrillThrough={handleDrillThrough}
               onOpenInIde={handleOpenStepInIde}
               onTogglePinSession={(sid, pinned) => void handleTogglePinSession(sid, pinned)}
-              onExportHtml={handleExportHtml}
+              onExportHtml={sid => void handleExportHtml(sid)}
               notify={message => showToast(message)}
             />
           )
@@ -1605,8 +1688,6 @@ export function McpApp() {
                         onToggleCollapse={workspace.toggleCollapse}
                         onSetOpen={workspace.setOpen}
                         onDockPane={workspace.dock}
-                        onStepRow={workspace.stepRow}
-                        onToggleSplit={workspace.toggleSplit}
                         onResizeRows={workspace.resizeRows}
                         onResizeCols={workspace.resizeCols}
                         onResizeTablesWidth={workspace.setTablesWidth}
@@ -1626,6 +1707,9 @@ export function McpApp() {
                         activeStep={activeOutput?.step}
                         allSteps={studio.steps}
                         connectors={studio.connectors}
+                        agentLive={isLiveStudioSession}
+                        agentName={studio.agent.name}
+                        onAskAgent={handleAskAgent}
                         onOpenStepById={(stepId) => {
                           const target = studio.steps.find(s => s.id === stepId)
                           if (target)
@@ -1672,7 +1756,7 @@ export function McpApp() {
                         <DataGrid
                           data={rows}
                           loading={loading}
-                          theme={isUnifiedTheme(visualTheme) ? visualTheme : gridTheme}
+                          theme={isExtendedTheme(visualTheme) ? EXTENDED_THEMES[visualTheme].appearance : isUnifiedTheme(visualTheme) ? visualTheme : gridTheme}
                           chartTheme={visualTheme}
                           fontSize="sm"
                           rowHeight={28}

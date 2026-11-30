@@ -12,6 +12,7 @@ export const PI_ENTRY_EXTRAS = {
     load_file: 'direct',
     load_data: 'direct',
     query: 'direct',
+    connect_warehouse: 'direct',
     query_snowflake: 'direct',
     query_bigquery: 'direct',
     query_databricks: 'direct',
@@ -234,8 +235,61 @@ function colorizeCardLine(line: string, pal: Palette): string {
   return \`\${edge}\${styledInner}\${edge}\`;
 }
 
+function rgbLum([r, g, b]: RGB): number {
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
+function liftRgb([r, g, b]: RGB, minLum: number): RGB {
+  const lum = rgbLum([r, g, b]);
+  if (lum >= minLum) return [r, g, b];
+  const t = Math.min(0.85, (minLum - lum) / Math.max(0.05, 1 - lum));
+  return [Math.round(r + (245 - r) * t), Math.round(g + (245 - g) * t), Math.round(b + (245 - b) * t)];
+}
+
+function darkenRgb([r, g, b]: RGB, maxLum: number): RGB {
+  const lum = rgbLum([r, g, b]);
+  if (lum <= maxLum) return [r, g, b];
+  const s = maxLum / Math.max(0.05, lum);
+  return [Math.round(r * s), Math.round(g * s), Math.round(b * s)];
+}
+
+function isLightTerminalBg(): boolean {
+  const explicit = process.env.TINYPIVOT_TERMINAL_BG?.trim().toLowerCase();
+  if (explicit === "light") return true;
+  if (explicit === "dark") return false;
+  const fgbg = process.env.COLORFGBG?.trim();
+  if (fgbg) {
+    const bg = Number(fgbg.split(";").pop());
+    if (Number.isFinite(bg) && (bg === 7 || bg === 15)) return true;
+  }
+  return false;
+}
+
+function adaptPalette(pal: Palette): Palette {
+  if (isLightTerminalBg()) {
+    return {
+      ...pal,
+      text: darkenRgb(pal.text, 0.16),
+      muted: darkenRgb(pal.muted, 0.42),
+      border: darkenRgb(pal.border, 0.62),
+      accent: darkenRgb(pal.accent, 0.48),
+      accent2: darkenRgb(pal.accent2, 0.48),
+      series: pal.series.map(c => darkenRgb(c, 0.54)),
+    };
+  }
+  return {
+    ...pal,
+    text: liftRgb(pal.text, 0.78),
+    muted: liftRgb(pal.muted, 0.48),
+    border: liftRgb(pal.border, 0.32),
+    accent: liftRgb(pal.accent, 0.42),
+    accent2: liftRgb(pal.accent2, 0.42),
+    series: pal.series.map(c => liftRgb(c, 0.36)),
+  };
+}
+
 function renderColoredCard(rawCard: string, themeId: string): string[] {
-  const pal = PALETTES[themeId] ?? PALETTES.code;
+  const pal = adaptPalette(PALETTES[themeId] ?? PALETTES.code);
   return rawCard.split("\\n").map(line => colorizeCardLine(line, pal));
 }
 

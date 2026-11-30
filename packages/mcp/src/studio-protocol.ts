@@ -55,8 +55,17 @@ export interface TraceStep {
   fingerprint?: Fingerprint
   /** For a load from a file: the file as it was then, so the Studio can tell whether it changed. */
   source?: SourceFile
+  /** Post-SQL data transforms (Python/TypeScript scripts, forecasts, statistical analyses) shown below SQL. */
+  transforms?: TransformStep[]
   /** For an answer: each number it quotes and whether the data backs it. */
   claims?: Claim[]
+}
+
+export interface TransformStep {
+  label: string
+  language?: string
+  summary?: string
+  code?: string
 }
 
 export interface Fingerprint {

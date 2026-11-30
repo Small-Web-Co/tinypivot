@@ -390,4 +390,58 @@ describe('studio SQL connector routing (Save & Run against connected warehouses)
       .rejects
       .toThrow(/DA_US_PHARMA_GTN_PROD\.GTN_PROD_MA_SBOX\.E2EGTN_DUPIXENT_FACT_RX_CLAIMS.*no warehouse connector is configured/i)
   })
+
+  it('keeps getStepDataset read-only (never mutating active store) and honors extended theme + captured SVG in HTML export', async () => {
+    const store = new DatasetStore()
+    const historyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-export-'))
+    const studio = new Studio(store, { history: new HistoryStore(historyDir) })
+    try {
+      const ds1 = store.register({ id: 'sales', name: 'Old Pull', source: 'sql', rows: [{ region: 'West', rev: 100 }] })
+      studio.remember(ds1, { kind: 'query', source: 'SELECT region, rev FROM old_t' })
+      const step1 = studio.recordDatasetStep(ds1, { actor: 'agent', tool: 'query', sql: 'SELECT region, rev FROM old_t' })
+
+      const ds2 = store.register({ id: 'sales', name: 'New Pull', source: 'sql', rows: [{ region: 'East', rev: 999 }] })
+      studio.remember(ds2, { kind: 'query', source: 'SELECT region, rev FROM new_t' })
+      const step2 = studio.recordDatasetStep(ds2, {
+        actor: 'agent',
+        tool: 'query',
+        sql: 'SELECT region, rev FROM new_t',
+        transforms: [{ label: 'Python forecast', language: 'python', summary: 'TimesFM 4Q forecast', code: 'import pandas as pd\n# forecast' }],
+      })
+
+      // Reading step1 returns its exact old snapshot without mutating live store (which stays on ds2)
+      const got1 = await studio.getStepDataset(step1.id)
+      expect(got1.dataset.rows).toEqual([{ region: 'West', rev: 100 }])
+      expect(store.get('sales')?.rows).toEqual([{ region: 'East', rev: 999 }])
+
+      // Transform metadata propagates cleanly on Studio snapshot
+      const snap = studio.snapshot()
+      expect(snap.steps.find(s => s.id === step2.id)?.transforms?.[0]).toMatchObject({ label: 'Python forecast', language: 'python' })
+
+      // POST /api/studio/export-html embeds captured SVG, honors extended theme, and sends Cache-Control: no-store
+      const handle = await startCompanionServer({ store, studio, loadHtml: async () => '' })
+      try {
+        const res = await fetch(`${handle.url}/api/studio/export-html`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', [STUDIO_HEADER]: '1' },
+          body: JSON.stringify({
+            sessionId: studio.sessionId,
+            theme: 'alpine-milk',
+            capturedSvgs: { [step2.id]: '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>' },
+          }),
+        })
+        expect(res.status).toBe(200)
+        expect(res.headers.get('cache-control')).toContain('no-store')
+        const html = await res.text()
+        expect(html).toContain('<svg viewBox="0 0 10 10">')
+        expect(html).toContain('999')
+      }
+      finally {
+        await handle.close()
+      }
+    }
+    finally {
+      fs.rmSync(historyDir, { recursive: true, force: true })
+    }
+  })
 })

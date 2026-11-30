@@ -3471,14 +3471,19 @@
   font-weight: 700;
 }
 
-/* Exhibit frame: kicker, action title, dek and key above; source and notes below. */
+/* Exhibit frame: kicker pill, action title, dek and key above; source and notes below. */
 .vpg-d3-kicker {
-  margin: 0 0 0.25rem;
-  font-family: ui-monospace, SFMono-Regular, 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
-  font-size: 0.625rem;
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin: 0 0 0.35rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  font-size: 0.6875rem;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  line-height: 1.35;
 }
 
 .vpg-d3-key {

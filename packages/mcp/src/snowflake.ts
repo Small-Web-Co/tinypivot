@@ -4,7 +4,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { formatBytes } from './bigquery.js'
-import { expandHome, readDbtSnowflakeProfiles, readSnowflakeConnections } from './config-files.js'
+import { expandHome, readDbtSnowflakeProfiles, readSnowflakeConnections, readSnowsqlConnections } from './config-files.js'
 import { toPlainValue } from './duckdb.js'
 import { loadRuntimePackage, runtimePackageDir } from './runtime-package.js'
 import { listFromEnv, plainName, QueryRefused, readOnlyStatementError, sessionSurvives } from './warehouse.js'
@@ -26,8 +26,8 @@ export const SNOWFLAKE_RUNTIME: RuntimePackage = {
 
 const GB = 1_000_000_000
 const DEFAULT_MAX_GB = 50
-const DEFAULT_MAX_ROWS = 5000
-const STATEMENT_TIMEOUT_S = 60
+const DEFAULT_MAX_ROWS = 50_000
+const DEFAULT_TIMEOUT_S = 180
 const CONNECT_TIMEOUT_MS = 15_000
 const MAX_LISTED_TABLES = 200
 const QUERY_TAG = 'tinypivot'
@@ -49,8 +49,11 @@ export interface SnowflakeConfig {
   schema?: string
   /** `db`, `db.schema` or `db.schema.table` entries; empty means whatever the role can read. */
   allowed?: string[]
+  /** Maximum planned bytes to scan (0 = unlimited). */
   maxBytes: number
   maxRows: number
+  /** Statement timeout in seconds (default 180). */
+  timeoutS?: number
 }
 
 /** A PEM key from an env var (with literal \n sequences) or a file, decrypted to PKCS8 when it has a passphrase. */
@@ -120,12 +123,33 @@ export function snowflakeConnectionSettings(env: NodeJS.ProcessEnv = process.env
     return settings
   }
 
+  const wantedSnowsql = env.TINYPIVOT_SNOWFLAKE_SNOWSQL_CONNECTION?.trim()
+  if (wantedSnowsql) {
+    const snowsqlConns = readSnowsqlConnections(env, home)
+    const match = wantedSnowsql === 'default' ? snowsqlConns[0] : snowsqlConns.find(c => c.name === wantedSnowsql)
+    if (!match) {
+      console.error(`[tinypivot-mcp] SnowSQL connection "${wantedSnowsql}" was not found in ~/.snowsql/config; query_snowflake is off.`)
+      return {}
+    }
+    const settings: Record<string, string> = {}
+    for (const [key, value] of Object.entries(match.settings)) {
+      const target = CONNECTION_KEYS[key.toLowerCase()]
+      if (target && value)
+        settings[`TINYPIVOT_SNOWFLAKE_${target}`] = target === 'PRIVATE_KEY_PATH' ? expandHome(value, home) : value
+    }
+    return settings
+  }
+
   // Fallback to standard unprefixed SNOWFLAKE_* env vars when present.
-  if (env.SNOWFLAKE_ACCOUNT?.trim() && env.SNOWFLAKE_USER?.trim()) {
-    const mapped: Record<string, string> = {}
+  const stdAccount = env.SNOWFLAKE_ACCOUNT?.trim()
+    || env.SNOWFLAKE_HOST?.trim()?.replace(/^https?:\/\//i, '').replace(/\.snowflakecomputing\.com.*$/i, '')
+  const stdUser = env.SNOWFLAKE_USER?.trim() || env.SNOWFLAKE_USERNAME?.trim()
+  if (stdAccount && stdUser) {
+    const mapped: Record<string, string> = {
+      TINYPIVOT_SNOWFLAKE_ACCOUNT: stdAccount,
+      TINYPIVOT_SNOWFLAKE_USER: stdUser,
+    }
     const pairs: Array<[string, string]> = [
-      ['SNOWFLAKE_ACCOUNT', 'TINYPIVOT_SNOWFLAKE_ACCOUNT'],
-      ['SNOWFLAKE_USER', 'TINYPIVOT_SNOWFLAKE_USER'],
       ['SNOWFLAKE_PASSWORD', 'TINYPIVOT_SNOWFLAKE_PASSWORD'],
       ['SNOWFLAKE_TOKEN', 'TINYPIVOT_SNOWFLAKE_TOKEN'],
       ['SNOWFLAKE_AUTHENTICATOR', 'TINYPIVOT_SNOWFLAKE_AUTHENTICATOR'],
@@ -155,7 +179,15 @@ export function snowflakeConfigFromEnv(processEnv: NodeJS.ProcessEnv = process.e
   const username = env.TINYPIVOT_SNOWFLAKE_USER?.trim()
   if (!account || !username)
     return undefined
-  const maxGb = Number(env.TINYPIVOT_SNOWFLAKE_MAX_GB)
+  const rawMaxGb = env.TINYPIVOT_SNOWFLAKE_MAX_GB?.trim()
+  const parsedMaxGb = rawMaxGb === undefined || rawMaxGb === '' ? Number.NaN : Number(rawMaxGb)
+  const maxBytes = Number.isFinite(parsedMaxGb) && parsedMaxGb >= 0
+    ? parsedMaxGb * GB
+    : DEFAULT_MAX_GB * GB
+  const parsedMaxRows = Number(env.TINYPIVOT_SNOWFLAKE_MAX_ROWS)
+  const maxRows = Number.isFinite(parsedMaxRows) && parsedMaxRows > 0 ? Math.floor(parsedMaxRows) : DEFAULT_MAX_ROWS
+  const parsedTimeoutS = Number(env.TINYPIVOT_SNOWFLAKE_TIMEOUT_S)
+  const timeoutS = Number.isFinite(parsedTimeoutS) && parsedTimeoutS > 0 ? Math.floor(parsedTimeoutS) : DEFAULT_TIMEOUT_S
   return {
     account,
     username,
@@ -165,8 +197,9 @@ export function snowflakeConfigFromEnv(processEnv: NodeJS.ProcessEnv = process.e
     database: env.TINYPIVOT_SNOWFLAKE_DATABASE?.trim() || undefined,
     schema: env.TINYPIVOT_SNOWFLAKE_SCHEMA?.trim() || undefined,
     allowed: listFromEnv(env.TINYPIVOT_SNOWFLAKE_ALLOWED),
-    maxBytes: (Number.isFinite(maxGb) && maxGb > 0 ? maxGb : DEFAULT_MAX_GB) * GB,
-    maxRows: DEFAULT_MAX_ROWS,
+    maxBytes,
+    maxRows,
+    timeoutS,
   }
 }
 
@@ -241,8 +274,8 @@ export function checkPlan(stats: PlanStats, config: Pick<SnowflakeConfig, 'allow
   const blocked = stats.tables.find(t => !isAllowedObject(t, config.allowed))
   if (blocked)
     throw new QueryRefused(`Table \`${blocked}\` is not in TINYPIVOT_SNOWFLAKE_ALLOWED.`)
-  if (stats.bytes > config.maxBytes)
-    throw new QueryRefused(`This query may scan ${formatBytes(stats.bytes)}, over the ${formatBytes(config.maxBytes)} limit (TINYPIVOT_SNOWFLAKE_MAX_GB). Filter on a clustered or date column, or select fewer columns.`)
+  if (config.maxBytes > 0 && stats.bytes > config.maxBytes)
+    throw new QueryRefused(`This query may scan ${formatBytes(stats.bytes)}, over the ${formatBytes(config.maxBytes)} limit (TINYPIVOT_SNOWFLAKE_MAX_GB; set 0 to disable). Filter on a clustered or date column, or select fewer columns.`)
 }
 
 /* The official driver, wrapped as a SnowflakeSessionLike. */
@@ -333,7 +366,7 @@ const officialSession: SnowflakeSessionFactory = async (config) => {
   const timeoutMs = config.auth.kind === 'browser' ? 120_000 : CONNECT_TIMEOUT_MS
   try {
     await withTimeout(connected, timeoutMs, `Could not connect to Snowflake within ${timeoutMs / 1000}s.`)
-    await execute(connection, `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = ${STATEMENT_TIMEOUT_S}`)
+    await execute(connection, `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = ${config.timeoutS ?? DEFAULT_TIMEOUT_S}`)
   }
   catch (error) {
     connection.destroy(() => {})

@@ -10,7 +10,7 @@ import type { AnalyzeMethod } from './analyze.js'
 import type { TerminalFormatOptions } from './card.js'
 import type { AgentExtension } from './init.js'
 import type { StoredDataset } from './store.js'
-import type { AgentHint } from './studio-protocol.js'
+import type { AgentHint, TransformStep } from './studio-protocol.js'
 import type { TelemetryErrorCode } from './telemetry.js'
 import type { WarehouseConnector } from './warehouse.js'
 import fsSync from 'node:fs'
@@ -27,6 +27,7 @@ import { auditQueryResult, formatAuditWarnings, formatProGuardTeaser, formatSqlR
 import { bigQueryConfigFromEnv, bigQueryConnector } from './bigquery.js'
 import { CHANNEL_NOTIFICATION, claudeChannelEnabled } from './claude-channel.js'
 import { clickHouseConfigFromEnv, clickHouseConnector } from './clickhouse.js'
+import { readSavedConnections, writeSavedConnection } from './config-files.js'
 import { databricksConfigFromEnv, databricksConnector } from './databricks.js'
 import { QueryRejected, withinBudget } from './duckdb.js'
 import { parseScannedBytes } from './gain.js'
@@ -83,7 +84,7 @@ export function buildInstructions({
     : ''
   return [
     'Use TinyPivot for any ranking, breakdown, comparison, trend, map, chart, or pivot instead of Markdown tables/SVG/matplotlib; pass chartConfig/pivotConfig in one call.',
-    `Use 1 CTE via query/query_* with db.schema.table (no LIMIT); load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) take workup sql; history reopens pulls.`,
+    `Use 1 CTE via query/query_* with db.schema.table (no LIMIT); load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) take sql + post-SQL transform script; connect_warehouse connects live.`,
     'D3: choropleth, geoSpike, geoBubble, bullet, waterfall, lollipop, marimekko, sankey, streamgraph, boxplot, bump, calendar, network, radialBar, radialArea, treemap, sunburst, slope, custom (layers/code); facetField splits any chart.',
     'Totals exact. Pre-compute numerator / denominator shares (1 row/pt); never sum % or use percentOfTotal within-period.',
     'keepExisting: true only to compare; clear_datasets resets. Pass why + ask on loads/queries.',
@@ -126,8 +127,13 @@ const CHART_AGG_VALUES = ['sum', 'avg', 'count', 'min', 'max'] as const
 
 const VIEW_MODE_VALUES = ['grid', 'pivot', 'chart'] as const
 type ViewMode = typeof VIEW_MODE_VALUES[number]
-// z.enum needs a non-empty tuple; the ids come from the shared theme list in core.
-const VISUAL_THEME_VALUES = CHART_THEME_IDS as [ChartThemePreset, ...ChartThemePreset[]]
+const VALID_THEME_SET = new Set<string>(CHART_THEME_IDS)
+/** Validated via superRefine so adding extended themes costs zero extra tokens in MCP tool schemas. */
+const visualThemeSchema = z.string().superRefine((value, ctx) => {
+  if (!VALID_THEME_SET.has(value))
+    ctx.addIssue({ code: 'custom', message: `Unknown visual theme "${value}". Use one of: ${CHART_THEME_IDS.join(', ')}.` })
+})
+const optionalVisualThemeSchema = visualThemeSchema.optional()
 
 /**
  * An optional prompt argument with suggestions. The MCP SDK enables completions when the schema
@@ -144,7 +150,7 @@ const pivotValueSchema = z.object({
 
 const rowFilterSchema = z.object({
   field: z.string(),
-  equals: z.array(z.union([z.string(), z.number(), z.boolean()])).min(1).describe('Keep rows matching any of these'),
+  equals: z.array(z.union([z.string(), z.number(), z.boolean()])).min(1),
 })
 
 const pivotConfigSchema = z.object({
@@ -297,6 +303,29 @@ function extensionHint(agent: AgentExtension, status: Awaited<ReturnType<typeof 
 const CLAUDE_CHANNEL_HINT: AgentHint = {
   text: 'To send messages live, restart Claude Code into this same conversation with TinyPivot\'s channel:',
   command: 'claude --continue --dangerously-load-development-channels server:tinypivot',
+}
+
+/** Converts an agent-supplied post-SQL transform string (Python/TS code or notes) into a structured step. */
+function parseTransformStep(raw?: string): TransformStep[] | undefined {
+  const text = raw?.trim()
+  if (!text)
+    return undefined
+  const isPython = /(?:^|\n)\s*(?:import |from \w+ import |def |pd\.|np\.|prophet|timesfm|sklearn|statsmodels)/i.test(text)
+  const isTs = /(?:^|\n)\s*(?:const |let |function |export |import .* from |=>)/.test(text)
+  const language = isPython ? 'python' : isTs ? 'typescript' : 'transform'
+  const firstLine = text.split('\n')[0].replace(/^(?:#|\/\/|\/\*)\s*/, '').trim()
+  const looksLikeCode = isPython || isTs || text.includes('\n')
+  const label = language === 'python'
+    ? 'Python transform'
+    : language === 'typescript'
+      ? 'TypeScript transform'
+      : 'Post-SQL transform'
+  return [{
+    label: firstLine && firstLine.length <= 64 && !/[;=(){}]/.test(firstLine) ? firstLine : label,
+    language,
+    summary: looksLikeCode ? (firstLine.slice(0, 96) || undefined) : text.slice(0, 120),
+    ...(looksLikeCode ? { code: text.slice(0, 12_000) } : {}),
+  }]
 }
 
 /** Explained once in the server instructions, so the schema stays bare. */
@@ -575,13 +604,17 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   }
   const reprintCards = options.reprintCards ?? process.env.TINYPIVOT_REPRINT_CARDS !== '0'
   const claudeChannel = options.claudeChannel ?? claudeChannelEnabled()
-  const warehouses = options.warehouses ?? autoDetectWarehouses()
+  const warehouses = [...(options.warehouses ?? autoDetectWarehouses())]
   const warehouseCaches = new Map(warehouses.map(w => [w.id, createWarehouseSessionCache()]))
+  const findWarehouse = (ref: string) => {
+    const lower = ref.trim().toLowerCase()
+    return warehouses.find(w => w.id === lower || w.toolName === lower || w.label.toLowerCase() === lower)
+  }
 
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.15',
+      version: '0.9.16',
     },
     {
       capabilities: {
@@ -862,7 +895,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'open_tinypivot',
     {
       title: 'Open TinyPivot',
-      description: 'Open the TinyPivot Studio (grid, pivot, chart). Shows sample data when nothing is loaded.',
+      description: 'Open Studio (grid, pivot, chart).',
       inputSchema: {
         datasetId: z.string().optional(),
         viewMode: z.enum(VIEW_MODE_VALUES).optional(),
@@ -903,15 +936,16 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   server.registerTool(
     'load_file',
     {
-      title: 'Load Data File into TinyPivot',
-      description: 'Chart/pivot a local CSV/TSV/JSON/XLSX file without loading rows into context.',
+      title: 'Load File',
+      description: 'Chart/pivot local CSV/TSV/JSON/XLSX file.',
       inputSchema: {
         filePath: z.string(),
         sheet: z.string().optional(),
         name: z.string().optional(),
         why: whyParam,
         ask: askParam,
-        sql: z.string().optional().describe('Source workup CTE'),
+        sql: z.string().optional(),
+        transform: z.string().optional(),
         where: z.array(rowFilterSchema).optional(),
         viewMode: z.enum(VIEW_MODE_VALUES).optional(),
         pivotConfig: pivotConfigSchema.optional(),
@@ -921,7 +955,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
       _meta: INLINE_UI_META,
     },
-    async ({ filePath, sheet, name, why, ask, sql, where, viewMode, pivotConfig, chartConfig, keepExisting }, extra) => {
+    async ({ filePath, sheet, name, why, ask, sql, transform, where, viewMode, pivotConfig, chartConfig, keepExisting }, extra) => {
       try {
         const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting)
         const ds = await store.loadFromFile(filePath, name, { sessionKey, keepExisting: shouldKeep, where, sheet })
@@ -955,6 +989,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
           file: ds.source,
           where,
           ...(sql?.trim() ? { sql: sql.trim() } : {}),
+          ...(parseTransformStep(transform) ? { transforms: parseTransformStep(transform) } : {}),
         })
         let proLoadNote = ds.sheetNames && ds.sheetNames.length > 1
           ? `\nWorkbook sheets: ${ds.sheetNames.map(s => `\`${s}\``).join(', ')} (loaded \`${ds.loadedSheet}\`; pass \`sheet\` to load another).`
@@ -1003,15 +1038,16 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   server.registerTool(
     'load_data',
     {
-      title: 'Load JSON Rows into TinyPivot',
-      description: 'Chart/pivot small inline rows (<=50; use load_file for larger sets).',
+      title: 'Load JSON Rows',
+      description: 'Chart/pivot small inline rows (<=50).',
       inputSchema: {
         name: z.string(),
         why: whyParam,
         ask: askParam,
         rows: z.array(z.record(z.string(), z.unknown())),
         source: z.string().optional(),
-        sql: z.string().optional().describe('Source workup CTE'),
+        sql: z.string().optional(),
+        transform: z.string().optional(),
         viewMode: z.enum(VIEW_MODE_VALUES).optional(),
         pivotConfig: pivotConfigSchema.optional(),
         chartConfig: loadChartSchema.optional(),
@@ -1020,7 +1056,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
       _meta: INLINE_UI_META,
     },
-    async ({ name, why, ask, rows, source, sql, viewMode, pivotConfig, chartConfig, keepExisting }, extra) => {
+    async ({ name, why, ask, rows, source, sql, transform, viewMode, pivotConfig, chartConfig, keepExisting }, extra) => {
       const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting)
       const ds = store.register({
         name,
@@ -1044,6 +1080,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         why,
         ask,
         ...(sql?.trim() ? { sql: sql.trim() } : {}),
+        ...(parseTransformStep(transform) ? { transforms: parseTransformStep(transform) } : {}),
       })
       let loadDataNote = ''
       if (!sql?.trim()) {
@@ -1060,8 +1097,8 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   server.registerTool(
     'configure_pivot',
     {
-      title: 'Configure Pivot Table',
-      description: 'Pivot the active dataset. Aggregations are exact; percentOfTotal divides by the grand total.',
+      title: 'Configure Pivot',
+      description: 'Pivot active dataset (percentOfTotal = share of grand total).',
       inputSchema: {
         datasetId: z.string().optional(),
         rowFields: z.array(z.string()).default([]),
@@ -1135,7 +1172,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         ...chartFieldShape,
         ...chartStyleShape,
         why: whyParam,
-        chartTheme: z.enum(VISUAL_THEME_VALUES).optional(),
+        chartTheme: optionalVisualThemeSchema,
       },
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
       _meta: INLINE_UI_META,
@@ -1239,9 +1276,179 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     }
   }
 
+  const activateWarehouse = (wh: WarehouseConnector) => {
+    const idx = warehouses.findIndex(existing => existing.id === wh.id)
+    if (idx >= 0)
+      warehouses[idx] = wh
+    else
+      warehouses.push(wh)
+    if (!warehouseCaches.has(wh.id))
+      warehouseCaches.set(wh.id, createWarehouseSessionCache())
+    studio.registerRerun(
+      wh.toolName,
+      async sql => (await wh.query(sql)).rows,
+      { label: wh.label, dialect: wh.id },
+    )
+    notifyCompanion()
+  }
+
+  const executeWarehouseQuery = async (
+    warehouse: WarehouseConnector,
+    args: {
+      sql?: string
+      queries?: string[]
+      why?: string
+      ask?: string
+      name?: string
+      viewMode?: ViewMode
+      pivotConfig?: z.infer<typeof pivotConfigSchema>
+      chartConfig?: z.infer<typeof loadChartSchema>
+      keepExisting?: boolean
+    },
+    extra?: McpToolRequestExtra,
+  ) => {
+    const { sql, queries, why, ask, name, viewMode, pivotConfig, chartConfig, keepExisting } = args
+    if (!hasFeature(isPro, 'direct_warehouses')) {
+      recordGateHit('direct_warehouses', warehouse.toolName)
+      return {
+        isError: true as const,
+        content: [{
+          type: 'text' as const,
+          text: `Querying ${warehouse.label} directly (\`${warehouse.toolName}\`) requires a TinyPivot Pro license (TINYPIVOT_LICENSE_KEY). On Free, ${warehouse.freeAlternative}. Upgrade at https://tiny-pivot.com/pricing`,
+        }],
+      }
+    }
+    const activeStatements = queries?.length
+      ? queries.map(q => q.trim()).filter(Boolean).slice(0, 6)
+      : (sql?.trim() ? [sql.trim()] : [])
+    if (activeStatements.length === 0)
+      return { isError: true as const, content: [{ type: 'text' as const, text: 'SQL query is empty.' }] }
+    const primarySql = activeStatements[activeStatements.length - 1]
+    const cache = warehouseCaches.get(warehouse.id) ?? createWarehouseSessionCache()
+    warehouseCaches.set(warehouse.id, cache)
+    try {
+      const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting)
+      const results = await mapWarehouseWork(activeStatements, warehouse.concurrent, stmt => warehouse.query(stmt))
+      const primaryRes = results[results.length - 1]
+      const ds = store.register({
+        name: name ?? `${warehouse.label} Query`,
+        source: warehouse.label,
+        ingestionMode: 'direct',
+        rows: primaryRes.rows,
+        viewMode: initialViewMode(viewMode, Boolean(pivotConfig), Boolean(chartConfig)),
+        pivotConfig: pivotConfig ? normalizePivot(pivotConfig) : undefined,
+        chartConfig: chartConfig ? toCoreChartConfig(chartConfig) : undefined,
+        sessionKey,
+        keepExisting: shouldKeep,
+      })
+
+      const runBasicAudit = hasFeature(isPro, 'audit_basic')
+      const runDeepAudit = hasFeature(isPro, 'audit_deep')
+      const priorBlocks: string[] = []
+      const allWarnings: Awaited<ReturnType<typeof auditWarehouseQuery>> = []
+      for (let idx = 0; idx < results.length - 1; idx++) {
+        const stmt = activeStatements[idx]
+        const r = results[idx]
+        const cols = r.rows.length > 0 ? Object.keys(r.rows[0]) : []
+        const trunc = r.truncated ? truncationNote(warehouse) : ''
+        priorBlocks.push(`\n### Batch Query ${idx + 1}/${results.length} (${r.rows.length} row${r.rows.length === 1 ? '' : 's'})\n${formatCompactTable(cols, r.rows)}${trunc}`)
+        if (runBasicAudit) {
+          const tempDs = makeTempDataset(`batch_${idx + 1}`, `Batch ${idx + 1}`, stmt, r.rows)
+          allWarnings.push(...await auditWarehouseQuery({ sql: stmt, dataset: tempDs, warehouse, deep: runDeepAudit, cache }))
+        }
+      }
+      if (runBasicAudit)
+        allWarnings.push(...await auditWarehouseQuery({ sql: primarySql, dataset: ds, warehouse, deep: runDeepAudit, cache }))
+      const dedupedWarnings = [...new Map(allWarnings.map(w => [`${w.kind}:${w.title}`, w])).values()]
+      studio.remember(ds, {
+        kind: warehouse.id,
+        source: primarySql,
+        trapsCaught: dedupedWarnings.length,
+        scannedBytes: parseScannedBytes(primaryRes.note),
+      })
+      studio.recordDatasetStep(ds, { actor: 'agent', tool: warehouse.toolName, why, ask, sql: primarySql })
+      const batchNote = priorBlocks.length > 0 ? `\n${priorBlocks.join('\n')}` : ''
+      const note = `${batchNote}${primaryRes.note ? `\n_${primaryRes.note}_` : ''}${primaryRes.truncated ? truncationNote(warehouse) : ''}${formatAuditWarnings(dedupedWarnings)}`
+      const preferSmallTable = !viewMode && !chartConfig && !pivotConfig
+      return replyWithDataset(ds, sessionKey, warehouse.toolName, note, { preferSmallTable })
+    }
+    catch (err) {
+      recordToolError(warehouse.toolName, err, 'warehouse_query')
+      const msg = err instanceof Error ? err.message : String(err)
+      if (!cache.schemasLoaded && warehouse.describeTables)
+        await withinBudget(loadWarehouseSchemas(warehouse, cache), 2_500).catch(() => {})
+      const repairHint = formatWarehouseSqlRepairHint(warehouse.id, msg, primarySql, listCachedSchemas(cache))
+      return {
+        isError: true as const,
+        content: [{ type: 'text' as const, text: `${warehouse.label} query failed: ${msg} Call \`profile(warehouse="${warehouse.id}")\` for exact schemas or \`list_datasets\` to see the ${warehouse.label} tables, and send read-only SELECT(s).${repairHint}` }],
+      }
+    }
+  }
+
+  const connectWarehousesLive = async (
+    req: { warehouse?: string, config?: Record<string, string>, save?: boolean } = {},
+  ): Promise<{ connected: Array<{ id: string, label: string, source: string }>, message: string }> => {
+    const requested = req.warehouse?.trim().toLowerCase()
+    const shouldSave = req.save !== false
+    const connected: Array<{ id: string, label: string, source: string }> = []
+
+    if (req.config && Object.keys(req.config).length > 0) {
+      if (!requested) {
+        return {
+          connected: [],
+          message: 'Pass `warehouse` (snowflake, postgres, bigquery, databricks, clickhouse, or mysql) alongside `config`.',
+        }
+      }
+      const mapped = buildWarehouseEnvFromConfig(requested, req.config)
+      const built = warehousesFromEnv({ ...process.env, ...mapped })
+      const matched = built.find(w => w.id === requested)
+      if (!matched) {
+        return {
+          connected: [],
+          message: `Could not configure ${requested} from the provided config keys (${Object.keys(req.config).join(', ')}). ${warehouseConfigHint(requested)}`,
+        }
+      }
+      activateWarehouse(matched)
+      if (shouldSave)
+        writeSavedConnection(matched.id, mapped)
+      connected.push({ id: matched.id, label: matched.label, source: shouldSave ? 'saved config' : 'session config' })
+    }
+    else {
+      const home = os.homedir()
+      const detected = detectWarehouses(process.env, home)
+      const saved = readSavedConnections(process.env, home).warehouses
+      const candidates = autoDetectWarehouses(process.env, { home, silent: true })
+      const filtered = requested ? candidates.filter(c => c.id === requested) : candidates
+      for (const wh of filtered) {
+        activateWarehouse(wh)
+        const det = detected.find(d => d.id === wh.id)
+        const source = saved[wh.id] ? 'saved connection' : det?.found ?? 'environment'
+        if (shouldSave && det?.env && Object.keys(det.env).length > 0 && !saved[wh.id])
+          writeSavedConnection(wh.id, det.env)
+        connected.push({ id: wh.id, label: wh.label, source })
+      }
+    }
+
+    if (connected.length === 0) {
+      const targetName = requested ?? 'any supported warehouse'
+      return {
+        connected: [],
+        message: `No local configuration found for ${targetName}. ${requested ? warehouseConfigHint(requested) : 'Pass `warehouse` + `config` (e.g. Snowflake account/user, Postgres url, BigQuery project) to connect live now.'}`,
+      }
+    }
+
+    const activeList = warehouses.map(w => `${w.label} (\`query(warehouse="${w.id}", ...)\`)`).join(', ')
+    const newly = connected.map(c => `${c.label} (${c.source})`).join(', ')
+    return {
+      connected,
+      message: `Connected live: ${newly}. Active warehouses: ${activeList}. Query them right away via \`query(warehouse="<id>", sql="...")\` or in TinyPivot Studio (no restart needed).`,
+    }
+  }
+
+  studio.setWarehouseConnectHandler(connectWarehousesLive)
+
   // 6. Optional read-only database and warehouse tools: the SQL runs where the data lives.
   for (const warehouse of warehouses) {
-    const cache = warehouseCaches.get(warehouse.id)!
     studio.registerRerun(
       warehouse.toolName,
       async sql => (await warehouse.query(sql)).rows,
@@ -1266,94 +1473,56 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         annotations: READ_ONLY_REMOTE_ANNOTATIONS,
         _meta: INLINE_UI_META,
       },
-      async ({ sql, queries, why, ask, name, viewMode, pivotConfig, chartConfig, keepExisting }, extra) => {
-        if (!hasFeature(isPro, 'direct_warehouses')) {
-          recordGateHit('direct_warehouses', warehouse.toolName)
-          return {
-            isError: true,
-            content: [{
-              type: 'text',
-              text: `Querying ${warehouse.label} directly (\`${warehouse.toolName}\`) requires a TinyPivot Pro license (TINYPIVOT_LICENSE_KEY). On Free, ${warehouse.freeAlternative}. Upgrade at https://tiny-pivot.com/pricing`,
-            }],
-          }
-        }
-        const activeStatements = queries?.length
-          ? queries.map(q => q.trim()).filter(Boolean).slice(0, 6)
-          : (sql?.trim() ? [sql.trim()] : [])
-        if (activeStatements.length === 0)
-          return { isError: true, content: [{ type: 'text' as const, text: 'SQL query is empty.' }] }
-        const primarySql = activeStatements[activeStatements.length - 1]
-        try {
-          const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting)
-          const results = await mapWarehouseWork(activeStatements, warehouse.concurrent, stmt => warehouse.query(stmt))
-          const primaryRes = results[results.length - 1]
-          const ds = store.register({
-            name: name ?? `${warehouse.label} Query`,
-            source: warehouse.label,
-            ingestionMode: 'direct',
-            rows: primaryRes.rows,
-            viewMode: initialViewMode(viewMode, Boolean(pivotConfig), Boolean(chartConfig)),
-            pivotConfig: pivotConfig ? normalizePivot(pivotConfig) : undefined,
-            chartConfig: chartConfig ? toCoreChartConfig(chartConfig) : undefined,
-            sessionKey,
-            keepExisting: shouldKeep,
-          })
-
-          const runBasicAudit = hasFeature(isPro, 'audit_basic')
-          const runDeepAudit = hasFeature(isPro, 'audit_deep')
-          const priorBlocks: string[] = []
-          const allWarnings: Awaited<ReturnType<typeof auditWarehouseQuery>> = []
-          for (let idx = 0; idx < results.length - 1; idx++) {
-            const stmt = activeStatements[idx]
-            const r = results[idx]
-            const cols = r.rows.length > 0 ? Object.keys(r.rows[0]) : []
-            const trunc = r.truncated ? truncationNote(warehouse) : ''
-            priorBlocks.push(`\n### Batch Query ${idx + 1}/${results.length} (${r.rows.length} row${r.rows.length === 1 ? '' : 's'})\n${formatCompactTable(cols, r.rows)}${trunc}`)
-            if (runBasicAudit) {
-              const tempDs = makeTempDataset(`batch_${idx + 1}`, `Batch ${idx + 1}`, stmt, r.rows)
-              allWarnings.push(...await auditWarehouseQuery({ sql: stmt, dataset: tempDs, warehouse, deep: runDeepAudit, cache }))
-            }
-          }
-          if (runBasicAudit)
-            allWarnings.push(...await auditWarehouseQuery({ sql: primarySql, dataset: ds, warehouse, deep: runDeepAudit, cache }))
-          const dedupedWarnings = [...new Map(allWarnings.map(w => [`${w.kind}:${w.title}`, w])).values()]
-          studio.remember(ds, {
-            kind: warehouse.id,
-            source: primarySql,
-            trapsCaught: dedupedWarnings.length,
-            scannedBytes: parseScannedBytes(primaryRes.note),
-          })
-          studio.recordDatasetStep(ds, { actor: 'agent', tool: warehouse.toolName, why, ask, sql: primarySql })
-          const batchNote = priorBlocks.length > 0 ? `\n${priorBlocks.join('\n')}` : ''
-          const note = `${batchNote}${primaryRes.note ? `\n_${primaryRes.note}_` : ''}${primaryRes.truncated ? truncationNote(warehouse) : ''}${formatAuditWarnings(dedupedWarnings)}`
-          const preferSmallTable = !viewMode && !chartConfig && !pivotConfig
-          return replyWithDataset(ds, sessionKey, warehouse.toolName, note, { preferSmallTable })
-        }
-        catch (err) {
-          recordToolError(warehouse.toolName, err, 'warehouse_query')
-          const msg = err instanceof Error ? err.message : String(err)
-          if (!cache.schemasLoaded && warehouse.describeTables)
-            await withinBudget(loadWarehouseSchemas(warehouse, cache), 2_500).catch(() => {})
-          const repairHint = formatWarehouseSqlRepairHint(warehouse.id, msg, primarySql, listCachedSchemas(cache))
-          return {
-            isError: true,
-            content: [{ type: 'text', text: `${warehouse.label} query failed: ${msg} Call \`profile(warehouse="${warehouse.id}")\` for exact schemas or \`list_datasets\` to see the ${warehouse.label} tables, and send read-only SELECT(s).${repairHint}` }],
-          }
-        }
-      },
+      async (args, extra) => executeWarehouseQuery(warehouse, args, extra),
     )
   }
+
+  // 6b. Live warehouse discovery & connection (no restart needed; works mid-session in pi/Claude/OpenCode/Studio)
+  server.registerTool(
+    'connect_warehouse',
+    {
+      title: 'Connect Warehouse',
+      description: 'Auto-detect or connect a warehouse live.',
+      inputSchema: {
+        warehouse: z.string().optional(),
+        config: z.record(z.string(), z.string()).optional(),
+        save: z.boolean().optional(),
+      },
+      annotations: LOCAL_WRITE_IDEMPOTENT_ANNOTATIONS,
+    },
+    async ({ warehouse, config, save }) => {
+      try {
+        const result = await connectWarehousesLive({ warehouse, config, save })
+        recordToolOk('connect_warehouse', { feature: warehouse ?? 'auto' })
+        return {
+          content: [{ type: 'text' as const, text: result.message }],
+          structuredContent: {
+            connected: result.connected,
+            connectors: studio.connectors(),
+          },
+        }
+      }
+      catch (err) {
+        recordToolError('connect_warehouse', err, 'warehouse_query', warehouse)
+        return {
+          isError: true as const,
+          content: [{ type: 'text' as const, text: `Failed to connect warehouse: ${err instanceof Error ? err.message : String(err)}` }],
+        }
+      }
+    },
+  )
 
   // 7. List loaded datasets (and Postgres tables if configured)
   // SQL over local files and earlier pulls, through an embedded DuckDB downloaded on first use.
   server.registerTool(
     'query',
     {
-      title: 'Query Files with SQL',
-      description: 'Read-only DuckDB SELECT over local files or datasets, then chart or pivot.',
+      title: 'SQL Query',
+      description: 'Read-only SQL in DuckDB or a connected `warehouse`, then chart/pivot.',
       inputSchema: {
         sql: z.string().optional(),
         queries: z.array(z.string()).optional(),
+        warehouse: z.string().optional(),
         why: whyParam,
         ask: askParam,
         name: z.string().optional(),
@@ -1366,7 +1535,20 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
       _meta: INLINE_UI_META,
     },
-    async ({ sql, queries, why, ask, name, viewMode, pivotConfig, chartConfig, keepExisting, saveParquet }, extra) => {
+    async ({ sql, queries, warehouse: warehouseArg, why, ask, name, viewMode, pivotConfig, chartConfig, keepExisting, saveParquet }, extra) => {
+      if (warehouseArg && warehouseArg.trim().toLowerCase() !== 'duckdb') {
+        const target = findWarehouse(warehouseArg)
+        if (!target) {
+          return {
+            isError: true as const,
+            content: [{
+              type: 'text' as const,
+              text: `Warehouse "${warehouseArg}" is not connected yet. Active warehouses: ${warehouses.map(w => w.id).join(', ') || 'none'}. Call \`connect_warehouse(warehouse="${warehouseArg.trim().toLowerCase()}")\` first.`,
+            }],
+          }
+        }
+        return executeWarehouseQuery(target, { sql, queries, why, ask, name, viewMode, pivotConfig, chartConfig, keepExisting }, extra)
+      }
       const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting ?? (name ? true : undefined))
       const activeStatements = queries?.length
         ? queries.map(q => q.trim()).filter(Boolean).slice(0, 6)
@@ -1482,20 +1664,14 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   server.registerTool(
     'profile',
     {
-      title: 'Profile Dataset, Folder, or Warehouse',
-      description: warehouses.length > 0
-        ? `Profile a dataset, folder (dirPath), or connected warehouse (warehouse="${warehouses[0].id}" + optional tables or query keywords for 1-call schemas, search & traps).`
-        : 'Profile a dataset (nulls, ranges, top values) or scan a folder (dirPath) of file schemas.',
+      title: 'Profile',
+      description: 'Profile a dataset, folder (`dirPath`), or connected `warehouse` (`tables`/`query`).',
       inputSchema: {
         datasetId: z.string().optional(),
         dirPath: z.string().optional(),
-        ...(warehouses.length > 0
-          ? {
-              warehouse: z.string().optional(),
-              tables: z.array(z.string()).optional(),
-              query: z.string().optional(),
-            }
-          : {}),
+        warehouse: z.string().optional(),
+        tables: z.array(z.string()).optional(),
+        query: z.string().optional(),
         why: whyParam,
       },
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
@@ -1503,9 +1679,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     async ({ datasetId, dirPath, warehouse: warehouseArg, tables, query, why }, extra) => {
       const useRelational = hasFeature(isPro, 'profile_relational')
       if (warehouseArg || ((tables?.length || query) && warehouses.length === 1)) {
-        const target = warehouseArg
-          ? warehouses.find(w => w.id === warehouseArg.toLowerCase() || w.toolName === warehouseArg.toLowerCase() || w.label.toLowerCase() === warehouseArg.toLowerCase())
-          : warehouses[0]
+        const target = warehouseArg ? findWarehouse(warehouseArg) : warehouses[0]
         if (!target) {
           return {
             isError: true,
@@ -1566,20 +1740,14 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     {
       title: 'Statistical Analysis',
       description: hasFeature(isPro, 'analyze_pro')
-        ? (warehouses.length > 0
-            ? `1-call stats on datasetId, filePath, or warehouse+table (SQL-aggregated, no row cap): explain_change, ab_test (+SRM/Holm), regression, cohort_retention, anomalies.`
-            : '1-call stats on datasetId/filePath (auto-detects cols): explain_change, ab_test (+SRM/Holm), regression, cohort_retention, anomalies.')
+        ? '1-call stats on datasetId, filePath, or warehouse+table: explain_change, ab_test, regression, cohort_retention, anomalies.'
         : '1-call stats on datasetId/filePath: explain_change, ab_test (Pro: regression, cohort_retention, anomalies).',
       inputSchema: {
         method: z.enum(['explain_change', 'ab_test', 'regression', 'cohort_retention', 'anomalies']),
         datasetId: z.string().optional(),
         filePath: z.string().optional(),
-        ...(warehouses.length > 0
-          ? {
-              warehouse: z.string().optional(),
-              table: z.string().optional(),
-            }
-          : {}),
+        warehouse: z.string().optional(),
+        table: z.string().optional(),
         params: z.record(z.string(), z.unknown()).optional(),
         why: whyParam,
       },
@@ -1601,9 +1769,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       const { sessionKey } = resolveSessionContext(extra)
 
       if (warehouseArg || (table && warehouses.length === 1)) {
-        const target = warehouseArg
-          ? warehouses.find(w => w.id === warehouseArg.toLowerCase() || w.toolName === warehouseArg.toLowerCase() || w.label.toLowerCase() === warehouseArg.toLowerCase())
-          : warehouses[0]
+        const target = warehouseArg ? findWarehouse(warehouseArg) : warehouses[0]
         if (!target) {
           return {
             isError: true,
@@ -1643,7 +1809,17 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
               keepExisting: true,
             })
             studio.remember(outDs, { kind: target.id, source: `analyze:${method}:${table}` })
-            studio.recordDatasetStep(outDs, { actor: 'agent', tool: 'analyze', why: why ?? output.title })
+            studio.recordDatasetStep(outDs, {
+              actor: 'agent',
+              tool: 'analyze',
+              why: why ?? output.title,
+              transforms: [{
+                label: `Statistical analysis (${method})`,
+                language: 'typescript',
+                summary: `${output.title} on ${target.label}.${table}`,
+                code: `analyze({ method: ${JSON.stringify(method)}, warehouse: ${JSON.stringify(target.id)}, table: ${JSON.stringify(table)}, params: ${JSON.stringify(params ?? {}, null, 2)} })`,
+              }],
+            })
             return replyWithDataset(outDs, sessionKey, 'analyze', `\n\n${output.summaryText}`)
           }
           recordToolOk('analyze', { feature: method })
@@ -1685,7 +1861,17 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
             keepExisting: true,
           })
           studio.remember(outDs, { kind: 'data', source: `analyze:${method}:${ds.id}` })
-          studio.recordDatasetStep(outDs, { actor: 'agent', tool: 'analyze', why: why ?? output.title })
+          studio.recordDatasetStep(outDs, {
+            actor: 'agent',
+            tool: 'analyze',
+            why: why ?? output.title,
+            transforms: [{
+              label: `Statistical analysis (${method})`,
+              language: 'typescript',
+              summary: `${output.title} on ${ds.name}`,
+              code: `analyze({ method: ${JSON.stringify(method)}, datasetId: ${JSON.stringify(ds.id)}, params: ${JSON.stringify(params ?? {}, null, 2)} })`,
+            }],
+          })
           return replyWithDataset(outDs, sessionKey, 'analyze', `\n\n${output.summaryText}`)
         }
         recordToolOk('analyze', { rowBucket: bucketRowCount(ds.sourceTotalRows), feature: method })
@@ -1705,8 +1891,8 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   server.registerTool(
     'history',
     {
-      title: 'Saved Pulls & Sessions',
-      description: 'List saved pulls or past sessions (`sessions: true`), or reopen a pull by id.',
+      title: 'Saved Pulls',
+      description: 'List saved pulls/sessions or reopen by id.',
       inputSchema: {
         open: z.string().optional(),
         sessions: z.boolean().optional(),
@@ -1745,7 +1931,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'list_datasets',
     {
       title: 'List Datasets',
-      description: 'List loaded datasets with their row counts and columns.',
+      description: 'List loaded datasets & warehouse tables.',
       inputSchema: {},
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
     },
@@ -1785,7 +1971,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   server.registerTool(
     'clear_datasets',
     {
-      title: 'Clear Session Datasets',
+      title: 'Clear Datasets',
       description: 'Unload all datasets.',
       inputSchema: {},
       annotations: LOCAL_WRITE_IDEMPOTENT_ANNOTATIONS,
@@ -1931,10 +2117,10 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   server.registerTool(
     'set_visual_theme',
     {
-      title: 'Set Visual Theme',
-      description: 'Set the theme for charts, tables and the Studio.',
+      title: 'Set Theme',
+      description: 'Set Studio/chart/terminal theme.',
       inputSchema: {
-        theme: z.enum(VISUAL_THEME_VALUES),
+        theme: visualThemeSchema,
       },
       annotations: LOCAL_WRITE_IDEMPOTENT_ANNOTATIONS,
       _meta: {
@@ -1942,7 +2128,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       },
     },
     async ({ theme }) => {
-      const result = applyVisualTheme(theme)
+      const result = applyVisualTheme(theme as ChartThemePreset)
       return {
         content: [{ type: 'text', text: result.text }],
         structuredContent: result.proRequired ? { chartTheme: 'code', proRequired: true } : { chartTheme: result.theme },
@@ -1994,6 +2180,118 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   return { server, store }
 }
 
+/** Maps user-friendly `connect_warehouse` config keys to TinyPivot warehouse env vars. */
+export function buildWarehouseEnvFromConfig(warehouseId: string, config: Record<string, string>): Record<string, string> {
+  const id = warehouseId.trim().toLowerCase()
+  const out: Record<string, string> = {}
+  const keyMaps: Record<string, Record<string, string>> = {
+    snowflake: {
+      connection: 'TINYPIVOT_SNOWFLAKE_CONNECTION',
+      snowsqlconnection: 'TINYPIVOT_SNOWFLAKE_SNOWSQL_CONNECTION',
+      dbtprofile: 'TINYPIVOT_SNOWFLAKE_DBT_PROFILE',
+      account: 'TINYPIVOT_SNOWFLAKE_ACCOUNT',
+      user: 'TINYPIVOT_SNOWFLAKE_USER',
+      username: 'TINYPIVOT_SNOWFLAKE_USER',
+      password: 'TINYPIVOT_SNOWFLAKE_PASSWORD',
+      authenticator: 'TINYPIVOT_SNOWFLAKE_AUTHENTICATOR',
+      role: 'TINYPIVOT_SNOWFLAKE_ROLE',
+      warehouse: 'TINYPIVOT_SNOWFLAKE_WAREHOUSE',
+      database: 'TINYPIVOT_SNOWFLAKE_DATABASE',
+      schema: 'TINYPIVOT_SNOWFLAKE_SCHEMA',
+      privatekeypath: 'TINYPIVOT_SNOWFLAKE_PRIVATE_KEY_PATH',
+      privatekeypassphrase: 'TINYPIVOT_SNOWFLAKE_PRIVATE_KEY_PASSPHRASE',
+      token: 'TINYPIVOT_SNOWFLAKE_TOKEN',
+      maxrows: 'TINYPIVOT_SNOWFLAKE_MAX_ROWS',
+      timeouts: 'TINYPIVOT_SNOWFLAKE_TIMEOUT_S',
+      maxgb: 'TINYPIVOT_SNOWFLAKE_MAX_GB',
+    },
+    postgres: {
+      url: 'DATABASE_URL',
+      databaseurl: 'DATABASE_URL',
+      connectionstring: 'DATABASE_URL',
+      host: 'PGHOST',
+      port: 'PGPORT',
+      database: 'PGDATABASE',
+      dbname: 'PGDATABASE',
+      user: 'PGUSER',
+      username: 'PGUSER',
+      password: 'PGPASSWORD',
+      maxrows: 'TINYPIVOT_PG_MAX_ROWS',
+      timeoutms: 'TINYPIVOT_PG_TIMEOUT_MS',
+    },
+    bigquery: {
+      project: 'TINYPIVOT_BIGQUERY_PROJECT',
+      projectid: 'TINYPIVOT_BIGQUERY_PROJECT',
+      location: 'TINYPIVOT_BIGQUERY_LOCATION',
+      keyfilename: 'TINYPIVOT_BIGQUERY_KEY_FILE',
+      keyfile: 'TINYPIVOT_BIGQUERY_KEY_FILE',
+      maxgb: 'TINYPIVOT_BIGQUERY_MAX_GB',
+      maxrows: 'TINYPIVOT_BIGQUERY_MAX_ROWS',
+    },
+    databricks: {
+      profile: 'TINYPIVOT_DATABRICKS_PROFILE',
+      host: 'TINYPIVOT_DATABRICKS_HOST',
+      token: 'TINYPIVOT_DATABRICKS_TOKEN',
+      warehouseid: 'TINYPIVOT_DATABRICKS_WAREHOUSE_ID',
+      catalog: 'TINYPIVOT_DATABRICKS_CATALOG',
+      schema: 'TINYPIVOT_DATABRICKS_SCHEMA',
+      maxrows: 'TINYPIVOT_DATABRICKS_MAX_ROWS',
+    },
+    clickhouse: {
+      url: 'TINYPIVOT_CLICKHOUSE_URL',
+      host: 'TINYPIVOT_CLICKHOUSE_HOST',
+      port: 'TINYPIVOT_CLICKHOUSE_PORT',
+      user: 'TINYPIVOT_CLICKHOUSE_USER',
+      password: 'TINYPIVOT_CLICKHOUSE_PASSWORD',
+      database: 'TINYPIVOT_CLICKHOUSE_DATABASE',
+      maxrows: 'TINYPIVOT_CLICKHOUSE_MAX_ROWS',
+    },
+    mysql: {
+      url: 'TINYPIVOT_MYSQL_URL',
+      host: 'TINYPIVOT_MYSQL_HOST',
+      port: 'TINYPIVOT_MYSQL_PORT',
+      user: 'TINYPIVOT_MYSQL_USER',
+      password: 'TINYPIVOT_MYSQL_PASSWORD',
+      database: 'TINYPIVOT_MYSQL_DATABASE',
+      maxrows: 'TINYPIVOT_MYSQL_MAX_ROWS',
+    },
+  }
+  const map = keyMaps[id] ?? {}
+  for (const [rawKey, rawVal] of Object.entries(config)) {
+    const val = rawVal?.trim()
+    if (!val)
+      continue
+    if (/^(?:TINYPIVOT_|DATABASE_URL$|PG[A-Z]+$|SNOWFLAKE_|DATABRICKS_)/.test(rawKey)) {
+      out[rawKey] = val
+      continue
+    }
+    const normalized = rawKey.toLowerCase().replace(/[^a-z0-9]/g, '')
+    const mapped = map[normalized]
+    if (mapped)
+      out[mapped] = val
+  }
+  return out
+}
+
+function warehouseConfigHint(warehouseId: string): string {
+  switch (warehouseId) {
+    case 'snowflake':
+      return 'Pass config keys like `{ account, user, authenticator: "externalbrowser", role, warehouse, database, schema }`, or `{ connection: "default" }` (connections.toml), `{ snowsqlConnection: "default" }`, or `{ dbtProfile: "<name>" }`.'
+    case 'postgres':
+      return 'Pass `{ url: "postgres://user:pass@host:5432/db" }` or `{ host, database, user, password, port }`.'
+    case 'bigquery':
+      return 'Pass `{ project: "<gcp-project-id>", location: "US" }` (uses gcloud ADC or GOOGLE_APPLICATION_CREDENTIALS).'
+    case 'databricks':
+      return 'Pass `{ profile: "DEFAULT" }` or `{ host, token, warehouseId }`.'
+    case 'clickhouse':
+      return 'Pass `{ url: "https://host:8443", user, password, database }`.'
+    case 'mysql':
+      return 'Pass `{ url: "mysql://user:pass@host:3306/db" }` or `{ host, user, password, database }`.'
+    default:
+      return 'Supported warehouses: snowflake, postgres, bigquery, databricks, clickhouse, mysql.'
+  }
+}
+
 /** The databases and warehouses configured through environment variables. */
 export function warehousesFromEnv(env: NodeJS.ProcessEnv = process.env, home?: string): WarehouseConnector[] {
   const postgres = postgresConfigFromEnv(env)
@@ -2014,9 +2312,10 @@ export function warehousesFromEnv(env: NodeJS.ProcessEnv = process.env, home?: s
 
 /**
  * Resolves all active read-only warehouses by combining explicit `TINYPIVOT_*` / `DATABASE_URL` env
- * settings with automatic discovery of existing local CLI/dbt sign-ins (`~/.snowflake/connections.toml`,
- * `~/.dbt/profiles.yml`, `gcloud` ADC, `~/.databrickscfg`, ClickHouse config, `~/.my.cnf`, plus
- * standard `SNOWFLAKE_*` / `DATABRICKS_*` env vars).
+ * settings with saved `connect_warehouse` entries (`~/.config/tinypivot/connections.json`) and
+ * automatic discovery of existing local CLI/dbt sign-ins (`~/.snowflake/connections.toml`,
+ * `~/.snowsql/config`, `~/.dbt/profiles.yml`, `gcloud` ADC, `~/.databrickscfg`, ClickHouse config,
+ * `~/.my.cnf`, plus standard `SNOWFLAKE_*` / `DATABRICKS_*` / `PG*` env vars).
  *
  * Opt out with `TINYPIVOT_AUTO_DETECT_WAREHOUSES=0` or silence specific ids with
  * `TINYPIVOT_DISABLE_WAREHOUSES=mysql,clickhouse`.
@@ -2040,6 +2339,21 @@ export function autoDetectWarehouses(
 
   if (!disabledByFlag && !skipInTest) {
     const home = options.home ?? os.homedir()
+    const saved = readSavedConnections(env, home).warehouses
+    for (const [id, vars] of Object.entries(saved)) {
+      if (disabledIds.has(id.toLowerCase()))
+        continue
+      let applied = false
+      for (const [k, v] of Object.entries(vars)) {
+        if (!mergedEnv[k] && v) {
+          mergedEnv[k] = v
+          applied = true
+        }
+      }
+      if (applied)
+        autoNotes.push(`${id} (saved connection)`)
+    }
+
     const detected = detectWarehouses(env, home)
     for (const wh of detected) {
       if (disabledIds.has(wh.id))

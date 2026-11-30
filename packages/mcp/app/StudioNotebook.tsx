@@ -1,7 +1,7 @@
 import type { ChartConfig, ChartThemePreset, DataGridViewMode, DrillThroughResult, PivotConfig, Theme } from '@smallwebco/tinypivot-core'
 import type { NoteAttachment, StudioSnapshot, TraceStep } from '../src/studio-protocol'
 import type { StudioStep } from './runs'
-import { isUnifiedTheme } from '@smallwebco/tinypivot-core'
+import { EXTENDED_THEMES, isExtendedTheme, isUnifiedTheme } from '@smallwebco/tinypivot-core'
 import { DataGrid } from '@smallwebco/tinypivot-react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { buildStepLineage } from '../src/lineage'
@@ -523,7 +523,11 @@ export function StudioNotebook({
 }: StudioNotebookProps) {
   const runs = useMemo(() => groupRuns(snapshot.steps), [snapshot.steps])
   const loaded = useMemo(() => new Set(snapshot.loadedIds), [snapshot.loadedIds])
-  const resolvedTheme: Theme = isUnifiedTheme(visualTheme) ? visualTheme : gridTheme
+  const resolvedTheme: Theme = isExtendedTheme(visualTheme)
+    ? EXTENDED_THEMES[visualTheme].appearance
+    : isUnifiedTheme(visualTheme)
+      ? visualTheme
+      : gridTheme
   const { checks, checkTimes, checking, check } = useChecks(notify, snapshot.sessionId)
 
   const [outlineOpen, setOutlineOpen] = useState(true)
