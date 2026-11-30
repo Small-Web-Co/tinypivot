@@ -1096,13 +1096,22 @@ export class Studio {
   }
 
   /**
-   * The agent's answer to a Studio message, recorded where the user reads it, with each number it
-   * quotes checked against the data loaded since the user last asked something.
+   * The agent's answer to a Studio or paired-terminal question, recorded where the user reads it,
+   * with each number it quotes checked against the data loaded since the user last asked something.
    */
-  reply(text: string, sessionKey = DEFAULT_SESSION_KEY): TraceStep {
+  reply(text: string, sessionKey = DEFAULT_SESSION_KEY, options: { ask?: string } = {}): TraceStep {
     const answer = studioAnswer(text)
+    const ask = options.ask?.trim().slice(0, 300) || undefined
+    const lastRun = groupRuns(this.steps).at(-1)
+    const attachAsk = ask && ask !== lastRun?.prompt ? ask : undefined
     const claims = checkClaims(answer, this.datasetsSinceLastAsk(sessionKey))
-    return this.record({ actor: 'agent', tool: 'reply', why: answer, ...(claims.length ? { claims } : {}) })
+    return this.record({
+      actor: 'agent',
+      tool: 'reply',
+      why: answer,
+      ...(attachAsk ? { ask: attachAsk } : {}),
+      ...(claims.length ? { claims } : {}),
+    })
   }
 
   /**
@@ -1112,6 +1121,11 @@ export class Studio {
   private datasetsSinceLastAsk(sessionKey: string): ClaimSource[] {
     const question = groupRuns(this.steps).at(-1)?.steps ?? []
     const ids = new Set(question.flatMap(step => (step.datasetId ? [step.datasetId] : [])))
+    if (ids.size === 0) {
+      const active = this.store.get(undefined, sessionKey)
+      if (active)
+        ids.add(active.id)
+    }
     return [...ids].reverse().flatMap((id) => {
       const dataset = this.store.get(id, sessionKey)
       return dataset ? [{ name: dataset.name, rows: dataset.rows, dimensions: viewDimensions(dataset), measures: viewMeasures(dataset) }] : []

@@ -93,7 +93,7 @@ export function buildInstructions({
     ...(hasFeature(isPro, 'audit_deep') && warehouses.length === 0
       ? ['Skip Read/load_file when analyzing files: pass multiple read-only SELECTs in query.queries[] (exact tables returned) over file paths directly, or call analyze(method, filePath) in 1 call for A/B tests, confounding/regression, cohorts, seasonality/anomalies, or mix-vs-rate. Fix any [AUDIT] or [PRO DATA GUARD] warnings before answering.']
       : []),
-    ...(claudeChannel ? ['Messages from TinyPivot Studio arrive as <channel source="tinypivot"> events: do what they ask, then answer with studio_reply.'] : []),
+    ...(claudeChannel ? ['Messages from TinyPivot Studio arrive as <channel source="tinypivot"> events: ALWAYS call studio_reply with your answer, even for pure Q&A without chart/data changes.'] : []),
     cards,
   ].join(' ')
 }
@@ -631,7 +631,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.19',
+      version: '0.9.20',
     },
     {
       capabilities: {
@@ -771,7 +771,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       studio.agent.connect({
         name: 'Claude Code channel',
         push: (note, text) => {
-          const content = `${text}\n\nAnswer with studio_reply so the user sees it in TinyPivot Studio.`
+          const content = `${text}\n\nIMPORTANT: The user is working in TinyPivot Studio, not the terminal. ALWAYS call \`studio_reply\` with your answer — including conversational Q&A (e.g. "what's the R²?") that does not modify the chart or data.`
           server.server.notification({ method: CHANNEL_NOTIFICATION, params: { content, meta: { message_id: note.id } } })
             .catch(error => console.error('[tinypivot-mcp] Could not reach the Claude Code channel:', error))
           return true

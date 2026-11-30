@@ -97,6 +97,20 @@ describe('pi extension bridge', () => {
     await handlers.get('agent_end')!({ messages: [{ role: 'user', content: 'x' }, { role: 'assistant', content: [{ type: 'text', text: 'North America, at 17.1M.' }] }] })
     await vi.waitFor(() => expect(studio.recentSteps().at(-1)).toMatchObject({ actor: 'agent', tool: 'reply', why: 'North America, at 17.1M.' }), { timeout: 3000 })
 
+    // A follow-up Q&A turn without any TinyPivot tool call (e.g. "What's the R squared?") still relays to Studio with its question.
+    await handlers.get('agent_end')!({
+      messages: [
+        { role: 'user', content: 'What is the R squared?' },
+        { role: 'assistant', content: [{ type: 'text', text: 'The R² is 0.87.' }] },
+      ],
+    })
+    await vi.waitFor(() => expect(studio.recentSteps().at(-1)).toMatchObject({
+      actor: 'agent',
+      tool: 'reply',
+      ask: 'What is the R squared?',
+      why: 'The R² is 0.87.',
+    }), { timeout: 3000 })
+
     handlers.get('session_shutdown')!({})
     await vi.waitFor(() => expect(studio.snapshot().agent.live).toEqual([]), { timeout: 3000 })
   }, 20_000)

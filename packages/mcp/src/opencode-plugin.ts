@@ -20,17 +20,35 @@ const STUDIO_HEADERS = { "Content-Type": "application/json", "x-tinypivot": "1" 
 
 // OpenCode treats every exported function as a plugin, so only the plugin is exported.
 
-/** The text of the newest assistant message, from \`client.session.messages\`. */
+/** The text of the newest non-empty assistant message, from \`client.session.messages\`. */
 function lastAssistantText(messages) {
   if (!Array.isArray(messages)) return "";
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
     if (message?.info?.role !== "assistant") continue;
-    return (message.parts ?? [])
+    const text = (message.parts ?? [])
       .filter(part => part?.type === "text" && !part.synthetic && !part.ignored)
       .map(part => part.text ?? "")
       .join("\\n")
       .trim();
+    if (text) return text;
+  }
+  return "";
+}
+
+/** The newest user message text for terminal-initiated Q&A turns. */
+function lastUserText(messages) {
+  if (!Array.isArray(messages)) return "";
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message?.info?.role !== "user") continue;
+    const text = (message.parts ?? [])
+      .filter(part => part?.type === "text" && !part.synthetic && !part.ignored)
+      .map(part => part.text ?? "")
+      .join("\\n")
+      .trim();
+    if (text.startsWith("Message from the user in TinyPivot Studio:")) return "";
+    if (text) return text.slice(0, 300);
   }
   return "";
 }
@@ -59,11 +77,9 @@ export const TinyPivotStudio = async ({ client }) => {
   let stream;
   /** The OpenCode session that called TinyPivot last: Studio messages go there. */
   let sessionID;
-  /**
-   * Set when the turn's answer belongs in the Studio: a Studio message started it, or it used
-   * TinyPivot, so the Studio can show the answer under the question and check its numbers.
-   */
-  let answerWanted = false;
+  /** True when the current turn started from a Studio chat message. */
+  let fromStudio = false;
+  let lastRelayedReply = "";
   let lastSyncedModel = "";
 
   function post(route, body) {
@@ -82,11 +98,11 @@ export const TinyPivotStudio = async ({ client }) => {
 
   async function deliver(text) {
     if (!sessionID) return;
-    answerWanted = true;
+    fromStudio = true;
     try {
       await client.session.promptAsync({ path: { id: sessionID }, body: { parts: [{ type: "text", text }] } });
     } catch (error) {
-      answerWanted = false;
+      fromStudio = false;
       console.error("[tinypivot] Could not send the Studio message to OpenCode:", error);
     }
   }
@@ -140,13 +156,19 @@ export const TinyPivotStudio = async ({ client }) => {
   }
 
   async function sendAnswer() {
-    if (!answerWanted || !sessionID) return;
-    answerWanted = false;
+    const wasFromStudio = fromStudio;
+    fromStudio = false;
+    if (!studioUrl || !sessionID) return;
     try {
       const res = await client.session.messages({ path: { id: sessionID } });
       await syncModel(res?.data);
       const text = lastAssistantText(res?.data);
-      if (text) await post("/api/studio/reply", { text });
+      if (!text) return;
+      const relayKey = studioUrl + "|" + text;
+      if (!wasFromStudio && relayKey === lastRelayedReply) return;
+      lastRelayedReply = relayKey;
+      const ask = wasFromStudio ? "" : lastUserText(res?.data);
+      await post("/api/studio/reply", ask ? { text, ask } : { text });
     } catch (error) {
       console.error("[tinypivot] Could not read OpenCode's answer for the Studio:", error);
     }
@@ -156,7 +178,6 @@ export const TinyPivotStudio = async ({ client }) => {
     "tool.execute.after": async (input, output) => {
       if (!String(input?.tool ?? "").toLowerCase().includes("tinypivot")) return;
       sessionID = input.sessionID;
-      answerWanted = true;
       noticeToolText(toolText(output));
     },
     event: async ({ event }) => {

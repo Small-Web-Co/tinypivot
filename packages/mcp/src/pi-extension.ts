@@ -319,17 +319,35 @@ interface TinyPivotCardEntryData {
 const STUDIO_LINK = /(?:Studio|Live): (http:[/][/]127[.]0[.]0[.]1:[0-9]+)/;
 const STUDIO_HEADERS = { "Content-Type": "application/json", "x-tinypivot": "1" };
 
+function extractMessageText(content: unknown): string {
+  if (typeof content === "string") return content.trim();
+  if (!Array.isArray(content)) return "";
+  return content
+    .map(part => (part && typeof part === "object" && (part as { type?: string }).type === "text" ? String((part as { text?: unknown }).text ?? "") : ""))
+    .join("\\n")
+    .trim();
+}
+
 function lastAssistantText(messages: unknown): string {
   if (!Array.isArray(messages)) return "";
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i] as { role?: string; content?: unknown };
     if (message?.role !== "assistant") continue;
-    if (typeof message.content === "string") return message.content.trim();
-    if (!Array.isArray(message.content)) return "";
-    return message.content
-      .map(part => (part && typeof part === "object" && (part as { type?: string }).type === "text" ? String((part as { text?: unknown }).text ?? "") : ""))
-      .join("\\n")
-      .trim();
+    const text = extractMessageText(message.content);
+    if (text) return text;
+  }
+  return "";
+}
+
+function lastUserText(messages: unknown): string {
+  if (!Array.isArray(messages)) return "";
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i] as { role?: string; customType?: string; content?: unknown };
+    if (message?.customType === "tinypivot-studio") return "";
+    if (message?.role !== "user") continue;
+    const text = extractMessageText(message.content);
+    if (text.startsWith("Message from the user in TinyPivot Studio:")) return "";
+    if (text) return text.slice(0, 300);
   }
   return "";
 }
@@ -338,11 +356,9 @@ function lastAssistantText(messages: unknown): string {
 function createStudioBridge(pi: any) {
   let studioUrl: string | undefined;
   let stream: AbortController | undefined;
-  /**
-   * Set when the turn's answer belongs in the Studio: a Studio message started it, or it used
-   * TinyPivot, so the Studio can show the answer under the question and check its numbers.
-   */
-  let answerWanted = false;
+  /** True when the active turn started from a Studio chat message (so its reply attaches to that note). */
+  let fromStudio = false;
+  let lastRelayedReply = "";
   let latestModel: { model: string; customRatePerMillion?: number } | undefined;
   let sentModelKey = "";
 
@@ -362,7 +378,7 @@ function createStudioBridge(pi: any) {
     const data = frame.split("\\n").find(line => line.startsWith("data: "));
     if (!data) return;
     const message = JSON.parse(data.slice(6)) as { text: string };
-    answerWanted = true;
+    fromStudio = true;
     pi.sendMessage(
       { customType: "tinypivot-studio", content: message.text, display: true },
       { triggerTurn: true, deliverAs: "steer" },
@@ -404,7 +420,6 @@ function createStudioBridge(pi: any) {
     noticeToolText(text: string): void {
       const url = STUDIO_LINK.exec(text)?.[1];
       if (!url) return;
-      answerWanted = true;
       if (url === studioUrl) return;
       stream?.abort();
       studioUrl = url;
@@ -427,11 +442,20 @@ function createStudioBridge(pi: any) {
       await fetch(studioUrl + "/api/studio/agent-status", { method: "POST", headers: STUDIO_HEADERS, body: JSON.stringify({ busy }) }).catch(() => {});
     },
     async onAgentEnd(messages: unknown): Promise<void> {
-      if (!answerWanted || !studioUrl) return;
-      answerWanted = false;
+      const wasFromStudio = fromStudio;
+      fromStudio = false;
+      if (!studioUrl) return;
       const text = lastAssistantText(messages);
       if (!text) return;
-      await fetch(studioUrl + "/api/studio/reply", { method: "POST", headers: STUDIO_HEADERS, body: JSON.stringify({ text }) }).catch(() => {});
+      const relayKey = \`\${studioUrl}|\${text}\`;
+      if (!wasFromStudio && relayKey === lastRelayedReply) return;
+      lastRelayedReply = relayKey;
+      const ask = wasFromStudio ? "" : lastUserText(messages);
+      await fetch(studioUrl + "/api/studio/reply", {
+        method: "POST",
+        headers: STUDIO_HEADERS,
+        body: JSON.stringify(ask ? { text, ask } : { text }),
+      }).catch(() => {});
     },
     /** Each card in full colour from the Studio (lines in each series' colour), or null. */
     async colouredCards(cards: string[]): Promise<Array<string | null>> {

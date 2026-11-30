@@ -514,7 +514,8 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       const text = typeof body.text === 'string' ? body.text.trim() : ''
       if (!text)
         return sendJson(res, 400, { error: 'Send the reply text.' })
-      studio.reply(text.slice(0, 20_000))
+      const ask = typeof body.ask === 'string' && body.ask.trim() ? body.ask.trim().slice(0, 300) : undefined
+      studio.reply(text.slice(0, 20_000), undefined, ask ? { ask } : {})
       return sendJson(res, 200, { ok: true })
     }
     if (pathname === '/api/studio/agent-status') {
