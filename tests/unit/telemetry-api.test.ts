@@ -305,12 +305,23 @@ describe('daily usage digest email', () => {
       ownActivity24h: [
         { anonPrefix: '24f68755', client: 'pi', os: 'darwin', country: 'US', tier: 'pro', events: 12, toolCalls: 6 },
       ],
+      mcpDaily14d: [
+        { day: '2026-11-28', active: 0, startedOnly: 0, initOnly: 6 },
+        { day: '2026-11-30', active: 0, startedOnly: 1, initOnly: 1 },
+      ],
+      npmDaily14d: [
+        { day: '2026-11-24', react: 110, vue: 13, isPublishWindow: false },
+        { day: '2026-11-25', react: 1402, vue: 1288, isPublishWindow: true },
+      ],
     })
     expect(subject).toBe('TinyPivot Daily: React 90.9/wkday (+67%) · 0 MCP active (24h) · 19★ (+2)')
     expect(html).toContain('No active external tool usage in the last 24h.')
     expect(html).toContain('Init-only / No Tool Calls (1)')
     expect(html).toContain('Your Devices — Excluded From Totals (1)')
     expect(html).toContain('24f68755')
+    expect(html).toContain('External MCP Installs Over Time')
+    expect(html).toContain('Daily UI Installs (React + Vue, Last 2d)')
+    expect(html).toContain('2.7k*')
     expect(text).toContain('Your devices (24h, excluded from totals): 24f68755')
   })
 

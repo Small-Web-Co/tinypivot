@@ -50,6 +50,20 @@ export interface ExternalUserActivity {
   toolCalls: number
 }
 
+export interface DailyNpmInstallPoint {
+  day: string
+  react: number
+  vue: number
+  isPublishWindow: boolean
+}
+
+export interface DailyMcpInstallPoint {
+  day: string
+  active: number
+  startedOnly: number
+  initOnly: number
+}
+
 export interface DailyDigestData {
   generatedAt: string
   mcp24h: McpSummary
@@ -58,6 +72,8 @@ export interface DailyDigestData {
   subscribers?: { activeTotal: number, new24h: number }
   ownActivity24h?: ExternalUserActivity[]
   recentExternalUsers24h: ExternalUserActivity[]
+  npmDaily14d?: DailyNpmInstallPoint[]
+  mcpDaily14d?: DailyMcpInstallPoint[]
   topTools7d: Array<{ tool: string, calls: number, errors: number }>
   topGates7d: Array<{ feature: string, anons: number, hits: number }>
   topErrors7d: Array<{ errorCode: string, tool: string, hits: number }>
@@ -155,7 +171,7 @@ export async function queryDailyDigest(options: {
     }
   }
 
-  const [mcp24h, mcp7d, crawlerRow, recentUsers, topTools, topGates, topErrors, npmTrend, npmLatest, ghRows, subRow, ownUsers] = await Promise.all([
+  const [mcp24h, mcp7d, crawlerRow, recentUsers, topTools, topGates, topErrors, npmTrend, npmLatest, ghRows, subRow, ownUsers, npmDailyRows, mcpDailyRows] = await Promise.all([
     queryMcpWindow(24),
     queryMcpWindow(168),
     sql`
@@ -311,6 +327,45 @@ export async function queryDailyDigest(options: {
           LIMIT 8
         `
       : Promise.resolve([]),
+    sql`
+      SELECT
+        to_char(day, 'YYYY-MM-DD') AS day,
+        COALESCE(SUM(value) FILTER (WHERE metric = '@smallwebco/tinypivot-react'), 0)::int AS react,
+        COALESCE(SUM(value) FILTER (WHERE metric = '@smallwebco/tinypivot-vue'), 0)::int AS vue,
+        COALESCE(BOOL_OR(COALESCE((meta->>'isPublishWindow')::boolean, false)) FILTER (WHERE metric IN ('@smallwebco/tinypivot-react', '@smallwebco/tinypivot-vue')), false) AS is_publish_window
+      FROM growth_daily
+      WHERE source = 'npm'
+        AND day >= CURRENT_DATE - 14
+        AND day < CURRENT_DATE
+      GROUP BY day
+      ORDER BY day ASC
+    `,
+    sql`
+      WITH per_day_anon AS (
+        SELECT
+          date_trunc('day', ts AT TIME ZONE 'UTC')::date AS day,
+          anon_id,
+          BOOL_OR(event = 'tool_call') AS has_tool,
+          BOOL_OR(event = 'server_start') AS has_start,
+          BOOL_OR(event = 'init') AS has_init
+        FROM telemetry_events
+        WHERE ts >= now() - INTERVAL '14 days'
+          AND anon_id IS NOT NULL
+          AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
+          AND COALESCE(client, '') NOT LIKE '%-local'
+          AND COALESCE(client, '') NOT LIKE '%-probe'
+          AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        GROUP BY 1, 2
+      )
+      SELECT
+        to_char(day, 'YYYY-MM-DD') AS day,
+        COUNT(*) FILTER (WHERE has_tool)::int AS active,
+        COUNT(*) FILTER (WHERE has_start AND NOT has_tool)::int AS started_only,
+        COUNT(*) FILTER (WHERE has_init AND NOT has_tool AND NOT has_start)::int AS init_only
+      FROM per_day_anon
+      GROUP BY 1
+      ORDER BY 1 ASC
+    `,
   ])
 
   const latestMap = new Map<string, { day: string, value: number, isPublishWindow: boolean }>()
@@ -376,6 +431,18 @@ export async function queryDailyDigest(options: {
     subscribers,
     ownActivity24h: mapUserRows(ownUsers),
     recentExternalUsers24h: mapUserRows(recentUsers),
+    npmDaily14d: (npmDailyRows as Array<Record<string, unknown>>).map(r => ({
+      day: String(r.day),
+      react: Number(r.react ?? 0),
+      vue: Number(r.vue ?? 0),
+      isPublishWindow: Boolean(r.is_publish_window),
+    })),
+    mcpDaily14d: (mcpDailyRows as Array<Record<string, unknown>>).map(r => ({
+      day: String(r.day),
+      active: Number(r.active ?? 0),
+      startedOnly: Number(r.started_only ?? 0),
+      initOnly: Number(r.init_only ?? 0),
+    })),
     topTools7d: (topTools as Array<Record<string, unknown>>).map(r => ({
       tool: String(r.tool),
       calls: Number(r.calls ?? 0),
@@ -400,6 +467,106 @@ export async function queryDailyDigest(options: {
       day: r.day ? String(r.day) : null,
     })),
   }
+}
+
+function fmtCompactCount(n: number): string {
+  if (n >= 1000)
+    return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`
+  return String(n)
+}
+
+/**
+ * Email-safe vertical bar chart (pure HTML table — Gmail strips inline <svg>).
+ * Publish-window spikes are capped at the clean-day scale and shaded amber so
+ * organic daily installs remain readable.
+ */
+function renderNpmInstallsChartHtml(points: DailyNpmInstallPoint[]): string {
+  if (points.length === 0)
+    return ''
+
+  const cleanTotals = points
+    .filter(p => !p.isPublishWindow)
+    .map(p => p.react + p.vue)
+  const scaleMax = Math.max(1, ...(cleanTotals.length > 0 ? cleanTotals : points.map(p => p.react + p.vue)))
+  const chartHeight = 76
+  const colPct = (100 / points.length).toFixed(2)
+
+  const bars = points.map((p) => {
+    const total = p.react + p.vue
+    const capped = Math.min(total, scaleMax)
+    const barPx = total > 0 ? Math.max(4, Math.round((capped / scaleMax) * chartHeight)) : 1
+    const color = p.isPublishWindow ? '#c99a3a' : (total > 0 ? '#1d7a4f' : '#e6e0d4')
+    const label = total > 0 ? `${fmtCompactCount(total)}${p.isPublishWindow ? '*' : ''}` : ''
+    const dayShort = p.day.slice(5)
+    return `
+      <td width="${colPct}%" valign="bottom" style="padding:0 2px;text-align:center;vertical-align:bottom;">
+        <div style="font-size:9px;line-height:1.1;color:${p.isPublishWindow ? '#8a6318' : '#5e584e'};font-family:ui-monospace,Menlo,monospace;margin-bottom:3px;">${esc(label)}</div>
+        <div style="height:${barPx}px;background:${color};border-radius:2px 2px 0 0;margin:0 auto;max-width:22px;"></div>
+        <div style="font-size:8.5px;line-height:1.2;color:#777064;font-family:ui-monospace,Menlo,monospace;margin-top:4px;white-space:nowrap;">${esc(dayShort)}</div>
+      </td>
+    `
+  }).join('')
+
+  return `
+    <div style="margin-top:14px;padding-top:10px;border-top:1px solid #eee9df;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:8px;">Daily UI Installs (React + Vue, Last ${points.length}d)</div>
+      <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed;">
+        <tr>${bars}</tr>
+      </table>
+      <div style="margin-top:6px;font-size:10.5px;color:#6d665a;">
+        <span style="display:inline-block;width:8px;height:8px;background:#1d7a4f;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Clean day
+        &nbsp;&nbsp;
+        <span style="display:inline-block;width:8px;height:8px;background:#c99a3a;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>* Publish-window mirror spike (capped at clean scale)
+      </div>
+    </div>
+  `
+}
+
+function renderMcpInstallsChartHtml(points: DailyMcpInstallPoint[]): string {
+  if (points.length === 0)
+    return ''
+
+  const totals = points.map(p => p.active + p.startedOnly + p.initOnly)
+  const scaleMax = Math.max(1, ...totals)
+  const chartHeight = 64
+  const colPct = (100 / points.length).toFixed(2)
+
+  const bars = points.map((p) => {
+    const total = p.active + p.startedOnly + p.initOnly
+    const segPx = (v: number) => (v > 0 ? Math.max(4, Math.round((v / scaleMax) * chartHeight)) : 0)
+    const activePx = segPx(p.active)
+    const startedPx = segPx(p.startedOnly)
+    const initPx = segPx(p.initOnly)
+    const stack = [
+      initPx > 0 ? `<div style="height:${initPx}px;background:#cfc7b8;margin:0 auto;max-width:26px;"></div>` : '',
+      startedPx > 0 ? `<div style="height:${startedPx}px;background:#2f7fa3;margin:0 auto;max-width:26px;"></div>` : '',
+      activePx > 0 ? `<div style="height:${activePx}px;background:#1d7a4f;margin:0 auto;max-width:26px;"></div>` : '',
+    ].filter(Boolean).join('') || `<div style="height:1px;background:#e6e0d4;margin:0 auto;max-width:26px;"></div>`
+    const dayShort = p.day.slice(5)
+    return `
+      <td width="${colPct}%" valign="bottom" style="padding:0 3px;text-align:center;vertical-align:bottom;">
+        <div style="font-size:10px;line-height:1.1;color:#1f1d1a;font-weight:700;font-family:ui-monospace,Menlo,monospace;margin-bottom:3px;">${total > 0 ? total : ''}</div>
+        <div style="border-radius:2px 2px 0 0;overflow:hidden;max-width:26px;margin:0 auto;">${stack}</div>
+        <div style="font-size:9px;line-height:1.2;color:#777064;font-family:ui-monospace,Menlo,monospace;margin-top:4px;white-space:nowrap;">${esc(dayShort)}</div>
+      </td>
+    `
+  }).join('')
+
+  return `
+    <div style="margin-top:12px;padding-top:10px;border-top:1px solid #eee9df;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:8px;">External MCP Installs Over Time (Unique Devices / Day)</div>
+      <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed;">
+        <tr>${bars}</tr>
+      </table>
+      <div style="margin-top:6px;font-size:10.5px;color:#6d665a;">
+        <span style="display:inline-block;width:8px;height:8px;background:#1d7a4f;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Active (tools)
+        &nbsp;&nbsp;
+        <span style="display:inline-block;width:8px;height:8px;background:#2f7fa3;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Started (no tools yet)
+        &nbsp;&nbsp;
+        <span style="display:inline-block;width:8px;height:8px;background:#cfc7b8;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Init-only
+      </div>
+    </div>
+  `
 }
 
 export function buildDailyDigestEmail(data: DailyDigestData): {
@@ -503,6 +670,9 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     </li>
   `).join('')
 
+  const mcpChartHtml = renderMcpInstallsChartHtml(data.mcpDaily14d ?? [])
+  const npmChartHtml = renderNpmInstallsChartHtml(data.npmDaily14d ?? [])
+
   const html = `<!DOCTYPE html>
 <html>
 <body style="margin:0;padding:16px;background:#faf8f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif;color:#1f1d1a;">
@@ -537,6 +707,7 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
       ${passiveUsersHtml}
       ${ownUsersHtml}
       ${data.crawlerHits24h > 0 ? `<p style="margin:8px 0 0;font-size:11.5px;color:#6d665a;">Excluded ${data.crawlerHits24h} automated registry probe hit${data.crawlerHits24h === 1 ? '' : 's'} (e.g. mcpwatch-probe).</p>` : ''}
+      ${mcpChartHtml}
       ${toolsHtml}
       ${gatesHtml}
       ${errorsHtml}
@@ -554,6 +725,7 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
         </thead>
         <tbody>${npmRowsHtml}</tbody>
       </table>
+      ${npmChartHtml}
     </div>
 
     <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:12px 14px;margin-bottom:12px;">
