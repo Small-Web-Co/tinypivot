@@ -350,6 +350,7 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       sessionId: id,
       formatSql: studio.formatSql,
     })
+    isolated.copyRerunsFrom(studio)
     await isolated.hydrateFromHistory()
     const unsubscribe = isolated.subscribe(() => {
       sendToSession(id, 'studio', snapshotFor(isolated))
@@ -382,17 +383,18 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       if (!sql || sql.length > MAX_SQL_CHARS)
         return sendJson(res, 400, { error: 'Send one SELECT statement.' })
       const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 120) : undefined
+      const connector = typeof body.connector === 'string' && body.connector.trim() ? body.connector.trim() : undefined
       try {
         const updateStepId = typeof body.updateStepId === 'string' && body.updateStepId ? body.updateStepId : undefined
         if (updateStepId) {
-          const { step, dataset, truncated } = await target.updateStepSql(updateStepId, sql, { name })
+          const { step, dataset, truncated, connectorId, connectorLabel } = await target.updateStepSql(updateStepId, sql, { name, connector })
           sendSessionUpdate(target, dataset.id)
-          return sendJson(res, 200, { stepId: step.id, datasetId: dataset.id, rows: dataset.rows.length, truncated, updated: true })
+          return sendJson(res, 200, { stepId: step.id, datasetId: dataset.id, rows: dataset.rows.length, truncated, updated: true, connectorId, connectorLabel })
         }
         const viewFromStepId = typeof body.fromStepId === 'string' ? body.fromStepId : undefined
-        const { dataset, truncated } = await target.runQuery({ sql, name, actor: 'user', viewFromStepId })
+        const { dataset, truncated, connectorId, connectorLabel } = await target.runQuery({ sql, name, actor: 'user', viewFromStepId, connector })
         sendSessionUpdate(target, dataset.id)
-        return sendJson(res, 200, { datasetId: dataset.id, rows: dataset.rows.length, truncated })
+        return sendJson(res, 200, { datasetId: dataset.id, rows: dataset.rows.length, truncated, connectorId, connectorLabel })
       }
       catch (error) {
         return sendJson(res, 400, { error: errorMessage(error) })

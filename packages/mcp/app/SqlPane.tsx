@@ -1,6 +1,6 @@
 import type { ChartConfig, PivotConfig } from '@smallwebco/tinypivot-core'
 import type { LineageStep } from '../src/lineage'
-import type { StepRevision } from '../src/studio-protocol'
+import type { SqlConnectorInfo, StepRevision } from '../src/studio-protocol'
 import { SQLDialect, sql as sqlLanguage } from '@codemirror/lang-sql'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { Compartment, Prec } from '@codemirror/state'
@@ -63,6 +63,7 @@ interface SqlPaneProps extends PaneReorderProps {
   /** Active step and all session steps for computing proof-of-work lineage & upstream raw-row links. */
   activeStep?: LineageStep
   allSteps?: LineageStep[]
+  connectors?: SqlConnectorInfo[]
   onOpenStepById?: (stepId: string) => void
   /** Active dataset & chart/pivot metadata for the read-only Lineage / Proof-of-Work tab. */
   datasetId?: string
@@ -380,6 +381,7 @@ export function SqlPane({
   stepRevisions,
   activeStep,
   allSteps = [],
+  connectors = [{ id: 'duckdb', label: 'DuckDB', dialect: 'duckdb' }],
   onOpenStepById,
   datasetId,
   rowCount,
@@ -442,8 +444,33 @@ export function SqlPane({
   const syncingEditorRef = useRef(false)
 
   const activeSqlTool = sqlTool ?? activeStep?.sqlTool ?? activeStep?.tool
-  const sqlfluffDialect = workup?.dialectId
-    ?? (activeSqlTool ? (SQLFLUFF_DIALECT_BY_TOOL[activeSqlTool] ?? 'duckdb') : 'duckdb')
+  const remoteConnectors = useMemo(() => connectors.filter(c => c.id !== 'duckdb'), [connectors])
+  const inferredConnectorId = useMemo(() => {
+    if (activeSqlTool && connectors.some(c => c.id === activeSqlTool))
+      return activeSqlTool
+    if (workup?.dialectId) {
+      const byDialect = remoteConnectors.find(c => c.dialect === workup.dialectId)
+      if (byDialect)
+        return byDialect.id
+    }
+    const hasThreePartFqdn = /\bFROM\s+[`"]?[A-Z_][\w$]*[`"]?\.[`"]?[A-Z_][\w$]*[`"]?\.[`"]?[A-Z_][\w$]*[`"]?/i.test(resolvedSql)
+    if (hasThreePartFqdn && remoteConnectors.length === 1)
+      return remoteConnectors[0].id
+    return 'duckdb'
+  }, [activeSqlTool, connectors, remoteConnectors, resolvedSql, workup?.dialectId])
+
+  const [connectorOverride, setConnectorOverride] = useState<string | null>(null)
+  useEffect(() => {
+    setConnectorOverride(null)
+  }, [effectiveSyncKey])
+  const activeConnectorId = connectorOverride && connectors.some(c => c.id === connectorOverride)
+    ? connectorOverride
+    : inferredConnectorId
+  const activeConnector = connectors.find(c => c.id === activeConnectorId) ?? connectors[0]
+
+  const sqlfluffDialect = activeConnector?.dialect && activeConnector.id !== 'duckdb'
+    ? activeConnector.dialect
+    : (workup?.dialectId ?? (activeSqlTool ? (SQLFLUFF_DIALECT_BY_TOOL[activeSqlTool] ?? 'duckdb') : 'duckdb'))
 
   const changeSqlFontSize = useCallback((updater: number | ((prev: number) => number)) => {
     setSqlFontSize((prev) => {
@@ -611,14 +638,16 @@ export function SqlPane({
     setError(null)
     try {
       const updateStepId = mode === 'update' && fromStepId ? fromStepId : undefined
-      const out = await postToStudio<{ datasetId: string, rows: number, truncated: boolean, updated?: boolean }>('/api/studio/query', {
+      const out = await postToStudio<{ datasetId: string, rows: number, truncated: boolean, updated?: boolean, connectorLabel?: string }>('/api/studio/query', {
         sessionId,
         sql: query,
         name: name.trim() || undefined,
+        connector: activeConnectorId,
         ...(updateStepId ? { updateStepId } : { fromStepId }),
       })
       setName('')
-      notify(`${out.updated ? 'Step updated · ' : ''}${out.rows.toLocaleString()} rows${out.truncated ? ' (capped)' : ''}`)
+      const via = out.connectorLabel ? `${out.connectorLabel} · ` : ''
+      notify(`${via}${out.updated ? 'Step updated · ' : ''}${out.rows.toLocaleString()} rows${out.truncated ? ' (capped)' : ''}`)
     }
     catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -626,7 +655,7 @@ export function SqlPane({
     finally {
       setRunning(false)
     }
-  }, [draftSql, fromStepId, name, notify, running, sessionId])
+  }, [activeConnectorId, draftSql, fromStepId, name, notify, running, sessionId])
   runSqlRef.current = () => void runSql(fromStepId ? 'update' : 'new')
 
   const format = useCallback(async () => {
@@ -766,13 +795,30 @@ export function SqlPane({
                         </button>
                       </div>
                     )}
-                    <span className="tp-ws-pane-meta">
-                      {workup?.isLocalFileOnly
-                        ? `Local file · DuckDB${autoFluffed ? ' · SQLFluff' : ''}`
-                        : warehouseLabel
-                          ? `${warehouseLabel} · ${showingComposedFullCte ? 'full workup CTE' : 'workup query'}${autoFluffed ? ' · SQLFluff' : ''}`
-                          : `${fromStepId ? 'DuckDB · edits preserve step history' : 'DuckDB · read-only · local'}${autoFluffed ? ' · SQLFluff' : ''}`}
-                    </span>
+                    {remoteConnectors.length > 0
+                      ? (
+                          <select
+                            className="tp-sql-connector-select"
+                            aria-label="SQL execution connector"
+                            title={`Run SQL against ${activeConnector?.label ?? 'DuckDB'}`}
+                            value={activeConnectorId}
+                            onChange={e => setConnectorOverride(e.target.value)}
+                          >
+                            {connectors.map(c => (
+                              <option key={c.id} value={c.id}>{c.label}</option>
+                            ))}
+                          </select>
+                        )
+                      : (
+                          <span className="tp-ws-pane-meta tp-ws-connector-pill" title={warehouseLabel ? `${warehouseLabel} (no live warehouse connector configured in Studio)` : 'Local DuckDB'}>
+                            {workup?.isLocalFileOnly
+                              ? 'DuckDB · local file'
+                              : warehouseLabel
+                                ? `${warehouseLabel}`
+                                : 'DuckDB'}
+                            {autoFluffed ? ' · SQLFluff' : ''}
+                          </span>
+                        )}
                   </>
                 )
               : (

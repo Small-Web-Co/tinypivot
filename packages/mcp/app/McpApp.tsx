@@ -1625,6 +1625,7 @@ export function McpApp() {
                         stepRevisions={activeOutput?.step.revisions}
                         activeStep={activeOutput?.step}
                         allSteps={studio.steps}
+                        connectors={studio.connectors}
                         onOpenStepById={(stepId) => {
                           const target = studio.steps.find(s => s.id === stepId)
                           if (target)

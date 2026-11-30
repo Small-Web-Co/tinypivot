@@ -579,7 +579,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   const server = new McpServer(
     {
       name: 'tinypivot',
-      version: '0.9.13',
+      version: '0.9.14',
     },
     {
       capabilities: {
@@ -1240,7 +1240,11 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   // 6. Optional read-only database and warehouse tools: the SQL runs where the data lives.
   for (const warehouse of warehouses) {
     const cache = warehouseCaches.get(warehouse.id)!
-    studio.registerRerun(warehouse.toolName, async sql => (await warehouse.query(sql)).rows)
+    studio.registerRerun(
+      warehouse.toolName,
+      async sql => (await warehouse.query(sql)).rows,
+      { label: warehouse.label, dialect: warehouse.id },
+    )
     server.registerTool(
       warehouse.toolName,
       {

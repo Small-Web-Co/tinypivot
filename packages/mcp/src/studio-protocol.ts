@@ -119,6 +119,16 @@ export interface AgentHint {
   command?: string
 }
 
+/** An active SQL execution engine available to Studio's Save & Run toolbar (DuckDB + connected warehouses). */
+export interface SqlConnectorInfo {
+  /** Engine id (`'duckdb'`, `'query_snowflake'`, `'query_bigquery'`, `'query_postgres'`, etc.). */
+  id: string
+  /** Short human label shown in the Studio SQL toolbar (e.g. `'Snowflake'`, `'DuckDB'`). */
+  label: string
+  /** SQLFluff dialect id (`'snowflake'`, `'bigquery'`, `'postgres'`, `'duckdb'`, etc.). */
+  dialect: string
+}
+
 /** What the browser Studio shows: the trace, saved pulls, isolated session info and how to reach the agent. */
 export interface StudioSnapshot {
   /** Which isolated session this snapshot belongs to. */
@@ -140,6 +150,8 @@ export interface StudioSnapshot {
   historyEnabled: boolean
   /** Ids of the datasets loaded right now in THIS isolated session, so a step can open its dataset directly. */
   loadedIds: string[]
+  /** SQL connectors available to execute edits in Studio (always includes DuckDB, plus any configured warehouses). */
+  connectors?: SqlConnectorInfo[]
   /** The agent the Studio talks to, and the ways it reaches it live right now (empty: the Studio cannot message it). */
   agent: { name?: string, live: string[], busy: boolean, hint?: AgentHint }
 }

@@ -11,7 +11,7 @@ import { formatSessionList, HistoryStore } from './history.js'
 import { runInitCommand } from './init.js'
 import { refreshLicense } from './license-refresh.js'
 import { isMcpLicenseKey, isValidDemoToken } from './license.js'
-import { createTinyPivotMcpServer, loadAppHtml, resolveLicenseKey } from './server.js'
+import { createTinyPivotMcpServer, loadAppHtml, resolveLicenseKey, warehousesFromEnv } from './server.js'
 import { DatasetStore, FREE_TIER_ROW_LIMIT, getPreferencesPath, loadSavedVisualTheme, parseDelimitedText, saveVisualThemePreference } from './store.js'
 import { Studio } from './studio.js'
 import { formatDatasetSummary, formatPivotSummary } from './summary.js'
@@ -414,6 +414,11 @@ Options:
     maxRowsPerDataset: hasFeature(isPro, 'unlimited_rows') ? Number.POSITIVE_INFINITY : FREE_TIER_ROW_LIMIT,
   })
   const studio = new Studio(store, { history, sessionId: targetId })
+  if (hasFeature(isPro, 'direct_warehouses')) {
+    for (const wh of warehousesFromEnv()) {
+      studio.registerRerun(wh.toolName, async sql => (await wh.query(sql)).rows, { label: wh.label, dialect: wh.id })
+    }
+  }
   const hydratedCount = await studio.hydrateFromHistory()
 
   const handle = await startCompanionServer({

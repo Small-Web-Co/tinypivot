@@ -1,6 +1,6 @@
 import type { ChartConfig, ChartSortOrder, ChartThemePreset, DataGridViewMode, DrillThroughResult, PivotConfig, Theme } from '@smallwebco/tinypivot-core'
 import type { LineageStep } from '../src/lineage'
-import type { StepRevision } from '../src/studio-protocol'
+import type { SqlConnectorInfo, StepRevision } from '../src/studio-protocol'
 import type { SessionOutput } from './runs'
 import type { WorkbenchTable } from './SqlPane'
 import type { DropEdge, WorkspaceLayout, WorkspacePaneId } from './workspaceLayout'
@@ -53,6 +53,7 @@ interface StudioWorkspaceProps {
   stepRevisions?: StepRevision[]
   activeStep?: LineageStep
   allSteps?: LineageStep[]
+  connectors?: SqlConnectorInfo[]
   onOpenStepById?: (stepId: string) => void
   onRestoreRevision: (revisionIndex: number) => Promise<void>
   tables: WorkbenchTable[]
@@ -254,6 +255,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     stepRevisions,
     activeStep,
     allSteps,
+    connectors,
     onOpenStepById,
     onRestoreRevision,
     tables,
@@ -761,6 +763,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                             stepRevisions={stepRevisions}
                             activeStep={activeStep}
                             allSteps={allSteps}
+                            connectors={connectors}
                             onOpenStepById={onOpenStepById}
                             datasetId={datasetId}
                             rowCount={totalRows}

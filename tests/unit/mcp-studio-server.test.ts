@@ -325,3 +325,69 @@ describe('studio one-time release-updates opt-in', () => {
     }
   })
 })
+
+describe('studio SQL connector routing (Save & Run against connected warehouses)', () => {
+  it('routes Save & Run on chart/load steps with warehouse FQDNs to the connected Snowflake connector and explains clearly when unconnected', async () => {
+    const sfSql = `WITH dupixent_volume_by_state AS (
+      SELECT coalesce(hcp_state_abr, 'Unknown') AS state, count(*) AS claims
+      FROM DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.E2EGTN_DUPIXENT_FACT_RX_CLAIMS
+      WHERE claim_date BETWEEN '2025-10-01' AND '2026-10-30'
+      GROUP BY 1
+    )
+    SELECT * FROM dupixent_volume_by_state ORDER BY claims DESC`
+
+    // 1) With Snowflake connector registered: Save & Run on a configure_chart or load_data step runs against Snowflake!
+    const store = new DatasetStore()
+    const studio = new Studio(store)
+    const executedOnSnowflake: string[] = []
+    studio.registerRerun('query_snowflake', async (sql) => {
+      executedOnSnowflake.push(sql)
+      return [
+        { state: 'CA', claims: 14200 },
+        { state: 'TX', claims: 11800 },
+      ]
+    }, { label: 'Snowflake', dialect: 'snowflake' })
+
+    expect(studio.snapshot().connectors).toEqual([
+      { id: 'duckdb', label: 'DuckDB', dialect: 'duckdb' },
+      { id: 'query_snowflake', label: 'Snowflake', dialect: 'snowflake' },
+    ])
+
+    const ds = store.register({ id: 'dupixent_state', name: 'Dupixent by state', source: 'load_data', rows: [{ state: 'CA', claims: 14000 }] })
+    const step = studio.recordDatasetStep(ds, { actor: 'agent', tool: 'configure_chart', sql: sfSql })
+
+    const handle = await startCompanionServer({ store, studio, loadHtml: async () => '' })
+    try {
+      const updated = await fetch(`${handle.url}/api/studio/query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [STUDIO_HEADER]: '1' },
+        body: JSON.stringify({ sessionId: studio.sessionId, sql: sfSql, updateStepId: step.id }),
+      })
+      expect(updated.status).toBe(200)
+      const body = await updated.json() as { rows: number, updated: boolean, connectorId: string, connectorLabel: string }
+      expect(body).toMatchObject({ rows: 2, updated: true, connectorId: 'query_snowflake', connectorLabel: 'Snowflake' })
+      expect(executedOnSnowflake).toHaveLength(1)
+
+      // Fresh "New step" warehouse CTE also routes to Snowflake automatically!
+      const fresh = await fetch(`${handle.url}/api/studio/query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [STUDIO_HEADER]: '1' },
+        body: JSON.stringify({ sessionId: studio.sessionId, sql: sfSql, name: 'Fresh SF cut' }),
+      })
+      expect(fresh.status).toBe(200)
+      const freshBody = await fresh.json() as { rows: number, connectorId: string, connectorLabel: string }
+      expect(freshBody).toMatchObject({ rows: 2, connectorId: 'query_snowflake', connectorLabel: 'Snowflake' })
+      expect(executedOnSnowflake).toHaveLength(2)
+    }
+    finally {
+      await handle.close()
+    }
+
+    // 2) Without any warehouse connector configured: returns clear actionable message instead of DuckDB Catalog Error
+    const disconnectedStore = new DatasetStore()
+    const disconnectedStudio = new Studio(disconnectedStore)
+    await expect(disconnectedStudio.runQuery({ sql: sfSql, actor: 'user' }))
+      .rejects
+      .toThrow(/DA_US_PHARMA_GTN_PROD\.GTN_PROD_MA_SBOX\.E2EGTN_DUPIXENT_FACT_RX_CLAIMS.*no warehouse connector is configured/i)
+  })
+})

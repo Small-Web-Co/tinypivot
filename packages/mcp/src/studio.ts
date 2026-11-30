@@ -3,7 +3,7 @@ import type { ClaimSource } from './claims.js'
 import type { HistoryEntry, RecordInput } from './history.js'
 import type { SqlFormatter } from './sql-format.js'
 import type { DatasetStore, RowFilter, StoredDataset } from './store.js'
-import type { AgentHint, Fingerprint, NoteAttachment, SourceFile, StepActor, StepCheck, StepRevision, StudioFile, StudioNote, StudioSnapshot, TraceStep } from './studio-protocol.js'
+import type { AgentHint, Fingerprint, NoteAttachment, SourceFile, SqlConnectorInfo, StepActor, StepCheck, StepRevision, StudioFile, StudioNote, StudioSnapshot, TraceStep } from './studio-protocol.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -36,6 +36,25 @@ export interface StudioQueryInput {
   chartConfig?: Partial<ChartConfig>
   /** A step whose chart or pivot the result keeps, when the result still has the fields it uses. */
   viewFromStepId?: string
+  /** Optional explicit SQL connector id (`'duckdb'`, `'query_snowflake'`, etc.) chosen in Studio. */
+  connector?: string
+}
+
+const DEFAULT_CONNECTOR_META: Record<string, { label: string, dialect: string }> = {
+  query_snowflake: { label: 'Snowflake', dialect: 'snowflake' },
+  query_bigquery: { label: 'BigQuery', dialect: 'bigquery' },
+  query_databricks: { label: 'Databricks', dialect: 'databricks' },
+  query_postgres: { label: 'Postgres', dialect: 'postgres' },
+  query_clickhouse: { label: 'ClickHouse', dialect: 'clickhouse' },
+  query_mysql: { label: 'MySQL', dialect: 'mysql' },
+}
+
+const FILE_EXT_RE = /\.(?:csv|tsv|parquet|json|jsonl|ndjson|xlsx|xls)$/i
+
+interface RemoteRunner {
+  run: (sql: string) => Promise<Record<string, unknown>[]>
+  label: string
+  dialect: string
 }
 
 /** Steps kept in memory and shown in the Studio; the file keeps more. */
@@ -240,7 +259,7 @@ export class Studio {
   /** Each step's SQL as SQLFluff lays it out, once formatted (null: SQLFluff is not available). */
   private readonly formattedSql = new Map<string, string | null>()
   /** Tools whose SQL runs in a database or warehouse, with how to run it there again. */
-  private readonly remoteRuns = new Map<string, (sql: string) => Promise<Record<string, unknown>[]>>()
+  private readonly remoteRuns = new Map<string, RemoteRunner>()
 
   /**
    * Which conversation this Studio belongs to. Each server process is one conversation, so its
@@ -258,16 +277,142 @@ export class Studio {
   }
 
   /** Lets steps from a direct database tool run their SQL there again, instead of in the local DuckDB. */
-  registerRerun(tool: string, run: (sql: string) => Promise<Record<string, unknown>[]>): void {
-    this.remoteRuns.set(tool, run)
+  registerRerun(
+    tool: string,
+    run: (sql: string) => Promise<Record<string, unknown>[]>,
+    meta?: { label?: string, dialect?: string },
+  ): void {
+    const fallback = DEFAULT_CONNECTOR_META[tool] ?? {
+      label: tool.replace(/^query_/, '').replace(/^\w/, c => c.toUpperCase()),
+      dialect: tool.replace(/^query_/, ''),
+    }
+    this.remoteRuns.set(tool, {
+      run,
+      label: meta?.label ?? fallback.label,
+      dialect: meta?.dialect ?? fallback.dialect,
+    })
   }
 
-  /** Runs a step's SQL where that step's data lives: its database for direct tools, else DuckDB. */
-  private async runStepSql(tool: string | undefined, sql: string, sessionKey: string): Promise<{ rows: Record<string, unknown>[], truncated: boolean }> {
-    const remote = tool ? this.remoteRuns.get(tool) : undefined
-    if (remote)
-      return { rows: await remote(sql), truncated: false }
-    return this.duck.run(sql, this.queryViews(sessionKey))
+  /** Copies registered warehouse connectors onto an isolated/reopened session Studio. */
+  copyRerunsFrom(other: Studio): void {
+    for (const [tool, entry] of other.remoteRuns.entries())
+      this.remoteRuns.set(tool, entry)
+  }
+
+  /** Lists active SQL connectors available in Studio (DuckDB + any configured warehouses). */
+  connectors(): SqlConnectorInfo[] {
+    return [
+      { id: 'duckdb', label: 'DuckDB', dialect: 'duckdb' },
+      ...[...this.remoteRuns.entries()].map(([id, entry]) => ({ id, label: entry.label, dialect: entry.dialect })),
+    ]
+  }
+
+  /** Finds the originating SQL tool (e.g. `query_snowflake`) for a dataset when a chart/pivot step inherited its SQL. */
+  private originToolForDataset(datasetId?: string): string | undefined {
+    if (!datasetId)
+      return undefined
+    for (let i = this.steps.length - 1; i >= 0; i--) {
+      const s = this.steps[i]
+      if (s.datasetId === datasetId && s.sql && this.remoteRuns.has(s.tool))
+        return s.tool
+    }
+    return undefined
+  }
+
+  /**
+   * Resolves which SQL engine should run `sql`:
+   * 1) explicit UI connector choice (`requested`)
+   * 2) step's own tool or originating dataset's warehouse tool (`stepTool` / `inheritedTool`)
+   * 3) auto-detection when `sql` targets remote warehouse FQDNs (`database.schema.table`)
+   * 4) local DuckDB otherwise
+   */
+  private resolveExecutionTarget(opts: {
+    requested?: string
+    stepTool?: string
+    inheritedTool?: string
+    sql: string
+    sessionKey: string
+  }): { id: string, label: string, runner?: RemoteRunner } {
+    const { requested, stepTool, inheritedTool, sql, sessionKey } = opts
+    if (requested === 'duckdb')
+      return { id: 'duckdb', label: 'DuckDB' }
+    if (requested) {
+      const explicit = this.remoteRuns.get(requested)
+      if (!explicit)
+        throw new Error(`Connector "${requested}" is not configured in this Studio session.`)
+      return { id: requested, label: explicit.label, runner: explicit }
+    }
+
+    const localViews = new Set(this.queryViews(sessionKey).map(v => v.name.toLowerCase()))
+    const sources = extractSqlLineage(sql).sources
+    const usesLocalSource = sources.some((src) => {
+      const clean = src.replace(/^["'`]|["'`]$/g, '')
+      return localViews.has(clean.toLowerCase()) || FILE_EXT_RE.test(clean) || clean.includes('/') || clean.includes('\\')
+    })
+
+    // If the SQL references local DuckDB tables/files directly, always run in DuckDB.
+    if (usesLocalSource && !sources.some(s => s.split('.').length >= 3))
+      return { id: 'duckdb', label: 'DuckDB' }
+
+    const directTool = stepTool && this.remoteRuns.has(stepTool)
+      ? stepTool
+      : (inheritedTool && this.remoteRuns.has(inheritedTool) ? inheritedTool : undefined)
+    if (directTool) {
+      const runner = this.remoteRuns.get(directTool)!
+      return { id: directTool, label: runner.label, runner }
+    }
+
+    // Detect 3-part warehouse FQDN (DATABASE.SCHEMA.TABLE) or non-local 2-part SCHEMA.TABLE.
+    const remoteFqdns = sources.filter((src) => {
+      const clean = src.replace(/^["'`]|["'`]$/g, '')
+      if (localViews.has(clean.toLowerCase()) || FILE_EXT_RE.test(clean) || clean.includes('/') || clean.includes('\\'))
+        return false
+      return clean.split('.').filter(Boolean).length >= 2
+    })
+
+    if (remoteFqdns.length > 0) {
+      const guessedDialect = sqlfluffDialectForSql(sql)
+      for (const [id, runner] of this.remoteRuns.entries()) {
+        if (runner.dialect === guessedDialect)
+          return { id, label: runner.label, runner }
+      }
+      if (this.remoteRuns.size === 1) {
+        const [[id, runner]] = [...this.remoteRuns.entries()]
+        return { id, label: runner.label, runner }
+      }
+      if (this.remoteRuns.size > 1) {
+        const names = [...this.remoteRuns.values()].map(r => r.label).join(', ')
+        throw new Error(`Multiple warehouse connectors are active (${names}). Pick the connector in the SQL toolbar before running.`)
+      }
+      throw new Error(
+        `This SQL queries warehouse table "${remoteFqdns[0]}", which does not exist in local DuckDB, and no warehouse connector is configured in this Studio session. `
+        + 'Configure your warehouse connector (e.g. TINYPIVOT_SNOWFLAKE_CONNECTION=default or TINYPIVOT_SNOWFLAKE_ACCOUNT + TINYPIVOT_SNOWFLAKE_USER) and restart to run warehouse SQL directly from Studio.',
+      )
+    }
+
+    return { id: 'duckdb', label: 'DuckDB' }
+  }
+
+  /** Runs SQL on the resolved connector (connected warehouse or local DuckDB). */
+  private async runStepSql(
+    tool: string | undefined,
+    sql: string,
+    sessionKey: string,
+    options: { requestedConnector?: string, datasetId?: string } = {},
+  ): Promise<{ rows: Record<string, unknown>[], truncated: boolean, connectorId: string, connectorLabel: string }> {
+    const target = this.resolveExecutionTarget({
+      requested: options.requestedConnector,
+      stepTool: tool,
+      inheritedTool: this.originToolForDataset(options.datasetId),
+      sql,
+      sessionKey,
+    })
+    if (target.runner) {
+      const rows = await target.runner.run(sql)
+      return { rows, truncated: false, connectorId: target.id, connectorLabel: target.label }
+    }
+    const res = await this.duck.run(sql, this.queryViews(sessionKey))
+    return { ...res, connectorId: 'duckdb', connectorLabel: 'DuckDB' }
   }
 
   /** Calls `listener` (once per tick at most) whenever the trace or the notes change. */
@@ -322,6 +467,7 @@ export class Studio {
       history: this.history.enabled ? this.history.list(HISTORY_IN_SNAPSHOT) : [],
       historyEnabled: this.history.enabled,
       loadedIds: this.store.listMetadata(sessionKey).map(meta => meta.id),
+      connectors: this.connectors(),
       agent: isLive
         ? { name: this.agentName ? agentLabel(this.agentName) : undefined, live: this.agent.live(), busy: this.agentBusy, ...(this.agentHint ? { hint: this.agentHint } : {}) }
         : { name: undefined, live: [], busy: false },
@@ -599,10 +745,15 @@ export class Studio {
     }
   }
 
-  /** Runs read-only SQL, loads the result as a dataset, saves it and records the step. */
-  async runQuery(input: StudioQueryInput): Promise<{ dataset: StoredDataset, truncated: boolean }> {
+  /** Runs read-only SQL on the resolved connector (connected warehouse or local DuckDB), loads the result, saves it and records the step. */
+  async runQuery(input: StudioQueryInput): Promise<{ dataset: StoredDataset, truncated: boolean, connectorId: string, connectorLabel: string }> {
     const sessionKey = input.sessionKey ?? DEFAULT_SESSION_KEY
-    const result = await this.duck.run(input.sql, this.queryViews(sessionKey))
+    const viewStep = input.viewFromStepId ? this.steps.find(s => s.id === input.viewFromStepId) : undefined
+    const result = await this.runStepSql(viewStep?.tool, input.sql, sessionKey, {
+      requestedConnector: input.connector,
+      datasetId: viewStep?.datasetId,
+    })
+    const recordedTool = result.connectorId === 'duckdb' ? 'query' : result.connectorId
     const dataset = this.store.register({
       name: input.name ?? (input.actor === 'user' ? 'Your query' : 'SQL query'),
       source: input.sql,
@@ -616,8 +767,8 @@ export class Studio {
     })
     const shown = this.keepViewOf(input.viewFromStepId, dataset, sessionKey) ?? dataset
     this.remember(shown, { kind: 'query', source: input.sql })
-    this.recordDatasetStep(shown, { actor: input.actor, tool: 'query', why: input.why, ask: input.ask, sql: input.sql })
-    return { dataset: shown, truncated: result.truncated }
+    this.recordDatasetStep(shown, { actor: input.actor, tool: recordedTool, why: input.why, ask: input.ask, sql: input.sql })
+    return { dataset: shown, truncated: result.truncated, connectorId: result.connectorId, connectorLabel: result.connectorLabel }
   }
 
   /**
@@ -644,14 +795,17 @@ export class Studio {
   async updateStepSql(
     stepId: string,
     sql: string,
-    options: { name?: string, sessionKey?: string } = {},
-  ): Promise<{ step: TraceStep, dataset: StoredDataset, truncated: boolean }> {
+    options: { name?: string, sessionKey?: string, connector?: string } = {},
+  ): Promise<{ step: TraceStep, dataset: StoredDataset, truncated: boolean, connectorId: string, connectorLabel: string }> {
     const step = this.steps.find(s => s.id === stepId)
     if (!step)
       throw new Error('That step is no longer in the trace.')
     const sessionKey = options.sessionKey ?? DEFAULT_SESSION_KEY
     const prevSql = step.sql ?? (step.file ? fileStepSql(step.file, step.where) : undefined)
-    const result = await this.runStepSql(step.tool, sql, sessionKey)
+    const result = await this.runStepSql(step.tool, sql, sessionKey, {
+      requestedConnector: options.connector,
+      datasetId: step.datasetId,
+    })
     const dataset = this.store.register({
       name: options.name ?? step.datasetName ?? 'Edited query',
       source: sql,
@@ -676,6 +830,8 @@ export class Studio {
       note: 'SQL edited',
     }
     step.revisions = [...(step.revisions ?? []), revision].slice(-20)
+    if (result.connectorId !== 'duckdb')
+      step.tool = result.connectorId
     step.sql = sql
     step.datasetId = shown.id
     step.datasetName = shown.name
@@ -701,7 +857,7 @@ export class Studio {
       })
     }
     this.changed()
-    return { step, dataset: shown, truncated: result.truncated }
+    return { step, dataset: shown, truncated: result.truncated, connectorId: result.connectorId, connectorLabel: result.connectorLabel }
   }
 
   /** Restores a step to a previous revision from `step.revisions` while preserving the current state in history. */
@@ -741,7 +897,7 @@ export class Studio {
       step.view = describeView(dataset!)
     }
     else if (target.sql) {
-      const result = await this.runStepSql(step.tool, target.sql, sessionKey)
+      const result = await this.runStepSql(step.tool, target.sql, sessionKey, { datasetId: step.datasetId })
       dataset = this.store.register({
         name: step.datasetName ?? 'Restored query',
         source: target.sql,
@@ -911,9 +1067,9 @@ export class Studio {
   private async checkRerun(sql: string, step: TraceStep, sessionKey: string): Promise<StepCheck> {
     const expected = step.fingerprint!
     try {
-      const result = await this.runStepSql(step.tool, sql, sessionKey)
+      const result = await this.runStepSql(step.tool, sql, sessionKey, { datasetId: step.datasetId })
       const again = fingerprintRows(result.rows)
-      if (step.tool !== 'query' && !this.remoteRuns.has(step.tool))
+      if (step.tool !== 'query' && result.connectorId === 'duckdb')
         return { kind: 'rerun', ok: again.rows === expected.rows, detail: `The SQL gives ${again.rows.toLocaleString('en-US')} rows again; the load had ${expected.rows.toLocaleString('en-US')}.` }
       const ok = again.rows === expected.rows && again.hash === expected.hash
       return { kind: 'rerun', ok, detail: ok ? `Same ${again.rows.toLocaleString('en-US')} rows, same values.` : `Different result: ${again.rows.toLocaleString('en-US')} rows now, ${expected.rows.toLocaleString('en-US')} then${again.rows === expected.rows ? ', with changed values' : ''}.` }

@@ -4119,3 +4119,25 @@ body.tp-resizing-row {
   font-size: 11.5px;
   color: #dc2626;
 }
+
+.tp-sql-connector-select {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--tp-accent-border, rgba(56, 189, 248, 0.35));
+  border-radius: var(--tp-radius, 6px);
+  background: var(--tp-accent-soft, rgba(56, 189, 248, 0.1));
+  color: var(--tp-accent, #38bdf8);
+  font: 600 11px/1 var(--tp-mono, ui-monospace, monospace);
+  cursor: pointer;
+}
+
+.tp-sql-connector-select:focus {
+  outline: none;
+  border-color: var(--tp-accent, #38bdf8);
+}
+
+.tp-ws-connector-pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
