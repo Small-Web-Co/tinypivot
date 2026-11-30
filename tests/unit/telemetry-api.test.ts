@@ -284,26 +284,28 @@ describe('daily usage digest email', () => {
     ],
   }
 
-  it('builds a concise mobile-friendly subject, HTML, and plain text summary separating active and init-only traffic', () => {
+  it('builds a concise mobile-friendly subject, HTML, and plain text summary in plain English', () => {
     const { subject, html, text } = buildDailyDigestEmail(sampleDigest)
-    expect(subject).toBe('TinyPivot Daily: React 90.9/wkday (+67%) · 1 MCP active (24h) · 19★ (+2)')
+    expect(subject).toBe('TinyPivot Daily: 1 MCP user (1 active) · React 90.9/day (+67%) · 19★ (+2)')
     expect(html).toContain('aa11bb22')
-    expect(html).toContain('Init-only / No Tool Calls (1)')
-    expect(html).toContain('b30ba0bc')
+    expect(html).toContain('United States')
+    expect(html).toContain('macOS')
+    expect(html).toContain('3 tool calls')
+    expect(html).toContain('Filtered out likely bots: 1 installer-only ping that never opened TinyPivot and 1 automated registry probe.')
     expect(html).toContain('analyze_pro')
-    expect(html).toContain('Excluded 1 automated registry probe hit')
-    expect(text).toContain('MCP Active (24h): 1 active (1 init-only)')
+    expect(text).toContain('Likely MCP Users (24h): 1 (1 active, 0 installed & opened) | 3 tool calls')
   })
 
-  it('reports 0 active when only init-only or zero-tool-call anons are present', () => {
+  it('highlights likely users who installed and opened TinyPivot even with 0 tool calls', () => {
     const { subject, html, text } = buildDailyDigestEmail({
       ...sampleDigest,
-      mcp24h: { ...sampleDigest.mcp24h, uniqueAnons: 1, activeAnons: 0, initOnlyAnons: 1, toolCalls: 0 },
+      mcp24h: { ...sampleDigest.mcp24h, uniqueAnons: 2, activeAnons: 0, startedOnlyAnons: 1, initOnlyAnons: 1, toolCalls: 0 },
       recentExternalUsers24h: [
-        { anonPrefix: 'b30ba0bc', client: 'claude,cursor,codex', os: 'linux', country: 'DE', tier: 'free', events: 1, toolCalls: 0 },
+        { anonPrefix: 'cd54795f', client: 'pi', os: 'linux', country: 'IT', tier: 'free', events: 4, starts: 3, toolCalls: 0 },
+        { anonPrefix: 'b30ba0bc', client: 'claude,cursor,codex', os: 'linux', country: 'DE', tier: 'free', events: 1, starts: 0, toolCalls: 0 },
       ],
       ownActivity24h: [
-        { anonPrefix: '24f68755', client: 'pi', os: 'darwin', country: 'US', tier: 'pro', events: 12, toolCalls: 6 },
+        { anonPrefix: '24f68755', client: 'pi', os: 'darwin', country: 'US', tier: 'pro', events: 12, starts: 4, toolCalls: 6 },
       ],
       mcpDaily14d: [
         { day: '2026-11-28', active: 0, startedOnly: 0, initOnly: 6 },
@@ -314,15 +316,16 @@ describe('daily usage digest email', () => {
         { day: '2026-11-25', react: 1402, vue: 1288, isPublishWindow: true },
       ],
     })
-    expect(subject).toBe('TinyPivot Daily: React 90.9/wkday (+67%) · 0 MCP active (24h) · 19★ (+2)')
-    expect(html).toContain('No active external tool usage in the last 24h.')
-    expect(html).toContain('Init-only / No Tool Calls (1)')
-    expect(html).toContain('Your Devices — Excluded From Totals (1)')
+    expect(subject).toBe('TinyPivot Daily: 1 MCP user (0 active) · React 90.9/day (+67%) · 19★ (+2)')
+    expect(html).toContain('Italy')
+    expect(html).toContain('installed &amp; opened 3 times (no tool calls yet)')
+    expect(html).toContain('Your Devices — Not Counted Above (1)')
     expect(html).toContain('24f68755')
-    expect(html).toContain('External MCP Installs Over Time')
-    expect(html).toContain('Daily UI Installs (React + Vue, Last 2d)')
+    expect(html).toContain('MCP Installs Over Time')
+    expect(html).toContain('Daily UI Library Installs (React + Vue, Last 2 Days)')
     expect(html).toContain('2.7k*')
-    expect(text).toContain('Your devices (24h, excluded from totals): 24f68755')
+    expect(text).toContain('Italy (Linux, pi): installed & opened 3 times [cd54795f]')
+    expect(text).toContain('Your devices (not counted above): United States/macOS (6 tool calls) [24f68755]')
   })
 
   it('skips sending when unconfigured and posts to Resend when configured', async () => {

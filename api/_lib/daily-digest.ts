@@ -11,6 +11,7 @@ import { getSqlClient } from './telemetry-store.js'
 export interface McpSummary {
   uniqueAnons: number
   activeAnons: number
+  startedOnlyAnons?: number
   initOnlyAnons: number
   proAnons: number
   events: number
@@ -47,6 +48,7 @@ export interface ExternalUserActivity {
   country: string
   tier: string
   events: number
+  starts?: number
   toolCalls: number
 }
 
@@ -103,6 +105,36 @@ function esc(val: unknown): string {
     .replace(/"/g, '&quot;')
 }
 
+const regionNames = typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+  ? new Intl.DisplayNames(['en'], { type: 'region' })
+  : null
+
+function fmtCountry(code: string): string {
+  const upper = code.trim().toUpperCase()
+  if (/^[A-Z]{2}$/.test(upper) && regionNames) {
+    try {
+      return regionNames.of(upper) ?? upper
+    }
+    catch {}
+  }
+  return code
+}
+
+function fmtOs(os: string): string {
+  const lower = os.trim().toLowerCase()
+  if (lower === 'darwin')
+    return 'macOS'
+  if (lower === 'linux')
+    return 'Linux'
+  if (lower === 'win32')
+    return 'Windows'
+  return os
+}
+
+function plural(n: number, singular: string, pluralForm = `${singular}s`): string {
+  return `${n} ${n === 1 ? singular : pluralForm}`
+}
+
 function fmtPctDelta(cur: number | null, prev: number | null): string {
   if (cur === null || prev === null || prev <= 0)
     return ''
@@ -147,6 +179,7 @@ export async function queryDailyDigest(options: {
       SELECT
         (SELECT COUNT(*)::int FROM per_anon) AS unique_anons,
         (SELECT COUNT(*) FILTER (WHERE has_tool)::int FROM per_anon) AS active_anons,
+        (SELECT COUNT(*) FILTER (WHERE has_start AND NOT has_tool)::int FROM per_anon) AS started_only_anons,
         (SELECT COUNT(*) FILTER (WHERE has_init AND NOT has_tool AND NOT has_start)::int FROM per_anon) AS init_only_anons,
         (SELECT COUNT(*) FILTER (WHERE is_pro)::int FROM per_anon) AS pro_anons,
         COUNT(*)::int AS events,
@@ -160,6 +193,7 @@ export async function queryDailyDigest(options: {
     return {
       uniqueAnons: row?.unique_anons ?? 0,
       activeAnons: row?.active_anons ?? 0,
+      startedOnlyAnons: row?.started_only_anons ?? 0,
       initOnlyAnons: row?.init_only_anons ?? 0,
       proAnons: row?.pro_anons ?? 0,
       events: row?.events ?? 0,
@@ -188,6 +222,7 @@ export async function queryDailyDigest(options: {
         COALESCE(MAX(country), '?') AS country,
         COALESCE(MAX(tier), 'free') AS tier,
         COUNT(*)::int AS events,
+        COUNT(*) FILTER (WHERE event = 'server_start')::int AS starts,
         COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls
       FROM telemetry_events
       WHERE ts >= now() - INTERVAL '24 hours'
@@ -196,7 +231,7 @@ export async function queryDailyDigest(options: {
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
       GROUP BY 1
-      ORDER BY tool_calls DESC, events DESC
+      ORDER BY tool_calls DESC, starts DESC, events DESC
       LIMIT 10
     `,
     sql`
@@ -315,6 +350,7 @@ export async function queryDailyDigest(options: {
             COALESCE(MAX(country), '?') AS country,
             COALESCE(MAX(tier), 'free') AS tier,
             COUNT(*)::int AS events,
+            COUNT(*) FILTER (WHERE event = 'server_start')::int AS starts,
             COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls
           FROM telemetry_events
           WHERE ts >= now() - INTERVAL '24 hours'
@@ -323,7 +359,7 @@ export async function queryDailyDigest(options: {
             AND COALESCE(client, '') NOT LIKE '%-probe'
             AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
           GROUP BY anon_id
-          ORDER BY tool_calls DESC, events DESC
+          ORDER BY tool_calls DESC, starts DESC, events DESC
           LIMIT 8
         `
       : Promise.resolve([]),
@@ -420,6 +456,7 @@ export async function queryDailyDigest(options: {
       country: String(r.country),
       tier: String(r.tier),
       events: Number(r.events ?? 0),
+      starts: Number(r.starts ?? 0),
       toolCalls: Number(r.tool_calls ?? 0),
     }))
 
@@ -509,14 +546,14 @@ function renderNpmInstallsChartHtml(points: DailyNpmInstallPoint[]): string {
 
   return `
     <div style="margin-top:14px;padding-top:10px;border-top:1px solid #eee9df;">
-      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:8px;">Daily UI Installs (React + Vue, Last ${points.length}d)</div>
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:8px;">Daily UI Library Installs (React + Vue, Last ${points.length} Days)</div>
       <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed;">
         <tr>${bars}</tr>
       </table>
       <div style="margin-top:6px;font-size:10.5px;color:#6d665a;">
-        <span style="display:inline-block;width:8px;height:8px;background:#1d7a4f;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Clean day
+        <span style="display:inline-block;width:8px;height:8px;background:#1d7a4f;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Normal day
         &nbsp;&nbsp;
-        <span style="display:inline-block;width:8px;height:8px;background:#c99a3a;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>* Publish-window mirror spike (capped at clean scale)
+        <span style="display:inline-block;width:8px;height:8px;background:#c99a3a;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>* Release-day spike (npm mirrors)
       </div>
     </div>
   `
@@ -554,19 +591,23 @@ function renderMcpInstallsChartHtml(points: DailyMcpInstallPoint[]): string {
 
   return `
     <div style="margin-top:12px;padding-top:10px;border-top:1px solid #eee9df;">
-      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:8px;">External MCP Installs Over Time (Unique Devices / Day)</div>
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:8px;">MCP Installs Over Time (Unique Devices / Day)</div>
       <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed;">
         <tr>${bars}</tr>
       </table>
       <div style="margin-top:6px;font-size:10.5px;color:#6d665a;">
-        <span style="display:inline-block;width:8px;height:8px;background:#1d7a4f;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Active (tools)
+        <span style="display:inline-block;width:8px;height:8px;background:#1d7a4f;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Active (ran a tool)
         &nbsp;&nbsp;
-        <span style="display:inline-block;width:8px;height:8px;background:#2f7fa3;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Started (no tools yet)
+        <span style="display:inline-block;width:8px;height:8px;background:#2f7fa3;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Installed &amp; opened (likely user)
         &nbsp;&nbsp;
-        <span style="display:inline-block;width:8px;height:8px;background:#cfc7b8;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Init-only
+        <span style="display:inline-block;width:8px;height:8px;background:#cfc7b8;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Setup-only (likely bot)
       </div>
     </div>
   `
+}
+
+function startedOnlyCount(m: McpSummary): number {
+  return m.startedOnlyAnons ?? Math.max(0, m.uniqueAnons - m.activeAnons - m.initOnlyAnons)
 }
 
 export function buildDailyDigestEmail(data: DailyDigestData): {
@@ -578,14 +619,21 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
   const mainRepo = data.github.find(g => g.repo === 'Small-Web-Co/tinypivot')
   const reactPct = react ? fmtPctDelta(react.curWkdayAvg, react.prevWkdayAvg) : ''
   const reactPart = react?.curWkdayAvg != null
-    ? `React ${react.curWkdayAvg}/wkday${reactPct ? ` (${reactPct})` : ''}`
+    ? `React ${react.curWkdayAvg}/day${reactPct ? ` (${reactPct})` : ''}`
     : 'React —'
-  const mcpPart = `${data.mcp24h.activeAnons} MCP active (24h)`
+
+  const startedOnly24h = startedOnlyCount(data.mcp24h)
+  const likelyUsers24h = data.mcp24h.activeAnons + startedOnly24h
+  const likelyUsers7d = data.mcp7d.activeAnons + startedOnlyCount(data.mcp7d)
+
+  const mcpPart = likelyUsers24h > 0
+    ? `${plural(likelyUsers24h, 'MCP user')} (${data.mcp24h.activeAnons} active)`
+    : '0 MCP users (24h)'
   const starPart = mainRepo
     ? `${mainRepo.stars}★${mainRepo.starDelta > 0 ? ` (+${mainRepo.starDelta})` : ''}`
     : ''
 
-  const subject = `TinyPivot Daily: ${[reactPart, mcpPart, starPart].filter(Boolean).join(' · ')}`
+  const subject = `TinyPivot Daily: ${[mcpPart, reactPart, starPart].filter(Boolean).join(' · ')}`
   const dateLabel = data.generatedAt.slice(0, 10)
 
   const npmRowsHtml = data.npm.map((p) => {
@@ -594,7 +642,7 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     const deltaBadge = delta
       ? `<span style="color:${delta.startsWith('+') ? '#145a39' : '#8b3a2b'};font-weight:700;margin-left:4px;">${esc(delta)}</span>`
       : ''
-    const latestTag = p.latestIsPublishWindow ? ' <span style="color:#8a6318;font-size:11px;">(pub)</span>' : ''
+    const latestTag = p.latestIsPublishWindow ? ' <span style="color:#8a6318;font-size:11px;">(release day)</span>' : ''
     return `
       <tr>
         <td style="padding:8px 6px;border-bottom:1px solid #eee9df;font-family:ui-monospace,Menlo,monospace;font-size:13px;font-weight:600;">${esc(p.shortName)}</td>
@@ -604,60 +652,74 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     `
   }).join('')
 
-  const formatUserItem = (u: ExternalUserActivity) => `
-    <li style="margin:0 0 6px;font-size:13px;color:#1f1d1a;">
-      <code style="background:#f2eee6;padding:1px 5px;border-radius:4px;">${esc(u.anonPrefix)}</code>
-      <strong>${esc(u.country)}</strong> · ${esc(u.os)} · ${esc(u.client)} · ${u.events} ev${u.toolCalls > 0 ? ` (<strong>${u.toolCalls} tools</strong>)` : ''}
-    </li>
-  `
+  const formatLikelyUser = (u: ExternalUserActivity) => {
+    const isActive = u.toolCalls > 0
+    const badge = isActive
+      ? '<span style="background:#dff3e8;color:#145a39;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:6px;">active</span>'
+      : '<span style="background:#e2f0f7;color:#1e5d7a;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:6px;">likely user</span>'
+    const starts = u.starts ?? 0
+    const activity = isActive
+      ? `<strong>${plural(u.toolCalls, 'tool call')}</strong>`
+      : starts > 0
+        ? `installed &amp; opened ${plural(starts, 'time')} (no tool calls yet)`
+        : 'installed (no tool calls yet)'
+    return `
+      <li style="margin:0 0 7px;font-size:13px;color:#1f1d1a;line-height:1.4;">
+        ${badge}<strong>${esc(fmtCountry(u.country))}</strong> · ${esc(fmtOs(u.os))} · ${esc(u.client)} — ${activity}
+        <span style="color:#8a8275;font-size:11px;font-family:ui-monospace,Menlo,monospace;">(${esc(u.anonPrefix)})</span>
+      </li>
+    `
+  }
 
   const activeUsers24h = data.recentExternalUsers24h.filter(u => u.toolCalls > 0)
-  const passiveUsers24h = data.recentExternalUsers24h.filter(u => u.toolCalls === 0)
+  const installedUsers24h = data.recentExternalUsers24h.filter(u => u.toolCalls === 0 && (u.starts ?? 0) > 0)
+  const setupOnlyUsers24h = data.recentExternalUsers24h.filter(u => u.toolCalls === 0 && (u.starts ?? 0) === 0)
+  const likelyUsersList24h = [...activeUsers24h, ...installedUsers24h]
 
-  const activeUsersHtml = activeUsers24h.length > 0
-    ? `<ul style="margin:0;padding-left:18px;">${activeUsers24h.map(formatUserItem).join('')}</ul>`
-    : `<p style="margin:0;font-size:13px;color:#6d665a;">No active external tool usage in the last 24h.</p>`
+  const likelyUsersHtml = likelyUsersList24h.length > 0
+    ? `<ul style="margin:0;padding-left:18px;">${likelyUsersList24h.map(formatLikelyUser).join('')}</ul>`
+    : `<p style="margin:0;font-size:13px;color:#6d665a;">No external users installed or ran TinyPivot MCP in the last 24 hours.</p>`
 
-  const passiveUsersHtml = passiveUsers24h.length > 0
-    ? `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed #e6e0d4;">
-        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#777064;margin-bottom:4px;">Init-only / No Tool Calls (${passiveUsers24h.length})</div>
-        <ul style="margin:0;padding-left:18px;color:#6d665a;">
-          ${passiveUsers24h.map(u => `<li style="margin:0 0 3px;font-size:12px;color:#6d665a;"><code style="background:#f2eee6;padding:1px 4px;border-radius:3px;">${esc(u.anonPrefix)}</code> ${esc(u.country)} · ${esc(u.os)} · ${esc(u.client)} · ${u.events} ev</li>`).join('')}
-        </ul>
-      </div>`
+  const filteredParts: string[] = []
+  if (setupOnlyUsers24h.length > 0)
+    filteredParts.push(`${plural(setupOnlyUsers24h.length, 'installer-only ping')} that never opened TinyPivot`)
+  if (data.crawlerHits24h > 0)
+    filteredParts.push(`${plural(data.crawlerHits24h, 'automated registry probe')}`)
+  const filteredNoteHtml = filteredParts.length > 0
+    ? `<p style="margin:8px 0 0;font-size:11.5px;color:#6d665a;">Filtered out likely bots: ${filteredParts.join(' and ')}.</p>`
     : ''
 
   const ownUsers24h = data.ownActivity24h ?? []
   const ownUsersHtml = ownUsers24h.length > 0
     ? `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed #e6e0d4;">
-        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#777064;margin-bottom:4px;">Your Devices — Excluded From Totals (${ownUsers24h.length})</div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#777064;margin-bottom:4px;">Your Devices — Not Counted Above (${ownUsers24h.length})</div>
         <ul style="margin:0;padding-left:18px;color:#6d665a;">
-          ${ownUsers24h.map(u => `<li style="margin:0 0 3px;font-size:12px;color:#6d665a;"><code style="background:#f2eee6;padding:1px 4px;border-radius:3px;">${esc(u.anonPrefix)}</code> <span style="background:#e8eef6;color:#2b4c7e;padding:0 4px;border-radius:3px;font-size:10px;font-weight:700;text-transform:uppercase;">yours</span> ${esc(u.country)} · ${esc(u.os)} · ${esc(u.client)} · ${u.events} ev${u.toolCalls > 0 ? ` (${u.toolCalls} tools)` : ''}</li>`).join('')}
+          ${ownUsers24h.map(u => `<li style="margin:0 0 3px;font-size:12px;color:#6d665a;"><span style="background:#e8eef6;color:#2b4c7e;padding:0 5px;border-radius:3px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:5px;">yours</span>${esc(fmtCountry(u.country))} · ${esc(fmtOs(u.os))} · ${esc(u.client)} — ${u.toolCalls > 0 ? plural(u.toolCalls, 'tool call') : plural(u.events, 'event')} <span style="color:#9a9284;font-family:ui-monospace,Menlo,monospace;">(${esc(u.anonPrefix)})</span></li>`).join('')}
         </ul>
       </div>`
     : ''
 
   const toolsHtml = data.topTools7d.length > 0
     ? `<div style="margin-top:14px;">
-        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:6px;">Top External Tools (7d)</div>
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:6px;">Most Used Tools (Last 7 Days)</div>
         <ul style="margin:0;padding-left:18px;">
-          ${data.topTools7d.map(t => `<li style="margin:0 0 4px;font-size:13px;"><code>${esc(t.tool)}</code>: <strong>${t.calls}</strong>${t.errors > 0 ? ` <span style="color:#8b3a2b;">(${t.errors} err)</span>` : ''}</li>`).join('')}
+          ${data.topTools7d.map(t => `<li style="margin:0 0 4px;font-size:13px;"><code>${esc(t.tool)}</code>: <strong>${plural(t.calls, 'call')}</strong>${t.errors > 0 ? ` <span style="color:#8b3a2b;">(${t.errors} err)</span>` : ''}</li>`).join('')}
         </ul>
       </div>`
     : ''
 
   const gatesHtml = data.topGates7d.length > 0
     ? `<div style="margin-top:14px;">
-        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:6px;">Pro Gate Hits (7d)</div>
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:6px;">Pro Upgrade Prompts Triggered (7d)</div>
         <ul style="margin:0;padding-left:18px;">
-          ${data.topGates7d.map(g => `<li style="margin:0 0 4px;font-size:13px;"><code>${esc(g.feature)}</code>: <strong>${g.hits}</strong> hits (${g.anons} users)</li>`).join('')}
+          ${data.topGates7d.map(g => `<li style="margin:0 0 4px;font-size:13px;"><code>${esc(g.feature)}</code>: <strong>${plural(g.hits, 'time')}</strong> (${plural(g.anons, 'user')})</li>`).join('')}
         </ul>
       </div>`
     : ''
 
   const errorsHtml = data.topErrors7d.length > 0
     ? `<div style="margin-top:14px;">
-        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#8b3a2b;margin-bottom:6px;">External Errors (7d, enum-only)</div>
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#8b3a2b;margin-bottom:6px;">Tool Errors (7d)</div>
         <ul style="margin:0;padding-left:18px;">
           ${data.topErrors7d.map(e => `<li style="margin:0 0 4px;font-size:13px;"><code>${esc(e.errorCode)}</code> on <code>${esc(e.tool)}</code>: <strong>${e.hits}</strong></li>`).join('')}
         </ul>
@@ -686,14 +748,14 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
       <tr>
         <td width="50%" style="padding:0 5px 8px 0;">
           <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:10px 12px;">
-            <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#6d665a;font-weight:700;">MCP Active (24h / 7d)</div>
-            <div style="font-size:20px;font-weight:800;color:#141311;margin:2px 0;">${data.mcp24h.activeAnons} <span style="font-size:13px;font-weight:600;color:#6d665a;">/ ${data.mcp7d.activeAnons} active</span></div>
-            <div style="font-size:11px;color:#5e584e;">${data.mcp24h.toolCalls} tools · ${data.mcp24h.starts} start · ${data.mcp24h.initOnlyAnons} init-only</div>
+            <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#6d665a;font-weight:700;">Likely MCP Users (24h / 7d)</div>
+            <div style="font-size:20px;font-weight:800;color:#141311;margin:2px 0;">${likelyUsers24h} <span style="font-size:13px;font-weight:600;color:#6d665a;">/ ${likelyUsers7d} in 7d</span></div>
+            <div style="font-size:11px;color:#5e584e;">${data.mcp24h.activeAnons} active · ${startedOnly24h} installed · ${plural(data.mcp24h.toolCalls, 'tool call')}</div>
           </div>
         </td>
         <td width="50%" style="padding:0 0 8px 5px;">
           <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:10px 12px;">
-            <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#6d665a;font-weight:700;">React Clean Wkday (30d)</div>
+            <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#6d665a;font-weight:700;">React Daily Installs (30d Avg)</div>
             <div style="font-size:20px;font-weight:800;color:#141311;margin:2px 0;">${react?.curWkdayAvg != null ? esc(react.curWkdayAvg) : '—'}<span style="font-size:13px;font-weight:600;color:#6d665a;">/day</span></div>
             <div style="font-size:11px;color:#145a39;font-weight:700;">${reactPct || 'steady'}${react?.prevWkdayAvg != null ? ` (prev ${react.prevWkdayAvg})` : ''}</div>
           </div>
@@ -702,11 +764,10 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     </table>
 
     <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:12px 14px;margin-bottom:12px;">
-      <div style="font-size:13px;font-weight:700;margin-bottom:8px;color:#141311;">External MCP Activity (Last 24h)</div>
-      ${activeUsersHtml}
-      ${passiveUsersHtml}
+      <div style="font-size:13px;font-weight:700;margin-bottom:8px;color:#141311;">TinyPivot MCP — Last 24 Hours</div>
+      ${likelyUsersHtml}
       ${ownUsersHtml}
-      ${data.crawlerHits24h > 0 ? `<p style="margin:8px 0 0;font-size:11.5px;color:#6d665a;">Excluded ${data.crawlerHits24h} automated registry probe hit${data.crawlerHits24h === 1 ? '' : 's'} (e.g. mcpwatch-probe).</p>` : ''}
+      ${filteredNoteHtml}
       ${mcpChartHtml}
       ${toolsHtml}
       ${gatesHtml}
@@ -714,13 +775,13 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     </div>
 
     <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:12px 14px;margin-bottom:12px;">
-      <div style="font-size:13px;font-weight:700;margin-bottom:8px;color:#141311;">npm Downloads (Clean 30d Wkday Avg)</div>
+      <div style="font-size:13px;font-weight:700;margin-bottom:8px;color:#141311;">UI Library Installs (npm)</div>
       <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
         <thead>
           <tr>
             <th style="text-align:left;padding:6px;font-size:10.5px;text-transform:uppercase;color:#6d665a;border-bottom:1px solid #dfd9cd;">Package</th>
             <th style="text-align:right;padding:6px;font-size:10.5px;text-transform:uppercase;color:#6d665a;border-bottom:1px solid #dfd9cd;">Latest Day</th>
-            <th style="text-align:right;padding:6px;font-size:10.5px;text-transform:uppercase;color:#6d665a;border-bottom:1px solid #dfd9cd;">30d Wkday</th>
+            <th style="text-align:right;padding:6px;font-size:10.5px;text-transform:uppercase;color:#6d665a;border-bottom:1px solid #dfd9cd;">30d Avg</th>
           </tr>
         </thead>
         <tbody>${npmRowsHtml}</tbody>
@@ -735,8 +796,8 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
 ${data.subscribers && (data.subscribers.activeTotal > 0 || data.subscribers.new24h > 0)
   ? `
     <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:12px 14px;margin-bottom:12px;">
-      <div style="font-size:13px;font-weight:700;margin-bottom:4px;color:#141311;">Opt-in Update Subscribers</div>
-      <div style="font-size:13px;color:#1f1d1a;"><strong>${data.subscribers.activeTotal}</strong> active${data.subscribers.new24h > 0 ? ` <span style="color:#145a39;font-weight:700;">(+${data.subscribers.new24h} in 24h)</span>` : ''}</div>
+      <div style="font-size:13px;font-weight:700;margin-bottom:4px;color:#141311;">Email Update Subscribers</div>
+      <div style="font-size:13px;color:#1f1d1a;"><strong>${data.subscribers.activeTotal}</strong> subscribed${data.subscribers.new24h > 0 ? ` <span style="color:#145a39;font-weight:700;">(+${data.subscribers.new24h} in 24h)</span>` : ''}</div>
     </div>`
   : ''}
 
@@ -750,18 +811,19 @@ ${data.subscribers && (data.subscribers.activeTotal > 0 || data.subscribers.new2
   const textLines = [
     `TinyPivot Daily Usage Summary (${dateLabel})`,
     '',
-    `MCP Active (24h): ${data.mcp24h.activeAnons} active (${data.mcp24h.initOnlyAnons} init-only) | ${data.mcp24h.toolCalls} tools, ${data.mcp24h.starts} starts, ${data.mcp24h.inits} inits, ${data.mcp24h.gateHits} gates`,
-    `MCP Active (7d):  ${data.mcp7d.activeAnons} active (${data.mcp7d.initOnlyAnons} init-only) | ${data.mcp7d.toolCalls} tools, ${data.mcp7d.gateHits} gates`,
-    ...(data.crawlerHits24h > 0 ? [`Excluded crawlers (24h): ${data.crawlerHits24h}`] : []),
+    `Likely MCP Users (24h): ${likelyUsers24h} (${data.mcp24h.activeAnons} active, ${startedOnly24h} installed & opened) | ${plural(data.mcp24h.toolCalls, 'tool call')}`,
+    `Likely MCP Users (7d):  ${likelyUsers7d} (${data.mcp7d.activeAnons} active) | ${plural(data.mcp7d.toolCalls, 'tool call')}`,
+    ...likelyUsersList24h.map(u => `  - ${fmtCountry(u.country)} (${fmtOs(u.os)}, ${u.client}): ${u.toolCalls > 0 ? `${plural(u.toolCalls, 'tool call')}` : `installed & opened ${plural(u.starts ?? 0, 'time')}`} [${u.anonPrefix}]`),
+    ...(filteredParts.length > 0 ? [`Filtered out likely bots: ${filteredParts.join(' and ')}.`] : []),
     ...(ownUsers24h.length > 0
-      ? [`Your devices (24h, excluded from totals): ${ownUsers24h.map(u => `${u.anonPrefix} ${u.country}/${u.os} ${u.events}ev (${u.toolCalls} tools)`).join('; ')}`]
+      ? [`Your devices (not counted above): ${ownUsers24h.map(u => `${fmtCountry(u.country)}/${fmtOs(u.os)} (${plural(u.toolCalls, 'tool call')}) [${u.anonPrefix}]`).join('; ')}`]
       : []),
     ...(data.subscribers && (data.subscribers.activeTotal > 0 || data.subscribers.new24h > 0)
-      ? [`Update Subscribers: ${data.subscribers.activeTotal} active (+${data.subscribers.new24h} in 24h)`]
+      ? [`Email Update Subscribers: ${data.subscribers.activeTotal} (+${data.subscribers.new24h} in 24h)`]
       : []),
     '',
-    'npm (latest day / 30d clean weekday avg):',
-    ...data.npm.map(p => `  - ${p.shortName}: ${p.latestDownloads}${p.latestIsPublishWindow ? ' (pub)' : ''} | ${p.curWkdayAvg ?? '-'}/wkday ${fmtPctDelta(p.curWkdayAvg, p.prevWkdayAvg)}`.trimEnd()),
+    'UI Library Installs (latest day / 30d weekday avg):',
+    ...data.npm.map(p => `  - ${p.shortName}: ${p.latestDownloads}${p.latestIsPublishWindow ? ' (release day)' : ''} | ${p.curWkdayAvg ?? '-'}/day ${fmtPctDelta(p.curWkdayAvg, p.prevWkdayAvg)}`.trimEnd()),
     '',
     'GitHub:',
     ...data.github.map(g => `  - ${g.repo}: ${g.stars} stars (${g.starDelta >= 0 ? `+${g.starDelta}` : g.starDelta}), ${g.forks} forks`),
