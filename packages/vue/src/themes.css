@@ -1312,148 +1312,295 @@
 }
 
 /* ==========================================================================
+   Daylight (clean crisp white canvas, slate ink, high-legibility blue & teal)
+   ========================================================================== */
+.vpg-data-grid.vpg-theme-daylight,
+.vpg-pivot-config.vpg-theme-daylight,
+.vpg-pivot-skeleton.vpg-theme-daylight,
+.vpg-filter-dropdown.vpg-theme-daylight,
+.vpg-modal-overlay.vpg-theme-daylight {
+  --vpg-surface-bg: #ffffff;
+  --vpg-surface-panel: #f8fafc;
+  --vpg-surface-elevated: #ffffff;
+  --vpg-surface-hover: #eff6ff;
+  --vpg-surface-selected: #dbeafe;
+  --vpg-surface-striped: #f8fafc;
+  --vpg-text-primary: #0f172a;
+  --vpg-text-secondary: #334155;
+  --vpg-text-muted: #64748b;
+  --vpg-text-inverse: #ffffff;
+  --vpg-border-default: #e2e8f0;
+  --vpg-border-strong: #cbd5e1;
+  --vpg-border-subtle: #f1f5f9;
+  --vpg-accent: #2563eb;
+  --vpg-accent-hover: #1d4ed8;
+  --vpg-accent-soft-bg: #eff6ff;
+  --vpg-accent-soft-text: #1d4ed8;
+  --vpg-focus-ring: var(--vpg-accent);
+  --vpg-state-error: #dc2626;
+  --vpg-state-warning: #d97706;
+  --vpg-state-success: #0d9488;
+  --vpg-state-info: #2563eb;
+  --vpg-scrollbar-thumb: #cbd5e1;
+  --vpg-scrollbar-track: #f8fafc;
+  --vpg-dim-row-bg: #eff6ff;
+  --vpg-dim-row-text: #1d4ed8;
+  --vpg-dim-row-border: #bfdbfe;
+  --vpg-dim-col-bg: #f0fdfa;
+  --vpg-dim-col-text: #0f766e;
+  --vpg-dim-col-border: #99f6e4;
+  --vpg-dim-value-bg: #f5f3ff;
+  --vpg-dim-value-text: #6d28d9;
+  --vpg-dim-value-border: #ddd6fe;
+  --vpg-dim-calc-bg: #fffbeb;
+  --vpg-dim-calc-text: #b45309;
+  --vpg-dim-calc-border: #fde68a;
+  --vpg-highlight-bg: #fef08a;
+  --vpg-highlight-text: #713f12;
+  --vpg-highlight-border: #facc15;
+}
+
+/* ==========================================================================
+   Sand (soft warm off-white surface that cuts glare, calm cobalt & sage)
+   ========================================================================== */
+.vpg-data-grid.vpg-theme-sand,
+.vpg-pivot-config.vpg-theme-sand,
+.vpg-pivot-skeleton.vpg-theme-sand,
+.vpg-filter-dropdown.vpg-theme-sand,
+.vpg-modal-overlay.vpg-theme-sand {
+  --vpg-surface-bg: #faf9f6;
+  --vpg-surface-panel: #f3f1ec;
+  --vpg-surface-elevated: #fdfcf9;
+  --vpg-surface-hover: #ebe8e0;
+  --vpg-surface-selected: #e0e7ff;
+  --vpg-surface-striped: #f5f3ee;
+  --vpg-text-primary: #1c1917;
+  --vpg-text-secondary: #44403c;
+  --vpg-text-muted: #78716c;
+  --vpg-text-inverse: #faf9f6;
+  --vpg-border-default: #e5e1d8;
+  --vpg-border-strong: #d0cabd;
+  --vpg-border-subtle: #eeebe4;
+  --vpg-accent: #1d4ed8;
+  --vpg-accent-hover: #1e40af;
+  --vpg-accent-soft-bg: #e8eefc;
+  --vpg-accent-soft-text: #1e40af;
+  --vpg-focus-ring: var(--vpg-accent);
+  --vpg-state-error: #b91c1c;
+  --vpg-state-warning: #b45309;
+  --vpg-state-success: #0f766e;
+  --vpg-state-info: #1d4ed8;
+  --vpg-scrollbar-thumb: #d0cabd;
+  --vpg-scrollbar-track: #f3f1ec;
+  --vpg-dim-row-bg: #e8eefc;
+  --vpg-dim-row-text: #1e40af;
+  --vpg-dim-row-border: #c7d6f7;
+  --vpg-dim-col-bg: #e6f4f1;
+  --vpg-dim-col-text: #0f766e;
+  --vpg-dim-col-border: #b6dfd7;
+  --vpg-dim-value-bg: #f2ecfb;
+  --vpg-dim-value-text: #6d28d9;
+  --vpg-dim-value-border: #d9caf4;
+  --vpg-dim-calc-bg: #fcefe6;
+  --vpg-dim-calc-text: #c2410c;
+  --vpg-dim-calc-border: #f3d2bc;
+  --vpg-highlight-bg: #fde68a;
+  --vpg-highlight-text: #713f12;
+  --vpg-highlight-border: #f59e0b;
+}
+
+/* ==========================================================================
+   Graphite (low-glare neutral charcoal dark mode, soft off-white text)
+   ========================================================================== */
+.vpg-data-grid.vpg-theme-graphite,
+.vpg-pivot-config.vpg-theme-graphite,
+.vpg-pivot-skeleton.vpg-theme-graphite,
+.vpg-filter-dropdown.vpg-theme-graphite,
+.vpg-modal-overlay.vpg-theme-graphite {
+  --vpg-surface-bg: #14171d;
+  --vpg-surface-panel: #1b1f27;
+  --vpg-surface-elevated: #232934;
+  --vpg-surface-hover: #252c38;
+  --vpg-surface-selected: rgba(96, 165, 250, 0.2);
+  --vpg-surface-striped: #181c23;
+  --vpg-text-primary: #e6ebf2;
+  --vpg-text-secondary: #b6c0cf;
+  --vpg-text-muted: #8b97aa;
+  --vpg-text-inverse: #14171d;
+  --vpg-border-default: #2b3240;
+  --vpg-border-strong: #3d475a;
+  --vpg-border-subtle: #202530;
+  --vpg-accent: #60a5fa;
+  --vpg-accent-hover: #93c5fd;
+  --vpg-accent-soft-bg: rgba(96, 165, 250, 0.14);
+  --vpg-accent-soft-text: #93c5fd;
+  --vpg-focus-ring: var(--vpg-accent);
+  --vpg-state-error: #f87171;
+  --vpg-state-warning: #fbbf24;
+  --vpg-state-success: #34d399;
+  --vpg-state-info: #60a5fa;
+  --vpg-scrollbar-thumb: #3d475a;
+  --vpg-scrollbar-track: #1b1f27;
+  --vpg-dim-row-bg: rgba(96, 165, 250, 0.14);
+  --vpg-dim-row-text: #93c5fd;
+  --vpg-dim-row-border: rgba(96, 165, 250, 0.35);
+  --vpg-dim-col-bg: rgba(52, 211, 153, 0.14);
+  --vpg-dim-col-text: #6ee7b7;
+  --vpg-dim-col-border: rgba(52, 211, 153, 0.35);
+  --vpg-dim-value-bg: rgba(167, 139, 250, 0.14);
+  --vpg-dim-value-text: #c4b5fd;
+  --vpg-dim-value-border: rgba(167, 139, 250, 0.35);
+  --vpg-dim-calc-bg: rgba(251, 191, 36, 0.14);
+  --vpg-dim-calc-text: #fcd34d;
+  --vpg-dim-calc-border: rgba(251, 191, 36, 0.35);
+  --vpg-highlight-bg: #60a5fa;
+  --vpg-highlight-text: #14171d;
+  --vpg-highlight-border: #93c5fd;
+}
+
+/* ==========================================================================
    Shared chrome for all unified themes
    ========================================================================== */
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-grid-container {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-grid-container {
   background: transparent;
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-loading {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-loading {
   background: color-mix(in srgb, var(--vpg-surface-bg) 94%, transparent);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-header-cell.vpg-is-sorted,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-header-cell.vpg-has-filter.vpg-is-sorted,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-header-cell.vpg-is-active {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-header-cell.vpg-is-sorted,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-header-cell.vpg-has-filter.vpg-is-sorted,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-header-cell.vpg-is-active {
   background: var(--vpg-accent-soft-bg);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-sort-indicator,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-label,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-guidance svg,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-hint strong,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-filter-bar svg {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-sort-indicator,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-label,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-guidance svg,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-hint strong,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-filter-bar svg {
   color: var(--vpg-accent);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-cell:hover,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-data-cell:hover {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-cell:hover,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-data-cell:hover {
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--vpg-accent) 45%, transparent);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-cell.vpg-selected {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-cell.vpg-selected {
   background: var(--vpg-surface-selected);
   box-shadow: inset 0 0 0 2px var(--vpg-accent);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-footer {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-footer {
   background: var(--vpg-surface-panel);
   border-top: 1px solid var(--vpg-border-default);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-selection-stats {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-selection-stats {
   background: var(--vpg-accent-soft-bg);
   border: 1px solid var(--vpg-border-default);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-stat-value {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-stat-value {
   color: var(--vpg-accent-soft-text);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-grid-container::-webkit-scrollbar-track,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-grid-container::-webkit-scrollbar-corner {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-grid-container::-webkit-scrollbar-track,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-grid-container::-webkit-scrollbar-corner {
   background: var(--vpg-scrollbar-track);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-grid-container::-webkit-scrollbar-thumb {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-grid-container::-webkit-scrollbar-thumb {
   background: var(--vpg-scrollbar-thumb);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-grid-container::-webkit-scrollbar-thumb:hover {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-grid-container::-webkit-scrollbar-thumb:hover {
   background: var(--vpg-border-strong);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-resize-handle:hover,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-vertical-resize-handle:hover {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-resize-handle:hover,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-vertical-resize-handle:hover {
   background: color-mix(in srgb, var(--vpg-accent) 30%, transparent);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-vertical-resize-handle:hover .vpg-resize-grip span {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-vertical-resize-handle:hover .vpg-resize-grip span {
   background: var(--vpg-accent);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-view-btn.vpg-ai-btn.active,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-font-size-btn.active,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-type-btn.active {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-view-btn.vpg-ai-btn.active,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-font-size-btn.active,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-type-btn.active {
   background: var(--vpg-accent);
   border-color: var(--vpg-accent-hover);
   color: var(--vpg-text-inverse);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-options-section {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-options-section {
   background: var(--vpg-surface-panel);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-filter-search:focus,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-search-input:focus {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-filter-search:focus,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-search-input:focus {
   border-color: var(--vpg-accent);
   box-shadow: 0 0 0 1px var(--vpg-accent);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-field-edit:hover,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-clear-filters:hover,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-zone-remove-btn:hover {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-field-edit:hover,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-clear-filters:hover,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-zone-remove-btn:hover {
   background: var(--vpg-surface-hover);
   border-color: var(--vpg-border-strong);
   color: var(--vpg-accent);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-filter-bar {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-filter-bar {
   background: var(--vpg-accent-soft-bg);
   border-bottom: 1px solid var(--vpg-border-default);
   color: var(--vpg-accent-soft-text);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-zone-field-name {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-zone-field-name {
   color: var(--vpg-text-primary);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-zone-aggregation {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-zone-aggregation {
   border: 1px solid var(--vpg-border-default);
   color: var(--vpg-accent-soft-text);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-zone-remove-btn {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-zone-remove-btn {
   color: var(--vpg-text-muted);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-spinner {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-chart-spinner {
   border-top-color: var(--vpg-accent);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-demo-badge {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .vpg-demo-badge {
   color: var(--vpg-highlight-bg);
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .apexcharts-tooltip {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .apexcharts-tooltip {
   background: var(--vpg-surface-elevated) !important;
   border: 1px solid var(--vpg-border-default) !important;
   color: var(--vpg-text-primary) !important;
   box-shadow: none !important;
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .apexcharts-tooltip .apexcharts-tooltip-title {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .apexcharts-tooltip .apexcharts-tooltip-title {
   background: var(--vpg-surface-panel) !important;
   border-bottom-color: var(--vpg-border-default) !important;
   color: var(--vpg-text-primary) !important;
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .apexcharts-tooltip .apexcharts-tooltip-series-group,
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .apexcharts-tooltip .apexcharts-tooltip-text-y-value {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .apexcharts-tooltip .apexcharts-tooltip-series-group,
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .apexcharts-tooltip .apexcharts-tooltip-text-y-value {
   color: var(--vpg-text-primary) !important;
 }
 
-:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .apexcharts-menu {
+:is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton, .vpg-filter-dropdown, .vpg-modal-overlay):is(.vpg-theme-daylight, .vpg-theme-sand, .vpg-theme-graphite, .vpg-theme-paper, .vpg-theme-greenbar, .vpg-theme-onebit, .vpg-theme-crt-amber, .vpg-theme-crt-green) .apexcharts-menu {
   background: var(--vpg-surface-elevated);
   border-color: var(--vpg-border-default);
   color: var(--vpg-text-primary);

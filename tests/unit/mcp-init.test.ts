@@ -1,9 +1,12 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mintLicenseKey } from '../../api/_lib/license'
 import mcpPluginConfig from '../../packages/mcp/.mcp.json'
 import { MCP_NPX_SPEC, runInitCommand, TINYPIVOT_CLAUDE_RULE_BLOCK, TINYPIVOT_PI_RULE_BLOCK } from '../../packages/mcp/src/init'
+import { _setMcpLicensePublicKeyForTests } from '../../packages/mcp/src/license'
 import { PI_ENTRY_EXTRAS } from '../../packages/mcp/src/pi-extension'
 import { bumpMcpVersion, nextVersion } from '../../scripts/bump-mcp-version.mjs'
 import { PLUGIN_FILES, syncPluginRepo } from '../../scripts/sync-plugin-repo.mjs'
@@ -299,5 +302,119 @@ describe('refreshAgentExtension', () => {
     await fs.writeFile(file, '// my own extension\n')
     expect(await refreshAgentExtension(agent, file)).toBe('custom')
     expect(await fs.readFile(file, 'utf8')).toBe('// my own extension\n')
+  })
+})
+
+describe('init --license validation and env preservation', () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  })
+  let home: string
+
+  beforeAll(() => {
+    _setMcpLicensePublicKeyForTests(publicKey)
+  })
+
+  beforeEach(async () => {
+    home = await fs.mkdtemp(path.join(os.tmpdir(), 'tinypivot-init-license-'))
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    vi.stubEnv('XDG_CONFIG_HOME', path.join(home, '.config'))
+    vi.stubEnv('APPDATA', path.join(home, 'AppData', 'Roaming'))
+    vi.stubEnv('LICENSE_PRIVATE_KEY', privateKey)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+    await fs.rm(home, { recursive: true, force: true })
+  })
+
+  afterAll(() => {
+    _setMcpLicensePublicKeyForTests(undefined)
+  })
+
+  it('verifies a valid MCP key, confirms Pro activation, and omits the Upgrade to Pro pitch', async () => {
+    const key = await mintLicenseKey('MCPP', '20991231', 'pi_lifetime123')
+    const logSpy = vi.mocked(console.log)
+
+    const summary = await runInitCommand(['--targets=cursor', `--license=${key}`, '--no-rules'])
+
+    expect(summary).toMatchObject({
+      ok: true,
+      exitCode: 0,
+      license: { status: 'mcp', plan: 'pro', expiry: '20991231' },
+    })
+    const output = logSpy.mock.calls.map(c => String(c[0])).join('\n')
+    expect(output).toContain('License verified: TinyPivot MCP Pro (lifetime)')
+    expect(output).toContain('Confirm it worked')
+    expect(output).not.toContain('Upgrade to Pro')
+
+    const cursor = JSON.parse(await fs.readFile(path.join(home, '.cursor', 'mcp.json'), 'utf8'))
+    expect(cursor.mcpServers.tinypivot.env.TINYPIVOT_LICENSE_KEY).toBe(key)
+  })
+
+  it('rejects UI, expired, invalid, and empty --license values without modifying configs', async () => {
+    const uiKey = await mintLicenseKey('PRO1', '20991231')
+    const expiredKey = await mintLicenseKey('MCPP', '20200101', 'sub_old')
+
+    const uiResult = await runInitCommand(['--targets=cursor', `--license=${uiKey}`, '--no-rules', '--json'])
+    expect(uiResult).toMatchObject({ ok: false, exitCode: 1 })
+    expect(uiResult?.error).toContain('UI Library key')
+
+    const expiredResult = await runInitCommand(['--targets=cursor', `--license=${expiredKey}`, '--no-rules', '--json'])
+    expect(expiredResult).toMatchObject({ ok: false, exitCode: 1 })
+    expect(expiredResult?.error).toContain('expired on 2020-01-01')
+
+    const badResult = await runInitCommand(['--targets=cursor', '--license=TP-MCPP-not-a-valid-sig-20991231', '--no-rules', '--json'])
+    expect(badResult).toMatchObject({ ok: false, exitCode: 1 })
+    expect(badResult?.error).toContain('Invalid TinyPivot MCP license key')
+
+    const emptyResult = await runInitCommand(['--targets=cursor', '--license=', '--no-rules', '--json'])
+    expect(emptyResult).toMatchObject({ ok: false, exitCode: 1 })
+    expect(emptyResult?.error).toContain('No license key provided')
+
+    await expect(fs.access(path.join(home, '.cursor', 'mcp.json'))).rejects.toThrow()
+  })
+
+  it('preserves existing Codex env vars across re-runs and warns when an unmanaged Codex section is skipped', async () => {
+    const key = await mintLicenseKey('MCPT', '20280115', 'sub_team123')
+    const codexPath = path.join(home, '.codex', 'config.toml')
+    await fs.mkdir(path.dirname(codexPath), { recursive: true })
+    await fs.writeFile(
+      codexPath,
+      [
+        '# tinypivot-mcp:start',
+        '[mcp_servers.tinypivot]',
+        'command = "npx"',
+        `args = ["-y", "${MCP_NPX_SPEC}"]`,
+        '',
+        '[mcp_servers.tinypivot.env]',
+        'DATABASE_URL = "postgres://readonly@localhost/db"',
+        '# tinypivot-mcp:end',
+        '',
+      ].join('\n'),
+    )
+
+    await runInitCommand(['--targets=codex', `--license=${key}`, '--no-rules'])
+    const afterLicense = await fs.readFile(codexPath, 'utf8')
+    expect(afterLicense).toContain('DATABASE_URL = "postgres://readonly@localhost/db"')
+    expect(afterLicense).toContain(`TINYPIVOT_LICENSE_KEY = "${key}"`)
+
+    // Re-running init without --license preserves the saved key
+    await runInitCommand(['--targets=codex', '--theme=paper', '--no-rules'])
+    const afterTheme = await fs.readFile(codexPath, 'utf8')
+    expect(afterTheme).toContain(`TINYPIVOT_LICENSE_KEY = "${key}"`)
+    expect(afterTheme).toContain('TINYPIVOT_THEME = "paper"')
+
+    // Hand-written section without markers reports that the key must be added manually
+    await fs.writeFile(codexPath, '[mcp_servers.tinypivot]\ncommand = "npx"\nargs = ["-y", "@smallwebco/tinypivot-mcp@latest"]\n')
+    const unmanaged = await runInitCommand(['--targets=codex', `--license=${key}`, '--no-rules', '--json'])
+    const codexResult = unmanaged?.results.find(r => r.id === 'codex')
+    expect(codexResult?.detail).toContain('add TINYPIVOT_LICENSE_KEY')
   })
 })

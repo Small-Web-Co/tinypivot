@@ -22,6 +22,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node'
 import type { SubscriptionLike } from './_lib/renewal.js'
 import Stripe from 'stripe'
 import { claimEvent } from './_lib/idempotency.js'
+import { buildLicenseEmail } from './_lib/license-email.js'
 import { expiryAfter, mintLicenseKey, PERPETUAL_EXPIRY } from './_lib/license.js'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
@@ -111,45 +112,12 @@ async function sendLicenseEmail(email: string, licenseKey: string, plan: string)
     return false
   }
 
-  const planNames: Record<string, string> = {
-    single: 'TinyPivot UI — Single App',
-    unlimited: 'TinyPivot UI — Unlimited Apps',
-    team: 'TinyPivot UI — Team License',
-    mcp_pro_yearly: 'TinyPivot MCP — Pro (Yearly)',
-    mcp_pro_lifetime: 'TinyPivot MCP — Pro (Lifetime)',
-    mcp_team_yearly: 'TinyPivot MCP — Team 5 Seats (Yearly)',
-  }
-  const isMcpPlan = plan.startsWith('mcp_')
-  const isPerpetual = !isMcpPlan || plan === 'mcp_pro_lifetime'
-
   // Use test sender in dev (no domain verification needed)
   const fromAddress = isDev
     ? 'TinyPivot <onboarding@resend.dev>'
     : 'TinyPivot <license@tiny-pivot.com>'
 
-  const subjectPrefix = isDev ? '[TEST] ' : ''
-
-  const usageHtml = isMcpPlan
-    ? `
-          <h2>1-Command Setup for Your AI Harnesses:</h2>
-          <pre style="background: #1e1e1e; color: #d4d4d4; padding: 16px; border-radius: 8px; font-size: 13px; overflow-x: auto;">
-npx @smallwebco/tinypivot-mcp@latest init --license=${licenseKey}
-          </pre>
-          <p>Or set <code>TINYPIVOT_LICENSE_KEY</code> in your MCP config's <code>env</code> block and restart your AI harness (Antigravity, Claude Code, Claude Desktop, Cursor, OpenCode, Codex CLI, or pi).</p>
-          <p>This unlocks unlimited rows, all 10 visual themes, double-click drill-through, advanced aggregations, styled <code>.xlsx</code> exports, and direct read-only queries to Snowflake, BigQuery, Databricks, ClickHouse, MySQL and Postgres.</p>
-    `
-    : `
-          <h2>How to use your license:</h2>
-          <pre style="background: #1e1e1e; color: #d4d4d4; padding: 16px; border-radius: 8px; font-size: 14px;">
-import { setLicenseKey } from '@smallwebco/tinypivot-react' // or '@smallwebco/tinypivot-vue'
-
-setLicenseKey('${licenseKey}')
-          </pre>
-    `
-
-  const footerNote = isPerpetual
-    ? `<p>Your ${planNames[plan] || 'TinyPivot Pro'} license is perpetual. Add it once and you're set.</p>`
-    : `<p>Your ${planNames[plan] || 'TinyPivot MCP'} subscription is active. The key covers the year you paid for, and TinyPivot renews it automatically while the subscription stays active, so you never need to paste a new one. Manage billing or invoices anytime from your Stripe receipt link.</p>`
+  const emailContent = buildLicenseEmail(licenseKey, plan, { isDev })
 
   try {
     console.log(`📧 Sending license email to ${maskEmail(email)}... (${isDev ? 'DEV MODE' : 'PRODUCTION'})`)
@@ -163,18 +131,9 @@ setLicenseKey('${licenseKey}')
       body: JSON.stringify({
         from: fromAddress,
         to: email,
-        subject: `${subjectPrefix}Your ${isMcpPlan ? 'TinyPivot MCP' : 'TinyPivot Pro'} License`,
-        html: `
-          <h1>Thank you for choosing TinyPivot!</h1>
-          <p>Here is your license key for the <strong>${planNames[plan] || plan}</strong> plan:</p>
-          <pre style="background: #f4f4f4; padding: 16px; border-radius: 8px; font-size: 16px; font-family: monospace; word-break: break-all;">
-${licenseKey}
-          </pre>
-          ${usageHtml}
-          ${footerNote}
-          <p>If you have any questions, reply to this email.</p>
-          <p>Happy analyzing!</p>
-        `,
+        subject: emailContent.subject,
+        html: emailContent.html,
+        text: emailContent.text,
       }),
     })
 

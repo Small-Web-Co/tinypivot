@@ -38,6 +38,7 @@ export type Theme
     | 'amber' | 'amber-dark'
     | 'solar' | 'solar-dark'
     | 'mono' | 'mono-dark'
+    | 'daylight' | 'sand' | 'graphite'
     | 'paper' | 'greenbar' | 'onebit' | 'crt-amber' | 'crt-green'
 
 /**
@@ -475,7 +476,8 @@ export interface ChartConfig {
  * (`'paper'` onward) also change how charts are drawn (see `getChartLook`).
  */
 export type ChartThemePreset
-  = | 'code' | 'phosphor' | 'nord' | 'thermal' | 'mono'
+  = | 'code' | 'daylight' | 'sand' | 'graphite'
+    | 'phosphor' | 'nord' | 'thermal' | 'mono'
     | 'paper' | 'greenbar' | 'onebit' | 'crt-amber' | 'crt-green'
 
 /** Category sort order for charts ('data' preserves active DataGrid row order) */

@@ -742,6 +742,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                             activeStep={activeStep}
                             allSteps={allSteps}
                             onOpenStepById={onOpenStepById}
+                            datasetId={datasetId}
                             rowCount={totalRows}
                             columnCount={columnCount}
                             datasetName={datasetName}

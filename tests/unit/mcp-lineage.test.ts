@@ -101,4 +101,83 @@ describe('proof-of-work lineage & aggregation tracing', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it('builds a visual table -> CTE -> CTE -> Data Frame -> Chart DAG with columns for chained CTE queries', () => {
+    const sql = `
+      WITH f AS (
+        SELECT to_char(period_start, 'YYYY-MM') m, gm_brand, trx
+        FROM DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.GTN_BRAND_MARKET_SHARE
+        WHERE market_name = 'LAI' AND indication = 'ALL'
+          AND gm_brand IN ('LANTUS', 'BASAGLAR', 'SEMGLEE', 'REZVOGLAR')
+      ),
+      agg AS (
+        SELECT m,
+          SUM(IFF(gm_brand IN ('SEMGLEE', 'REZVOGLAR'), trx, 0)) / NULLIF(SUM(trx), 0) AS biosim_only_share,
+          SUM(IFF(gm_brand = 'BASAGLAR', trx, 0)) / NULLIF(SUM(trx), 0) AS basaglar_share
+        FROM f
+        GROUP BY 1
+      )
+      SELECT m, biosim_only_share, basaglar_share
+      FROM agg
+      ORDER BY 1;
+    `
+    const lineage = buildStepLineage(
+      {
+        id: 'step-biosim',
+        at: '2026-11-30T14:00:00Z',
+        actor: 'agent',
+        tool: 'query_snowflake',
+        datasetId: 'insulin_glargine_share',
+        datasetName: 'Insulin Glargine Biosimilar Share',
+        rows: 40,
+        columns: ['m', 'biosim_only_share', 'basaglar_share'],
+        sql,
+        viewMode: 'chart',
+        chartConfig: {
+          type: 'line',
+          xAxis: { field: 'm', role: 'dimension' },
+          yAxis: { field: 'biosim_only_share', role: 'measure', aggregation: 'sum' },
+          options: { title: 'Biosimilar Share Over Time' },
+        },
+      },
+      [],
+    )
+
+    const { graph } = lineage
+    expect(lineage.sqlInfo.sources).toEqual(['DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.GTN_BRAND_MARKET_SHARE'])
+    const srcNodes = graph.nodes.filter(n => n.kind === 'source')
+    const cteNodes = graph.nodes.filter(n => n.kind === 'cte')
+    const dfNode = graph.nodes.find(n => n.kind === 'dataframe')
+    const visNode = graph.nodes.find(n => n.kind === 'visual')
+
+    expect(srcNodes).toHaveLength(1)
+    expect(srcNodes[0]).toMatchObject({
+      layer: 0,
+      badge: 'TABLE',
+      title: 'GTN_BRAND_MARKET_SHARE',
+      subtitle: 'DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX',
+    })
+    expect(srcNodes[0].columns.map(c => c.name)).toEqual(expect.arrayContaining(['period_start', 'gm_brand', 'trx', 'market_name', 'indication']))
+
+    expect(cteNodes.map(c => ({ title: c.title, layer: c.layer }))).toEqual([
+      { title: 'f', layer: 1 },
+      { title: 'agg', layer: 2 },
+    ])
+    expect(cteNodes[0].columns.map(c => c.name)).toEqual(expect.arrayContaining(['m', 'gm_brand', 'trx']))
+    expect(cteNodes[1].columns.map(c => c.name)).toEqual(expect.arrayContaining(['m', 'biosim_only_share', 'basaglar_share']))
+
+    expect(dfNode).toMatchObject({ layer: 3, title: 'Insulin Glargine Biosimilar Share' })
+    expect(visNode).toMatchObject({ layer: 4, badge: 'LINE CHART' })
+    expect(visNode?.columns).toEqual([
+      { name: 'm', role: 'X' },
+      { name: 'biosim_only_share', role: 'SUM' },
+    ])
+
+    expect(graph.edges).toEqual([
+      { from: srcNodes[0].id, to: cteNodes[0].id },
+      { from: cteNodes[0].id, to: cteNodes[1].id },
+      { from: cteNodes[1].id, to: dfNode!.id },
+      { from: dfNode!.id, to: visNode!.id },
+    ])
+  })
 })

@@ -9,16 +9,18 @@ description: Preferred default chart, map, YoY/MoM comparison, pivot table, and 
 
 ## Core Workflow Rules
 
-1. **Render in 1 tool call:** Always pass `chartConfig` and/or `pivotConfig` directly on `load_file` or `load_data` (or `pivotConfig` on `query_postgres`) so TinyPivot loads the dataset and renders the exact requested chart or pivot table in a single turn. Avoid calling `load_file` and then making a second `configure_chart` call unless the user asks to change the view afterward.
-2. **Do not write redundant intermediate CSV files for small in-memory data (up to ~50 rows):**
-   - If you already have up to `~50` flat rows in memory (for example, returned by another MCP tool like Stripe, GitHub, BigQuery/Snowflake MCP, an HTTP API, or a small aggregated SQL query), pass those rows directly to `load_data` with `chartConfig` / `pivotConfig`.
-   - Every row passed to `load_data` is billed as output tokens (~5× input), so write larger results (`>50` rows) to a local file and call `load_file` instead.
-3. **Use `load_file` for local files and larger results (>50 rows):**
-   - For existing `.csv`, `.tsv`, `.json`, or `.jsonl` files on disk — or exports from any database CLI (`bq`, `snowsql`, `mysql`, `duckdb`, `databricks`, `psql`, `sqlite3`) — pass the file path directly to `load_file` (or run DuckDB SQL directly via `query`).
-   - `load_file` keeps raw rows out of LLM context (0 raw rows sent to the model; only a compact schema + summary returns) while streaming the full dataset locally to the TinyPivot UI and Studio.
-4. **Universal database support (not Postgres-only):**
-   - **BigQuery, Snowflake, MySQL, DuckDB, Databricks, SQLite, etc.:** Export larger results to a local CSV/JSON file and call `load_file` (or `query`), or pass small (up to `~50` row) query outputs directly to `load_data`.
-   - **Direct PostgreSQL (Pro, optional):** When `DATABASE_URL` is configured and a Pro license is active, use `query_postgres` for AST-validated read-only `SELECT` queries without writing temp files.
+1. **Prefer a single self-contained SQL CTE over intermediate CSV files:**
+   - Whenever an analysis transforms, filters, classifies, joins, or aggregates data (from a warehouse via `query_snowflake` / `query_bigquery` / `query_databricks` / `query_clickhouse` / `query_mysql` / `query_postgres`, or over local files via DuckDB `query`), **build the entire analysis as one self-contained CTE query (`WITH ... AS (...) SELECT ...`)** and pass `chartConfig` / `pivotConfig` in the same call.
+   - **Avoid generating ad-hoc intermediate CSV files** unless the user explicitly asks for a CSV export or no direct database connector is configured. Keeping the full CTE in `query` / `query_*` ensures TinyPivot Studio's **SQL** pane and **Lineage** graph show every source table, CTE stage, and column end-to-end.
+   - When you *must* load a file or inline rows produced by an external SQL/dbt query, pass the upstream query in `sql` on `load_file` / `load_data` so Studio still displays the full SQL and table/column lineage.
+2. **Render in 1 tool call:** Always pass `chartConfig` and/or `pivotConfig` directly on `query`, `query_*`, `load_file`, or `load_data` so TinyPivot runs the query and renders the exact requested chart or pivot table in a single turn. Avoid loading first and making a second `configure_chart` call unless the user asks to change the view afterward.
+3. **Do not write redundant intermediate CSV files for small in-memory data (up to ~50 rows):**
+   - If you already have up to `~50` flat rows in memory (for example, returned by another MCP tool like Stripe, GitHub, or an HTTP API), pass those rows directly to `load_data` with `chartConfig` / `pivotConfig` (and `sql` if a query produced them).
+   - Every row passed to `load_data` is billed as output tokens (~5× input), so use `query` / `query_*` or `load_file` for larger results (`>50` rows).
+4. **Use `load_file` for existing local files (`.csv`, `.tsv`, `.json`, `.jsonl`, `.xlsx`) and `query` / `query_*` for SQL:**
+   - For existing local files on disk, pass the path directly to `load_file` (or query across files with DuckDB CTEs via `query`).
+   - `load_file`, `query`, and `query_*` keep raw rows out of LLM context while streaming the full dataset locally to TinyPivot Studio.
+   - Direct read-only warehouse tools (`query_snowflake`, `query_bigquery`, `query_databricks`, `query_clickhouse`, `query_mysql`, `query_postgres`) are included in Free when configured — always prefer them with a self-contained CTE over CLI CSV exports.
 5. **Presentation-only layer for shares, rates, margins & ratios (critical math rule):**
    - TinyPivot is a **deterministic presentation & additive-rollup layer** (`sum`/`count`/`avg`/`min`/`max`).
    - For non-additive ratios, shares, rates, or margins over time (e.g. monthly TRx share %, conversion rate, gross margin %, YoY %), **pre-compute exact `numerator / denominator` ratios at the target chart grain (1 row per X × series) in SQL or Python BEFORE passing rows to TinyPivot**.

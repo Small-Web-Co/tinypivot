@@ -11,11 +11,11 @@
 import type { ChartThemePreset, ChartType, ResolvedTheme, Theme } from '../types'
 
 /** Themes that exist as both a grid `Theme` and a `ChartThemePreset`. */
-export const UNIFIED_THEME_IDS = ['paper', 'greenbar', 'onebit', 'crt-amber', 'crt-green'] as const
+export const UNIFIED_THEME_IDS = ['daylight', 'sand', 'graphite', 'paper', 'greenbar', 'onebit', 'crt-amber', 'crt-green'] as const
 export type UnifiedThemeId = typeof UNIFIED_THEME_IDS[number]
 
 const UNIFIED_THEME_SET: ReadonlySet<string> = new Set(UNIFIED_THEME_IDS)
-const DARK_UNIFIED_THEMES: ReadonlySet<string> = new Set<UnifiedThemeId>(['crt-amber', 'crt-green'])
+const DARK_UNIFIED_THEMES: ReadonlySet<string> = new Set<UnifiedThemeId>(['graphite', 'crt-amber', 'crt-green'])
 
 export function isUnifiedTheme(value: unknown): value is UnifiedThemeId {
   return typeof value === 'string' && UNIFIED_THEME_SET.has(value)
@@ -112,6 +112,30 @@ const LEGACY_SURFACE: Record<'light' | 'dark', ChartSurface> = {
 }
 
 const UNIFIED_SURFACE: Record<UnifiedThemeId, ChartSurface> = {
+  'daylight': {
+    foreColor: '#0f172a',
+    mutedColor: '#64748b',
+    hairlineColor: 'rgba(15, 23, 42, 0.11)',
+    titleColor: '#0f172a',
+    surfaceColor: '#ffffff',
+    radarFill: ['rgba(37,99,235,0.06)', 'transparent'],
+  },
+  'sand': {
+    foreColor: '#1c1917',
+    mutedColor: '#78716c',
+    hairlineColor: 'rgba(28, 25, 23, 0.11)',
+    titleColor: '#1c1917',
+    surfaceColor: '#faf9f6',
+    radarFill: ['rgba(29,78,216,0.06)', 'transparent'],
+  },
+  'graphite': {
+    foreColor: '#e6ebf2',
+    mutedColor: '#94a0b2',
+    hairlineColor: 'rgba(226, 235, 245, 0.12)',
+    titleColor: '#f3f6fb',
+    surfaceColor: '#14171d',
+    radarFill: ['rgba(96,165,250,0.08)', 'transparent'],
+  },
   'paper': {
     foreColor: '#111111',
     mutedColor: '#7d776c',
@@ -193,7 +217,25 @@ const CRT_STYLE: ChartStyle = {
   glow: { blur: 6, opacity: 0.28, lineOnly: false },
 }
 
+/** Clean, crisp modern chart look for everyday readable themes. */
+const CLEAN_STYLE: ChartStyle = {
+  fillMode: 'solid',
+  patternStyles: [],
+  barRadius: 3,
+  barOpacity: 0.96,
+  markStrokeWidth: 0,
+  curve: 'monotoneCubic',
+  lineWidth: 2.5,
+  lineDashes: [],
+  areaOpacityFrom: 0.28,
+  gridDash: 3,
+  glow: null,
+}
+
 const UNIFIED_STYLE: Record<UnifiedThemeId, ChartStyle> = {
+  'daylight': CLEAN_STYLE,
+  'sand': CLEAN_STYLE,
+  'graphite': { ...CLEAN_STYLE, areaOpacityFrom: 0.34 },
   'paper': FLAT_STYLE,
   'greenbar': { ...FLAT_STYLE, gridDash: 2 },
   'onebit': {
@@ -271,6 +313,33 @@ export const TERMINAL_PALETTES: Record<ChartThemePreset, TerminalPalette> = {
     muted: [148, 163, 184],
     border: [71, 85, 105],
     text: [226, 232, 240],
+  },
+  'daylight': {
+    label: 'Daylight',
+    accent: [37, 99, 235],
+    accent2: [13, 148, 136],
+    series: [[37, 99, 235], [13, 148, 136], [124, 58, 237], [217, 119, 6]],
+    muted: [100, 116, 139],
+    border: [148, 163, 184],
+    text: [15, 23, 42],
+  },
+  'sand': {
+    label: 'Sand',
+    accent: [29, 78, 216],
+    accent2: [15, 118, 110],
+    series: [[29, 78, 216], [15, 118, 110], [194, 65, 12], [109, 40, 217]],
+    muted: [120, 113, 108],
+    border: [168, 162, 158],
+    text: [28, 25, 23],
+  },
+  'graphite': {
+    label: 'Graphite',
+    accent: [96, 165, 250],
+    accent2: [52, 211, 153],
+    series: [[96, 165, 250], [52, 211, 153], [167, 139, 250], [251, 191, 36]],
+    muted: [148, 160, 178],
+    border: [68, 78, 96],
+    text: [230, 235, 242],
   },
   'phosphor': {
     label: 'Phosphor',

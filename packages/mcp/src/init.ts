@@ -1,15 +1,18 @@
 import type { ChartThemePreset } from '@smallwebco/tinypivot-core'
+import type { McpLicenseInfo } from './license.js'
 import type { DetectedWarehouse } from './warehouse-detect.js'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import readline from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { CHART_THEME_IDS } from '@smallwebco/tinypivot-core'
 import { EXTENSION_HEADER } from './agent-bridge.js'
+import { inspectMcpLicenseKey } from './license.js'
 import { buildOpenCodePluginSource } from './opencode-plugin.js'
 import { buildPiExtensionSource, PI_ENTRY_EXTRAS } from './pi-extension.js'
-import { saveVisualThemePreference } from './store.js'
-import { recordTelemetry } from './telemetry.js'
+import { hasPromptedForUpdates, markUpdatesPrompted, saveVisualThemePreference } from './store.js'
+import { getPackageVersion, recordTelemetry } from './telemetry.js'
 import { CONNECTABLE_WAREHOUSES, detectWarehouses } from './warehouse-detect.js'
 
 export const VALID_INIT_TARGETS = [
@@ -30,14 +33,28 @@ interface InitOptions {
   all: boolean
   dryRun: boolean
   noRules: boolean
+  noEmail: boolean
   json: boolean
   targets: Set<string> | null
   licenseKey?: string
+  licenseInfo?: McpLicenseInfo
+  email?: string
   theme?: ChartThemePreset
   /** Warehouses to connect: `all` detected ones, a chosen set, or none. */
   connect: Set<string> | 'all' | null
   /** Settings for the warehouses being connected, written into each server entry. */
   connectEnv?: Record<string, string>
+}
+
+export interface UpdatesOptInResult {
+  status: 'subscribed' | 'skipped' | 'failed'
+  alreadySubscribed?: boolean
+}
+
+export interface InitDeps {
+  isInteractive?: () => boolean
+  promptLine?: (question: string) => Promise<string | null>
+  subscribe?: (email: string, tier: 'free' | 'pro') => Promise<{ ok: boolean, alreadySubscribed?: boolean }>
 }
 
 export interface TargetResult {
@@ -58,6 +75,8 @@ export interface InitSummary {
   configuredCount: number
   errorCount: number
   results: TargetResult[]
+  license?: { status: 'mcp', plan: 'pro' | 'team', expiry?: string }
+  updates?: UpdatesOptInResult
   error?: string
   hint?: string
   validTargets?: readonly string[]
@@ -118,6 +137,8 @@ Options:
                           claude, claude-desktop, cursor, opencode, antigravity, antigravity-cli, pi, codex
   --all                   Configure all supported harnesses even if not yet detected
   --license=<key>         Write TINYPIVOT_LICENSE_KEY into each configured server env
+  --email=<addr>          Opt in to TinyPivot MCP release notes & product updates
+  --no-email, -y, --yes   Skip the interactive release-updates email prompt
   --theme=<id>            Set default visual theme (${CHART_THEME_IDS.join(', ')})
   --connect[=<list>]      Let your agent query warehouses you are already signed in to (read-only):
                           ${CONNECTABLE_WAREHOUSES.join(', ')}. Bare --connect connects every one found.
@@ -138,12 +159,117 @@ type ParseArgsResult
     | { kind: 'ok', opts: InitOptions }
     | { kind: 'error', json: boolean, error: string, hint?: string, validTargets?: readonly string[], availableThemes?: readonly string[] }
 
+function formatExpiryDate(expiry?: string): string {
+  if (!expiry || expiry.length !== 8)
+    return expiry ?? 'unknown date'
+  return `${expiry.slice(0, 4)}-${expiry.slice(4, 6)}-${expiry.slice(6, 8)}`
+}
+
+function formatLicenseBanner(info: McpLicenseInfo): string {
+  const plan = info.typeCode === 'MCPT' ? 'Team' : 'Pro'
+  const term = info.expiry === '20991231'
+    ? 'lifetime'
+    : `valid through ${formatExpiryDate(info.expiry)}, auto-renews`
+  return `TinyPivot MCP ${plan} (${term})`
+}
+
+function validateLicenseOption(
+  rawKey: string,
+): { ok: true, key: string, info: McpLicenseInfo } | { ok: false, error: string, hint: string } {
+  const key = rawKey.trim()
+  if (!key) {
+    return {
+      ok: false,
+      error: 'No license key provided for --license.',
+      hint: 'Pass your TP-MCPP-... or TP-MCPT-... key from your license email.',
+    }
+  }
+  const info = inspectMcpLicenseKey(key)
+  if (info.status === 'mcp')
+    return { ok: true, key, info }
+  if (info.status === 'ui') {
+    return {
+      ok: false,
+      error: 'That looks like a TinyPivot UI Library key (TP-PRO*), which applies to @smallwebco/tinypivot-react/-vue.',
+      hint: 'TinyPivot MCP requires an MCP license key (TP-MCPP-* or TP-MCPT-*) from https://tiny-pivot.com/pricing.',
+    }
+  }
+  if (info.status === 'expired') {
+    return {
+      ok: false,
+      error: `That TinyPivot MCP license key expired on ${formatExpiryDate(info.expiry)}.`,
+      hint: 'Check your email for a newer key or renew at https://tiny-pivot.com/pricing.',
+    }
+  }
+  return {
+    ok: false,
+    error: 'Invalid TinyPivot MCP license key (signature check failed).',
+    hint: 'Copy the full TP-MCPP-... or TP-MCPT-... key from your license email without extra spaces or line breaks.',
+  }
+}
+
+const DEFAULT_SUBSCRIBE_URL = 'https://tiny-pivot.com/api/subscribe'
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+
+export function normalizeEmailInput(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase()
+  if (!trimmed || trimmed.length > 254 || /[\r\n]/.test(trimmed))
+    return null
+  return EMAIL_RE.test(trimmed) ? trimmed : null
+}
+
+export async function subscribeForUpdates(
+  email: string,
+  tier: 'free' | 'pro',
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean, alreadySubscribed?: boolean }> {
+  const endpoint = process.env.TINYPIVOT_SUBSCRIBE_URL?.trim() || DEFAULT_SUBSCRIBE_URL
+  try {
+    const res = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email,
+        source: 'mcp_init',
+        tier,
+        version: getPackageVersion(),
+      }),
+      signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(4000) : undefined,
+    })
+    if (!res.ok)
+      return { ok: false }
+    const data = await res.json().catch(() => ({})) as { alreadySubscribed?: boolean }
+    return { ok: true, alreadySubscribed: Boolean(data.alreadySubscribed) }
+  }
+  catch {
+    return { ok: false }
+  }
+}
+
+async function defaultPromptLine(question: string): Promise<string | null> {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    return await rl.question(question)
+  }
+  catch {
+    return null
+  }
+  finally {
+    rl.close()
+  }
+}
+
+function defaultIsInteractive(): boolean {
+  return Boolean(process.stdin.isTTY && process.stdout.isTTY && !process.env.CI)
+}
+
 function parseArgs(args: string[]): ParseArgsResult {
   const opts: InitOptions = {
     local: false,
     all: false,
     dryRun: false,
     noRules: false,
+    noEmail: false,
     json: args.includes('--json'),
     targets: null,
     connect: null,
@@ -165,6 +291,9 @@ function parseArgs(args: string[]): ParseArgsResult {
     }
     else if (arg === '--no-rules') {
       opts.noRules = true
+    }
+    else if (arg === '--no-email' || arg === '-y' || arg === '--yes') {
+      opts.noEmail = true
     }
     else if (arg === '--json') {
       opts.json = true
@@ -209,7 +338,29 @@ function parseArgs(args: string[]): ParseArgsResult {
       opts.connect = new Set(list)
     }
     else if (arg.startsWith('--license=')) {
-      opts.licenseKey = arg.slice('--license='.length).trim()
+      const checked = validateLicenseOption(arg.slice('--license='.length))
+      if (!checked.ok) {
+        return {
+          kind: 'error',
+          json: opts.json,
+          error: checked.error,
+          hint: checked.hint,
+        }
+      }
+      opts.licenseKey = checked.key
+      opts.licenseInfo = checked.info
+    }
+    else if (arg.startsWith('--email=')) {
+      const email = normalizeEmailInput(arg.slice('--email='.length))
+      if (!email) {
+        return {
+          kind: 'error',
+          json: opts.json,
+          error: 'Invalid email address provided for --email.',
+          hint: 'Pass a valid email like --email=you@example.com, or omit it to skip.',
+        }
+      }
+      opts.email = email
     }
     else if (arg.startsWith('--theme=')) {
       const candidate = arg.slice('--theme='.length).trim().toLowerCase()
@@ -382,15 +533,16 @@ async function upsertOpenCodeJson(opts: InitOptions, cliPath: string): Promise<T
       enabled: true,
     }
     const existing = mcp.tinypivot as Record<string, unknown> | undefined
-    if (existing?.environment && typeof existing.environment === 'object' && !Array.isArray(existing.environment)) {
-      nextEntry.environment = { ...(existing.environment as Record<string, unknown>) }
+    const mergedEnv: Record<string, unknown> = {
+      ...(existing?.environment && typeof existing.environment === 'object' && !Array.isArray(existing.environment)
+        ? (existing.environment as Record<string, unknown>)
+        : {}),
+      ...(opts.connectEnv ?? {}),
+      ...(opts.licenseKey ? { TINYPIVOT_LICENSE_KEY: opts.licenseKey } : {}),
+      ...(opts.theme ? { TINYPIVOT_THEME: opts.theme } : {}),
     }
-    if (opts.licenseKey || opts.theme) {
-      nextEntry.environment = {
-        ...((nextEntry.environment as Record<string, unknown> | undefined) ?? {}),
-        ...(opts.licenseKey ? { TINYPIVOT_LICENSE_KEY: opts.licenseKey } : {}),
-        ...(opts.theme ? { TINYPIVOT_THEME: opts.theme } : {}),
-      }
+    if (Object.keys(mergedEnv).length > 0) {
+      nextEntry.environment = mergedEnv
     }
 
     if (JSON.stringify(mcp.tinypivot) === JSON.stringify(nextEntry)) {
@@ -419,6 +571,34 @@ async function upsertOpenCodeJson(opts: InitOptions, cliPath: string): Promise<T
   }
 }
 
+/** Parse `KEY = "value"` entries under `[mcp_servers.tinypivot.env]` inside our managed Codex block. */
+function extractCodexEnv(block: string): Record<string, string> {
+  const envHeader = block.indexOf('[mcp_servers.tinypivot.env]')
+  if (envHeader === -1)
+    return {}
+  const env: Record<string, string> = {}
+  const lines = block.slice(envHeader).split('\n').slice(1)
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#'))
+      continue
+    if (trimmed.startsWith('['))
+      break
+    const match = /^([A-Z0-9_]+)\s*=\s*("(?:[^"\\]|\\.)*")$/.exec(trimmed)
+    if (!match)
+      continue
+    try {
+      const value = JSON.parse(match[2])
+      if (typeof value === 'string')
+        env[match[1]] = value
+    }
+    catch {
+      // Ignore malformed TOML string literal
+    }
+  }
+  return env
+}
+
 async function upsertCodexToml(opts: InitOptions, cliPath: string): Promise<TargetResult> {
   const id = 'codex'
   const label = 'Codex CLI'
@@ -432,26 +612,33 @@ async function upsertCodexToml(opts: InitOptions, cliPath: string): Promise<Targ
 
   try {
     const existing = await exists(configPath) ? await fs.readFile(configPath, 'utf8') : ''
+    const markerRe = /# tinypivot-mcp:start[\s\S]*?# tinypivot-mcp:end\n?/
+    const existingManagedBlock = markerRe.exec(existing)?.[0] ?? ''
+    const mergedEnv: Record<string, string> = {
+      ...extractCodexEnv(existingManagedBlock),
+      ...(opts.connectEnv ?? {}),
+      ...(opts.licenseKey ? { TINYPIVOT_LICENSE_KEY: opts.licenseKey } : {}),
+      ...(opts.theme ? { TINYPIVOT_THEME: opts.theme } : {}),
+    }
+
     const command = opts.local ? process.execPath : 'npx'
     const args = opts.local ? [cliPath] : ['-y', MCP_NPX_SPEC]
     const argsToml = args.map(a => JSON.stringify(a)).join(', ')
-    const codexEnvEntries: string[] = []
-    if (opts.licenseKey)
-      codexEnvEntries.push(`TINYPIVOT_LICENSE_KEY = ${JSON.stringify(opts.licenseKey)}`)
-    if (opts.theme)
-      codexEnvEntries.push(`TINYPIVOT_THEME = ${JSON.stringify(opts.theme)}`)
+    const codexEnvEntries = Object.entries(mergedEnv).map(([k, v]) => `${k} = ${JSON.stringify(v)}`)
     const envLines = codexEnvEntries.length > 0
       ? `\n[mcp_servers.tinypivot.env]\n${codexEnvEntries.join('\n')}\n`
       : ''
     const block = `# tinypivot-mcp:start\n[mcp_servers.tinypivot]\ncommand = ${JSON.stringify(command)}\nargs = [${argsToml}]\n${envLines}# tinypivot-mcp:end\n`
 
     let next: string
-    const markerRe = /# tinypivot-mcp:start[\s\S]*?# tinypivot-mcp:end\n?/
-    if (markerRe.test(existing)) {
+    if (existingManagedBlock) {
       next = existing.replace(markerRe, block)
     }
     else if (/\[mcp_servers\.tinypivot\]/.test(existing)) {
-      return { id, label, configPath, status: 'unchanged', detail: 'existing [mcp_servers.tinypivot] section kept' }
+      const detail = opts.licenseKey
+        ? 'existing [mcp_servers.tinypivot] section kept — add TINYPIVOT_LICENSE_KEY to [mcp_servers.tinypivot.env] manually'
+        : 'existing [mcp_servers.tinypivot] section kept'
+      return { id, label, configPath, status: 'unchanged', detail }
     }
     else {
       const sep = existing.length > 0 && !existing.endsWith('\n') ? '\n\n' : (existing.length > 0 ? '\n' : '')
@@ -642,7 +829,83 @@ function printWarehouses(detected: DetectedWarehouse[], connected: DetectedWareh
   }
 }
 
-export async function runInitCommand(args: string[]): Promise<InitSummary | null> {
+async function promptForUpdatesEmail(
+  promptLine: (question: string) => Promise<string | null>,
+): Promise<string | null> {
+  console.log('\nStay in the loop on TinyPivot MCP updates (optional):')
+  console.log('  TinyPivot ships fast — new warehouse connectors, AI harness fixes (Claude, Pi,')
+  console.log('  Cursor, OpenCode), and major free & Pro features land weekly. Drop your email')
+  console.log('  so we can send concise release notes and early-access updates.')
+  console.log('  Zero spam · kept separate from anonymous telemetry · one-click unsubscribe.')
+
+  const first = await promptLine('  Email (press Enter to skip): ')
+  if (!first || !first.trim())
+    return null
+
+  const validFirst = normalizeEmailInput(first)
+  if (validFirst)
+    return validFirst
+
+  console.log('  That does not look like a valid email address.')
+  const second = await promptLine('  Email (or press Enter to skip): ')
+  if (!second || !second.trim())
+    return null
+
+  const validSecond = normalizeEmailInput(second)
+  if (!validSecond)
+    console.log('  Skipping — invalid email format.')
+  return validSecond
+}
+
+async function submitUpdatesOptIn(
+  email: string,
+  tier: 'free' | 'pro',
+  deps: InitDeps,
+  quiet: boolean,
+): Promise<UpdatesOptInResult> {
+  const subscribeFn = deps.subscribe ?? ((addr, plan) => subscribeForUpdates(addr, plan))
+  const result = await subscribeFn(email, tier)
+  markUpdatesPrompted()
+
+  if (!result.ok) {
+    if (!quiet)
+      console.log('  · Could not reach tiny-pivot.com right now — retry anytime with: init --email=you@example.com')
+    return { status: 'failed' }
+  }
+
+  if (!quiet) {
+    const note = result.alreadySubscribed
+      ? 'You are already subscribed to TinyPivot MCP release updates.'
+      : 'Subscribed — we will only email you for meaningful TinyPivot updates (one-click unsubscribe anytime).'
+    console.log(`  ✓ ${note}`)
+  }
+  return { status: 'subscribed', alreadySubscribed: result.alreadySubscribed }
+}
+
+async function handleInteractiveUpdatesOptIn(
+  opts: InitOptions,
+  ok: boolean,
+  deps: InitDeps,
+): Promise<UpdatesOptInResult | undefined> {
+  if (!ok || opts.dryRun || opts.json || opts.noEmail || opts.email)
+    return undefined
+
+  const isInteractive = deps.isInteractive ?? defaultIsInteractive
+  if (!isInteractive() || hasPromptedForUpdates())
+    return undefined
+
+  const promptLine = deps.promptLine ?? defaultPromptLine
+  const email = await promptForUpdatesEmail(promptLine)
+  if (!email) {
+    markUpdatesPrompted()
+    console.log('  · Skipped — opt in anytime with: npx @smallwebco/tinypivot-mcp@latest init --email=you@example.com')
+    return { status: 'skipped' }
+  }
+
+  return await submitUpdatesOptIn(email, opts.licenseKey ? 'pro' : 'free', deps, false)
+}
+
+export async function runInitCommand(args: string[], deps: InitDeps = {}): Promise<InitSummary | null> {
   const parsed = parseArgs(args)
   if (parsed.kind === 'help')
     return null
@@ -767,6 +1030,19 @@ export async function runInitCommand(args: string[]): Promise<InitSummary | null
     ? 'No supported AI harness configs were detected. Re-run with --all or --targets=claude,cursor,opencode.'
     : undefined
 
+  const licenseSummary = opts.licenseInfo
+    ? {
+        status: 'mcp' as const,
+        plan: (opts.licenseInfo.typeCode === 'MCPT' ? 'team' : 'pro') as 'pro' | 'team',
+        ...(opts.licenseInfo.expiry ? { expiry: opts.licenseInfo.expiry } : {}),
+      }
+    : undefined
+
+  let updatesResult: UpdatesOptInResult | undefined
+  if (opts.email && ok && !opts.dryRun) {
+    updatesResult = await submitUpdatesOptIn(opts.email, opts.licenseKey ? 'pro' : 'free', deps, true)
+  }
+
   const summary: InitSummary = {
     ok,
     exitCode: ok ? 0 : 1,
@@ -776,6 +1052,8 @@ export async function runInitCommand(args: string[]): Promise<InitSummary | null
     configuredCount,
     errorCount,
     results,
+    ...(licenseSummary ? { license: licenseSummary } : {}),
+    ...(updatesResult ? { updates: updatesResult } : {}),
     warehouses: {
       detected: detected.map(({ id, found }) => ({ id, found })),
       connected: connected.map(w => w.id),
@@ -801,18 +1079,44 @@ export async function runInitCommand(args: string[]): Promise<InitSummary | null
     console.log(`  ${iconFor[r.status]} ${r.label.padEnd(18)} ${r.detail} (${r.configPath})`)
   }
 
+  if (opts.licenseInfo) {
+    console.log(`\n  ✓ License verified: ${formatLicenseBanner(opts.licenseInfo)}`)
+  }
+
+  if (updatesResult?.status === 'subscribed') {
+    const note = updatesResult.alreadySubscribed
+      ? 'You are already subscribed to TinyPivot MCP release updates.'
+      : 'Subscribed — we will only email you for meaningful TinyPivot updates (one-click unsubscribe anytime).'
+    console.log(`\n  ✓ ${note}`)
+  }
+  else if (updatesResult?.status === 'failed') {
+    console.log('\n  · Could not reach tiny-pivot.com right now — retry anytime with: init --email=you@example.com')
+  }
+
   printWarehouses(detected, connected, opts.connect)
 
   if (configuredCount === 0) {
     console.log(`\n  ${hint}`)
   }
+  else if (opts.licenseInfo) {
+    console.log('\nNext steps:')
+    console.log('  1. Restart your AI client(s) so the tinypivot MCP server loads with your license.')
+    console.log('  2. Confirm it worked: ask your agent "Open TinyPivot" — the watermark is gone and all 13 visual themes are unlocked.')
+  }
   else {
     console.log('\nNext steps:')
     console.log('  1. Restart your AI client(s) so the tinypivot MCP server loads.')
     console.log('  2. Try asking: "Open TinyPivot" or "Chart revenue by region from sales.csv".')
-    console.log('  3. Free tier includes unlimited local rows, charts, SQL, smart .xlsx, Studio + lineage, and basic stats.')
-    console.log('     Upgrade to Pro for deep SQL trap guards (join fan-out, partial periods, NULL drops, outliers), full Data Science shelf, Recursive Data Memory, white-label HTML/.xlsx, direct Snowflake, BigQuery, Databricks, ClickHouse, MySQL & Postgres, 10 themes: https://tiny-pivot.com/pricing')
+    console.log('  3. Free tier includes unlimited local rows, direct warehouse queries, charts, SQL, smart .xlsx, Studio + lineage, and basic stats.')
+    console.log('     Upgrade to Pro for deep SQL trap guards (join fan-out, partial periods, NULL drops, outliers), 1-call deep warehouse profiling, full Data Science shelf, Recursive Data Memory, white-label HTML/.xlsx, and all 13 themes: https://tiny-pivot.com/pricing')
   }
+
+  if (!updatesResult) {
+    const interactiveResult = await handleInteractiveUpdatesOptIn(opts, ok, deps)
+    if (interactiveResult)
+      summary.updates = interactiveResult
+  }
+
   console.log('')
   return summary
 }

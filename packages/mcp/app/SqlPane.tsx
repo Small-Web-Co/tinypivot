@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { buildStepLineage } from '../src/lineage'
 import { buildReactSnippet } from './chartTransform'
 import { postToStudio } from './companionApi'
+import { LineageGraph } from './LineageGraph'
 import { formatSql, sqlName, sqlOneLine } from './sqlFormat'
 
 /**
@@ -59,6 +60,7 @@ interface SqlPaneProps extends PaneReorderProps {
   allSteps?: TraceStep[]
   onOpenStepById?: (stepId: string) => void
   /** Active dataset & chart/pivot metadata for the read-only Lineage / Proof-of-Work tab. */
+  datasetId?: string
   rowCount: number
   columnCount: number
   datasetName: string
@@ -137,10 +139,21 @@ const DUCKDB_FUNCTIONS = [
 /** SQL as DuckDB speaks it, for highlighting and completion. */
 const DuckDB = SQLDialect.define({ builtin: [...DUCKDB_FUNCTIONS, 'qualify', 'exclude', 'pivot', 'unpivot', 'ilike'].join(' ') })
 
-/** Where a new query starts: the newest table, so nobody faces an empty editor. */
-export function starterSql(tables: WorkbenchTable[]): string {
-  const table = tables.at(-1)
-  return table ? `SELECT *\nFROM ${sqlName(table.id)}\nLIMIT 100` : ''
+/** Where a new query starts: the active dataset (or newest table), so nobody faces an empty editor. */
+export function starterSql(tables: WorkbenchTable[], activeDatasetId?: string): string {
+  const target = (activeDatasetId && tables.find(t => t.id === activeDatasetId)?.id)
+    ?? (activeDatasetId || undefined)
+    ?? tables.at(-1)?.id
+  return target ? `SELECT *\nFROM ${sqlName(target)}\nLIMIT 100` : ''
+}
+
+const WAREHOUSE_DIALECT_LABELS: Record<string, string> = {
+  query_snowflake: 'Snowflake SQL',
+  query_bigquery: 'BigQuery SQL',
+  query_databricks: 'Databricks SQL',
+  query_clickhouse: 'ClickHouse SQL',
+  query_mysql: 'MySQL SQL',
+  query_postgres: 'PostgreSQL SQL',
 }
 
 const editorTheme = EditorView.theme({
@@ -243,6 +256,7 @@ export function LineageProofPanel({
   pivotConfig,
   filterFields,
   onJumpToStep,
+  onOpenSql,
   notify,
 }: {
   step?: TraceStep
@@ -255,6 +269,7 @@ export function LineageProofPanel({
   pivotConfig?: Partial<PivotConfig>
   filterFields?: string[]
   onJumpToStep?: (stepId: string) => void
+  onOpenSql?: () => void
   notify: (message: string) => void
 }) {
   const [tsOpen, setTsOpen] = useState(false)
@@ -277,35 +292,18 @@ export function LineageProofPanel({
     }
   }
 
-  const detailItems = lineage.nodes.flatMap(n => n.details.map(d => ({ stage: n.label, text: d })))
-
   return (
     <div className="tp-ws-fyi">
-      <div className="tp-ws-fyi-steps" aria-label="Proof of work lineage">
-        {lineage.nodes.map((node, i) => (
-          <React.Fragment key={`${node.stage}-${node.label}`}>
-            {i > 0 && <span className="tp-ws-fyi-arrow" aria-hidden="true">→</span>}
-            {node.stepId && onJumpToStep
-              ? (
-                  <button
-                    type="button"
-                    className={`tp-ws-fyi-pill is-clickable is-${node.stage}`}
-                    title={`Click to inspect underlying rows (${node.details.join(' · ') || node.summary})`}
-                    onClick={() => onJumpToStep(node.stepId!)}
-                  >
-                    <span className="tp-ws-fyi-label">{node.label}</span>
-                    <span className="tp-ws-fyi-val">{`${node.summary} ↗`}</span>
-                  </button>
-                )
-              : (
-                  <div className={`tp-ws-fyi-pill is-${node.stage}`} title={node.details.join(' · ') || undefined}>
-                    <span className="tp-ws-fyi-label">{node.label}</span>
-                    <span className="tp-ws-fyi-val">{node.summary}</span>
-                  </div>
-                )}
-          </React.Fragment>
-        ))}
+      <div className="tp-lg-toolbar" aria-label="Lineage graph controls">
+        <span className="tp-lg-hint">
+          Click any column pill to trace it across tables, CTEs &amp; visuals · click a CTE node to inspect its SQL
+        </span>
         <div className="tp-ws-fyi-actions">
+          {step?.fingerprint && (
+            <span className="tp-lg-proof-pill" title={`Deterministic SHA-256 over all ${step.fingerprint.rows.toLocaleString('en-US')} rows`}>
+              {`✓ #${step.fingerprint.hash.slice(0, 8)}`}
+            </span>
+          )}
           <button type="button" className={`tp-mcp-btn ${tsOpen ? 'active' : ''}`} onClick={() => setTsOpen(o => !o)}>
             {tsOpen ? 'Hide TS' : 'TS Spec'}
           </button>
@@ -315,16 +313,11 @@ export function LineageProofPanel({
         </div>
       </div>
 
-      {detailItems.length > 0 && (
-        <ul className="tp-lineage-details">
-          {detailItems.map((item, idx) => (
-            <li key={`${item.stage}-${idx}`}>
-              <span className="tp-lineage-detail-k">{item.stage}</span>
-              <span>{item.text}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      <LineageGraph
+        graph={lineage.graph}
+        onJumpToStep={onJumpToStep}
+        onOpenSql={onOpenSql}
+      />
 
       {tsOpen && (
         <pre className="tp-ws-fyi-code"><code>{tsCode}</code></pre>
@@ -343,6 +336,7 @@ export function SqlPane({
   activeStep,
   allSteps = [],
   onOpenStepById,
+  datasetId,
   rowCount,
   columnCount,
   datasetName,
@@ -374,7 +368,8 @@ export function SqlPane({
   const [tablesOpen, setTablesOpen] = useState(false)
   const [revisionsOpen, setRevisionsOpen] = useState(false)
   const [resizingTables, setResizingTables] = useState(false)
-  const [draftSql, setDraftSql] = useState(() => sql || starterSql(tables))
+  const resolvedSql = sql || starterSql(tables, datasetId)
+  const [draftSql, setDraftSql] = useState(() => resolvedSql)
 
   const sqlHostRef = useRef<HTMLDivElement | null>(null)
   const tablesRef = useRef<HTMLElement | null>(null)
@@ -382,6 +377,9 @@ export function SqlPane({
   const sqlCompartment = useRef(new Compartment())
   const runSqlRef = useRef<() => void>(() => {})
   const lastSyncKeyRef = useRef(syncKey)
+  const lastSyncedSqlRef = useRef(resolvedSql)
+  const isDirtyRef = useRef(false)
+  const syncingEditorRef = useRef(false)
 
   useEffect(() => {
     if (!resizingTables)
@@ -401,27 +399,35 @@ export function SqlPane({
     }
   }, [onResizeTablesWidth, resizingTables])
 
-  // Sync SQL draft when the user switches steps, restores a revision, or clicks New SQL.
+  // Sync SQL draft when switching steps, restoring a revision, clicking New SQL, or when the
+  // backing SQL arrives asynchronously after initial mount (as long as the user hasn't edited it).
   useEffect(() => {
-    if (lastSyncKeyRef.current === syncKey)
+    const syncKeyChanged = lastSyncKeyRef.current !== syncKey
+    const sqlArrivedCleanly = !isDirtyRef.current && resolvedSql !== lastSyncedSqlRef.current
+    if (!syncKeyChanged && !sqlArrivedCleanly)
       return
     lastSyncKeyRef.current = syncKey
-    const nextSql = sql || starterSql(tables)
-    setDraftSql(nextSql)
+    lastSyncedSqlRef.current = resolvedSql
+    isDirtyRef.current = false
+    setDraftSql(resolvedSql)
     setError(null)
-    setRevisionsOpen(false)
+    if (syncKeyChanged)
+      setRevisionsOpen(false)
     const sv = sqlViewRef.current
-    if (sv && sv.state.doc.toString() !== nextSql) {
-      sv.dispatch({ changes: { from: 0, to: sv.state.doc.length, insert: nextSql } })
+    if (sv && sv.state.doc.toString() !== resolvedSql) {
+      syncingEditorRef.current = true
+      sv.dispatch({ changes: { from: 0, to: sv.state.doc.length, insert: resolvedSql } })
+      syncingEditorRef.current = false
     }
-  }, [sql, syncKey, tables])
+  }, [resolvedSql, syncKey])
 
   // Mount SQL CodeMirror when expanded on the SQL tab.
   useEffect(() => {
     if (collapsed || codeTab !== 'sql' || !sqlHostRef.current)
       return
+    const initialDoc = isDirtyRef.current ? draftSql : (resolvedSql || draftSql)
     const view = new EditorView({
-      doc: draftSql,
+      doc: initialDoc,
       parent: sqlHostRef.current,
       extensions: [
         basicSetup,
@@ -429,8 +435,11 @@ export function SqlPane({
         Prec.high(sqlHighlight),
         editorTheme,
         EditorView.updateListener.of((update) => {
-          if (update.docChanged)
+          if (update.docChanged) {
+            if (!syncingEditorRef.current)
+              isDirtyRef.current = true
             setDraftSql(update.state.doc.toString())
+          }
         }),
         Prec.highest(keymap.of([{
           key: 'Mod-Enter',
@@ -520,11 +529,12 @@ export function SqlPane({
   }, [notify, sessionId])
 
   const previewLine = useMemo(() => {
-    const text = (draftSql || sql || '').trim()
+    const text = (draftSql || resolvedSql || '').trim()
     return text ? sqlOneLine(text) : 'Write or edit DuckDB SQL over loaded tables…'
-  }, [draftSql, sql])
+  }, [draftSql, resolvedSql])
 
   const revisionCount = stepRevisions?.length ?? 0
+  const warehouseLabel = activeStep?.tool ? WAREHOUSE_DIALECT_LABELS[activeStep.tool] : undefined
 
   return (
     <section className={`tp-ws-pane tp-ws-pane-sql ${collapsed ? 'is-collapsed' : ''}`} aria-label="SQL and Chart JS inspector">
@@ -585,11 +595,13 @@ export function SqlPane({
             : codeTab === 'sql'
               ? (
                   <span className="tp-ws-pane-meta">
-                    {fromStepId ? 'DuckDB · edits preserve step history' : 'DuckDB · read-only · local'}
+                    {warehouseLabel
+                      ? `${warehouseLabel} · source query`
+                      : fromStepId ? 'DuckDB · edits preserve step history' : 'DuckDB · read-only · local'}
                   </span>
                 )
               : (
-                  <span className="tp-ws-pane-meta">Proof of work · underlying rows, SQL &amp; chart aggregations</span>
+                  <span className="tp-ws-pane-meta">Visual lineage · tables, CTEs, columns &amp; chart bindings</span>
                 )}
 
           {revisionCount > 0 && (
@@ -755,6 +767,7 @@ export function SqlPane({
           pivotConfig={pivotConfig}
           filterFields={filterFields}
           onJumpToStep={onOpenStepById}
+          onOpenSql={() => setCodeTab('sql')}
           notify={notify}
         />
       )}

@@ -131,8 +131,9 @@ export function collectSessionOutputs(steps: StudioStep[], loaded: ReadonlySet<s
   const outputs: SessionOutput[] = []
 
   for (const step of steps) {
-    if (step.datasetId && step.editableSql) {
-      sqlByDataset.set(step.datasetId, step.editableSql)
+    const stepSql = step.editableSql ?? step.sql
+    if (step.datasetId && stepSql) {
+      sqlByDataset.set(step.datasetId, stepSql)
     }
     if (NON_OUTPUT_TOOLS.has(step.tool))
       continue
@@ -150,7 +151,7 @@ export function collectSessionOutputs(steps: StudioStep[], loaded: ReadonlySet<s
       index: outputs.length + 1,
       label: step.datasetName ?? step.why ?? `Step ${outputs.length + 1}`,
       kind,
-      sql: step.editableSql ?? sqlByDataset.get(step.datasetId),
+      sql: stepSql ?? sqlByDataset.get(step.datasetId),
     })
   }
 

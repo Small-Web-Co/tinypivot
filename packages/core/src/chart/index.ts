@@ -86,6 +86,21 @@ export const CHART_THEME_PRESETS: Record<ChartThemePreset, { label: string, desc
     description: 'Minimal print ink ramp with a single electric accent',
     colors: ['#6366f1', '#94a3b8', '#64748b', '#cbd5e1', '#475569', '#a5b4fc', '#334155', '#e2e8f0'],
   },
+  'daylight': {
+    label: 'Daylight',
+    description: 'Clean white canvas, crisp slate ink, high-legibility blue & teal',
+    colors: ['#2563eb', '#0d9488', '#7c3aed', '#d97706', '#e11d48', '#0284c7', '#4f46e5', '#059669'],
+  },
+  'sand': {
+    label: 'Sand',
+    description: 'Soft warm off-white surface to cut glare, calm cobalt & sage',
+    colors: ['#1d4ed8', '#0f766e', '#c2410c', '#6d28d9', '#be123c', '#0369a1', '#4d7c0f', '#b45309'],
+  },
+  'graphite': {
+    label: 'Graphite',
+    description: 'Low-glare neutral charcoal dark mode with soft off-white text',
+    colors: ['#60a5fa', '#34d399', '#a78bfa', '#fbbf24', '#fb7185', '#38bdf8', '#c084fc', '#4ade80'],
+  },
   'paper': {
     label: 'Paper',
     description: 'Warm paper, black ink and one orange accent',

@@ -76,15 +76,15 @@ export function buildInstructions({
     ? 'In a terminal, show the ```text card verbatim with the Studio link only when a chart/pivot was asked for (never in pi or inline views); else give concise findings and the Studio link.'
     : 'Do not reprint the ```text card: the user sees it in TinyPivot. Reply with the takeaways and the Studio link.'
   const warehouseLine = warehouses.length > 0 && hasFeature(isPro, 'direct_warehouses')
-    ? `For ${warehouses.map(w => `${w.label} (\`${w.toolName}\`)`).join(', ')}: call \`profile(warehouse="${warehouses[0].id}", tables=["<dataset_or_table>"] or query="<keywords>")\` ONCE first (get exact schemas, row counts${hasFeature(isPro, 'profile_relational') ? ', distinct values, date ranges, and NULL/fan-out/currency traps' : ''} — skip INFORMATION_SCHEMA and SELECT * LIMIT probes), then answer in 1 call via \`${warehouses[0].toolName}\` (supports \`sql\` or \`queries[]\` up to 6 SELECTs) or \`analyze(method, warehouse="${warehouses[0].id}", table="...")\`. Fix any [AUDIT] warnings before answering.`
+    ? `For ${warehouses.map(w => `${w.label} (\`${w.toolName}\`)`).join(', ')}: call \`profile(warehouse="${warehouses[0].id}", tables=["<dataset_or_table>"] or query="<keywords>")\` ONCE first (get exact schemas, row counts${hasFeature(isPro, 'profile_relational') ? ', distinct values, date ranges, and NULL/fan-out/currency traps' : ''} — skip INFORMATION_SCHEMA and SELECT * LIMIT probes), then answer in 1 call via \`${warehouses[0].toolName}\` using one self-contained CTE (\`WITH ... AS (...) SELECT ...\`) (supports \`sql\` or \`queries[]\` up to 6 SELECTs) or \`analyze(method, warehouse="${warehouses[0].id}", table="...")\`. Fix any [AUDIT] warnings before answering.`
     : ''
   return [
-    'Show figures through TinyPivot: any ranking, breakdown, comparison, trend, map, chart or pivot, instead of Markdown tables, HTML, SVG or matplotlib, passing chartConfig or pivotConfig in the same call.',
-    `Use load_file to chart files, or query (sql or queries[] up to 6 SELECTs over files) to filter/join/aggregate without loading rows into context. load_data is only for <=${LOAD_DATA_ROW_GUIDE} inline rows; history lists/reopens pulls.`,
-    `Chart types: ${CHART_TYPES.map(t => t.type).join(', ')}; names like map also work. slope: xAxisField the items, seriesField the two periods; treemap: seriesField the parent; bullet: targetField the target.`,
-    'Totals are exact. Compute ratios, shares and rates as numerator / denominator, one row per chart point, before loading; never add up percentage columns, and do not use percentOfTotal for a share within a period.',
-    'Use keepExisting: true only to compare datasets in one conversation; clear_datasets resets.',
-    'On every data call pass why (one short sentence for TinyPivot Studio); when loading or querying, also ask (the user\'s request, verbatim).',
+    'Show figures through TinyPivot: any ranking, breakdown, comparison, trend, map, chart or pivot, instead of Markdown tables/HTML/SVG/matplotlib, passing chartConfig or pivotConfig in the same call.',
+    `Prefer one self-contained CTE via query/query_* over intermediate CSVs so Studio SQL & Lineage stay traceable; load_file for files, load_data for <=${LOAD_DATA_ROW_GUIDE} rows (pass sql if from external SQL); history reopens pulls.`,
+    `Chart types: ${CHART_TYPES.map(t => t.type).join(', ')}; names like map also work. slope: xAxisField items, seriesField 2 periods; treemap: seriesField parent; bullet: targetField target.`,
+    'Totals are exact. Pre-compute ratios/shares/rates (numerator / denominator, 1 row per point); never sum % columns or use percentOfTotal for within-period share.',
+    'keepExisting: true only to compare datasets; clear_datasets resets.',
+    'Pass why (1 short sentence for Studio) on data calls, and ask (user request verbatim) on loads/queries.',
     ...(warehouseLine ? [warehouseLine] : []),
     ...(hasFeature(isPro, 'audit_deep') && warehouses.length === 0
       ? ['Skip Read/load_file when analyzing files: pass multiple read-only SELECTs in query.queries[] (exact tables returned) over file paths directly, or call analyze(method, filePath) in 1 call for A/B tests, confounding/regression, cohorts, seasonality/anomalies, or mix-vs-rate. Fix any [AUDIT] or [PRO DATA GUARD] warnings before answering.']
@@ -893,6 +893,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         name: z.string().optional(),
         why: whyParam,
         ask: askParam,
+        sql: z.string().optional(),
         where: z.array(rowFilterSchema).optional(),
         viewMode: z.enum(VIEW_MODE_VALUES).optional(),
         pivotConfig: pivotConfigSchema.optional(),
@@ -902,7 +903,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
       _meta: INLINE_UI_META,
     },
-    async ({ filePath, sheet, name, why, ask, where, viewMode, pivotConfig, chartConfig, keepExisting }, extra) => {
+    async ({ filePath, sheet, name, why, ask, sql, where, viewMode, pivotConfig, chartConfig, keepExisting }, extra) => {
       try {
         const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting)
         const ds = await store.loadFromFile(filePath, name, { sessionKey, keepExisting: shouldKeep, where, sheet })
@@ -923,7 +924,15 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
           }, sessionKey)
         }
 
-        studio.recordDatasetStep(ds, { actor: 'agent', tool: 'load_file', why, ask, file: ds.source, where })
+        studio.recordDatasetStep(ds, {
+          actor: 'agent',
+          tool: 'load_file',
+          why,
+          ask,
+          file: ds.source,
+          where,
+          ...(sql?.trim() ? { sql: sql.trim() } : {}),
+        })
         let proLoadNote = ds.sheetNames && ds.sheetNames.length > 1
           ? `\nWorkbook sheets: ${ds.sheetNames.map(s => `\`${s}\``).join(', ')} (loaded \`${ds.loadedSheet}\`; pass \`sheet\` to load another).`
           : ''
@@ -973,6 +982,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         ask: askParam,
         rows: z.array(z.record(z.string(), z.unknown())),
         source: z.string().optional(),
+        sql: z.string().optional(),
         viewMode: z.enum(VIEW_MODE_VALUES).optional(),
         pivotConfig: pivotConfigSchema.optional(),
         chartConfig: loadChartSchema.optional(),
@@ -981,7 +991,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
       _meta: INLINE_UI_META,
     },
-    async ({ name, why, ask, rows, source, viewMode, pivotConfig, chartConfig, keepExisting }, extra) => {
+    async ({ name, why, ask, rows, source, sql, viewMode, pivotConfig, chartConfig, keepExisting }, extra) => {
       const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting)
       const ds = store.register({
         name,
@@ -995,7 +1005,13 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         keepExisting: shouldKeep,
       })
       studio.remember(ds, { kind: 'data', source: source ?? 'inline JSON' })
-      studio.recordDatasetStep(ds, { actor: 'agent', tool: 'load_data', why, ask })
+      studio.recordDatasetStep(ds, {
+        actor: 'agent',
+        tool: 'load_data',
+        why,
+        ask,
+        ...(sql?.trim() ? { sql: sql.trim() } : {}),
+      })
       return replyWithDataset(ds, sessionKey, 'load_data')
     },
   )

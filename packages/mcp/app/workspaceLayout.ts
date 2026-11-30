@@ -31,7 +31,7 @@ export const MAX_TABLES_WIDTH_PX = 420
 export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayout = {
   rows: [['sql'], ['visual'], ['data']],
   collapsed: { sql: true, visual: false, data: false },
-  heightWeights: { sql: 28, visual: 65, data: 35 },
+  heightWeights: { sql: 38, visual: 62, data: 32 },
   widthWeights: { sql: 40, visual: 58, data: 42 },
   agentSide: 'left',
   tablesWidth: 220,

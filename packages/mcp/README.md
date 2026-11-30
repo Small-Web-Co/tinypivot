@@ -218,7 +218,7 @@ TinyPivot MCP ships with a generous **Free tier** out of the box — no account 
 | SQL Guardrails & Repair Hints | Basic (`SUM`/`AVG` rate traps, zero-row hints, SQL repair) | **Deep** (join fan-out, chasm traps, partial periods, NULL drops, outlier distortion, Turn-1 guard) |
 | 1-Call Data Science Shelf (`analyze`) | `explain_change`, basic `ab_test` | **Full Pro shelf** (`ab_test` SRM + Holm-Bonferroni, controlled `regression`, right-censored `cohort_retention`, seasonal `anomalies`) |
 | Recursive Data Memory (`~/.local/share/tinypivot/memory.json`) | — | **Included** (learns schemas & Studio SQL edits locally) |
-| Visual themes | `Code` theme (Dark & Light) | All 10 themes (`Code`, `Phosphor`, `Nord`, `Thermal`, `Mono`, `Paper`, `Greenbar`, `1-Bit`, `Amber CRT`, `Green CRT`) |
+| Visual themes | `Code` theme (Dark & Light) | All 13 themes (`Code`, `Daylight`, `Sand`, `Graphite`, `Phosphor`, `Nord`, `Thermal`, `Mono`, `Paper`, `Greenbar`, `1-Bit`, `Amber CRT`, `Green CRT`) |
 | Drill-Through modals | — | Included |
 | Formatted `.xlsx` Excel export | — | Included |
 | Direct Snowflake, BigQuery, Databricks, ClickHouse, MySQL & PostgreSQL (`query_*` + 0-scan `profile` & BM25 catalog search) | Included | Included + **1-call deep trap profiling & cached deep SQL audits** |

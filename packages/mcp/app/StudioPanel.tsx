@@ -40,16 +40,26 @@ interface StudioPanelProps {
   onToggleAgentSide: () => void
 }
 
-const INLINE_MARKDOWN = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g
+const INLINE_MARKDOWN = /(\*\*(?:[^*\n]|\*(?!\*))+\*\*|(?<!\*)\*[^*\n]+\*(?!\*)|`[^`\n]+`)/g
+const ITALIC_MARKDOWN = /(?<!\*)\*([^*\n]+)\*(?!\*)/g
+const FENCED_CODE_BLOCK = /```[\w-]*\n([\s\S]*?)```/g
 
-/** Bold and inline code, the Markdown agents use most in short replies; the rest stays as written. */
+/** Bold, italic, and inline code, the Markdown agents use most in replies; the rest stays as written. */
 export function renderInline(text: string): React.ReactNode[] {
   return text.split(INLINE_MARKDOWN).map((part, index) => {
     if (index % 2 === 0)
       return part
-    return part.startsWith('**')
-      ? <strong key={index}>{part.slice(2, -2)}</strong>
-      : <code key={index}>{part.slice(1, -1)}</code>
+    if (part.startsWith('**')) {
+      const inner = part.slice(2, -2)
+      return (
+        <strong key={index}>
+          {inner.split(ITALIC_MARKDOWN).map((sub, i) => (i % 2 === 1 ? <em key={i}>{sub}</em> : sub))}
+        </strong>
+      )
+    }
+    if (part.startsWith('*'))
+      return <em key={index}>{part.slice(1, -1)}</em>
+    return <code key={index}>{part.slice(1, -1)}</code>
   })
 }
 
@@ -95,11 +105,10 @@ function ClaimMark({ claim }: { claim: Claim }) {
 }
 
 /**
- * Answer prose with bold and inline code, and each quoted number marked. The marks go inside the
- * Markdown, so a number in bold stays bold instead of breaking the bold markers apart.
+ * Answer prose with bold, italic, and inline code, and each quoted number marked. The marks go
+ * inside the Markdown, so a number in bold stays bold instead of breaking the markers apart.
  */
-function answerProse(text: string, claims: Claim[]): React.ReactNode[] {
-  const queue = [...claims]
+function answerProse(text: string, queue: Claim[]): React.ReactNode[] {
   const mark = (part: string, key: number): React.ReactNode[] => {
     const here: Claim[] = []
     let rest = part
@@ -112,10 +121,43 @@ function answerProse(text: string, claims: Claim[]): React.ReactNode[] {
   return text.split(INLINE_MARKDOWN).map((segment, index) => {
     if (index % 2 === 0)
       return <React.Fragment key={index}>{mark(segment, index)}</React.Fragment>
-    return segment.startsWith('**')
-      ? <strong key={index}>{mark(segment.slice(2, -2), index)}</strong>
-      : <code key={index}>{segment.slice(1, -1)}</code>
+    if (segment.startsWith('**')) {
+      const inner = segment.slice(2, -2)
+      return (
+        <strong key={index}>
+          {inner.split(ITALIC_MARKDOWN).map((sub, i) => (
+            i % 2 === 1
+              ? <em key={i}>{mark(sub, index * 100 + i)}</em>
+              : <React.Fragment key={i}>{mark(sub, index * 100 + i)}</React.Fragment>
+          ))}
+        </strong>
+      )
+    }
+    if (segment.startsWith('*'))
+      return <em key={index}>{mark(segment.slice(1, -1), index)}</em>
+    return <code key={index}>{segment.slice(1, -1)}</code>
   })
+}
+
+/** Splits an answer into prose blocks and fenced code blocks while preserving claim order. */
+function renderAnswerBlocks(text: string, claims: Claim[]): React.ReactNode[] {
+  const queue = [...claims]
+  const blocks: React.ReactNode[] = []
+  let lastIndex = 0
+  let key = 0
+  for (const match of text.matchAll(FENCED_CODE_BLOCK)) {
+    const start = match.index ?? 0
+    const before = text.slice(lastIndex, start).trim()
+    if (before)
+      blocks.push(<p key={key++}>{answerProse(before, queue)}</p>)
+    const code = (match[1] ?? '').trimEnd()
+    blocks.push(<pre key={key++} className="tp-run-code"><code>{code}</code></pre>)
+    lastIndex = start + match[0].length
+  }
+  const tail = text.slice(lastIndex).trim()
+  if (tail || blocks.length === 0)
+    blocks.push(<p key={key++}>{answerProse(tail, queue)}</p>)
+  return blocks
 }
 
 /** The agent's answer, each quoted number marked by whether the data backs it. */
@@ -124,7 +166,7 @@ export function AnswerText({ step }: { step: StudioStep }) {
   const summary = claims.length ? claimSummary(claims) : undefined
   return (
     <div className="tp-run-answer">
-      <p>{answerProse(step.why ?? '', claims)}</p>
+      {renderAnswerBlocks(step.why ?? '', claims)}
       {summary && summary.checked > 0 && (
         <span className={`tp-run-badge ${summary.found === summary.checked ? 'is-ok' : 'is-warn'}`}>{summary.text}</span>
       )}

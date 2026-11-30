@@ -268,16 +268,23 @@ const chartOptions = computed<ApexOptions>(() => {
       stacked: isStacked,
       background: 'transparent',
       foreColor: look.foreColor,
+      zoom: {
+        enabled: false,
+        allowMouseWheelZoom: false,
+      },
+      selection: {
+        enabled: false,
+      },
       toolbar: {
         show: true,
         tools: {
           download: true,
           selection: false,
-          zoom: options.enableZoom ?? false,
-          zoomin: options.enableZoom ?? false,
-          zoomout: options.enableZoom ?? false,
+          zoom: false,
+          zoomin: false,
+          zoomout: false,
           pan: false,
-          reset: options.enableZoom ?? false,
+          reset: false,
         },
         export: {
           csv: { filename: 'chart-data' },

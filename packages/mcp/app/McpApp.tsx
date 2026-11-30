@@ -898,9 +898,9 @@ export function McpApp() {
   }, [workspace])
 
   const handleNewSql = useCallback(() => {
-    setSqlOverride({ sql: starterSql(workbenchTables), fromStepId: undefined, nonce: Date.now() })
+    setSqlOverride({ sql: starterSql(workbenchTables, datasetId), fromStepId: undefined, nonce: Date.now() })
     workspace.setOpen('sql', true)
-  }, [workbenchTables, workspace])
+  }, [datasetId, workbenchTables, workspace])
 
   const handleOpenHistory = useCallback((id: string) => {
     setSelectedStepId(null)
@@ -950,11 +950,12 @@ export function McpApp() {
     showToast('Exported interactive HTML notebook')
   }, [showToast])
 
+  const activeTableSql = workbenchTables.find(t => t.id === datasetId)?.sql
   const activeSqlText = sqlOverride
     ? sqlOverride.sql
     : activeOutput?.sql
       ? shownSql({ ...activeOutput.step, editableSql: activeOutput.sql })
-      : starterSql(workbenchTables)
+      : activeTableSql || starterSql(workbenchTables, datasetId)
   const activeSqlSyncKey = sqlOverride
     ? `override:${sqlOverride.nonce}`
     : `step:${activeOutput?.step.id ?? datasetId}:${activeOutput?.step.editedAt ?? ''}`
@@ -1167,7 +1168,7 @@ export function McpApp() {
             <button
               type="button"
               className="tp-mcp-btn tp-mcp-btn-pro"
-              title="Unlock deep SQL trap guards (join fan-out, partial periods, NULL drops, outliers), full Data Science shelf, Recursive Data Memory, 10 themes, white-label HTML/.xlsx & PostgreSQL"
+              title="Unlock deep SQL trap guards (join fan-out, partial periods, NULL drops, outliers), full Data Science shelf, Recursive Data Memory, all 13 themes, white-label HTML/.xlsx & more"
               onClick={handleOpenUpgrade}
             >
               ✦ Upgrade to Pro

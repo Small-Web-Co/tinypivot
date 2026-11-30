@@ -94,9 +94,12 @@ describe('unified themes', () => {
     expect(resolveChartTheme('paper', 'nord')).toBe('nord')
   })
 
-  it('treats only the CRT themes as dark', () => {
+  it('identifies dark vs light unified themes', () => {
+    expect(isDarkTheme('graphite')).toBe(true)
     expect(isDarkTheme('crt-amber')).toBe(true)
     expect(isDarkTheme('crt-green')).toBe(true)
+    expect(isDarkTheme('daylight')).toBe(false)
+    expect(isDarkTheme('sand')).toBe(false)
     expect(isDarkTheme('paper')).toBe(false)
     expect(isDarkTheme('greenbar')).toBe(false)
     expect(isDarkTheme('onebit')).toBe(false)
@@ -119,11 +122,17 @@ describe('unified themes', () => {
 })
 
 describe('unified chart marks', () => {
-  it('are flat and square in every unified theme', () => {
-    for (const id of UNIFIED_THEME_IDS) {
+  it('are flat and square in workstation themes and softly rounded in clean everyday themes', () => {
+    for (const id of ['paper', 'greenbar', 'onebit', 'crt-amber', 'crt-green'] as const) {
       const look = getChartLook(id, id)
       expect(look.barRadius).toBe(0)
       expect(['solid', 'pattern']).toContain(look.fillMode)
+    }
+    for (const id of ['daylight', 'sand', 'graphite'] as const) {
+      const look = getChartLook(id, id)
+      expect(look.barRadius).toBe(3)
+      expect(look.fillMode).toBe('solid')
+      expect(look.glow).toBeNull()
     }
   })
 })
