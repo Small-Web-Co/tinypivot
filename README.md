@@ -6,6 +6,7 @@
 
 ⭐ **If you find TinyPivot useful, please consider giving it a star!** It helps others discover the project.
 
+[![Live on Product Hunt](https://img.shields.io/badge/Product%20Hunt-TinyPivot%20Studio%20is%20live%20today-da552f?logo=producthunt&logoColor=white)](https://www.producthunt.com/products/tinypivot-studio?launch=tinypivot-studio)
 [![Star on GitHub](https://img.shields.io/github/stars/Small-Web-Co/tinypivot?style=social)](https://github.com/Small-Web-Co/tinypivot)
 [![MCP Package](https://img.shields.io/badge/npm-@smallwebco%2Ftinypivot--mcp-10b981)](https://www.npmjs.com/package/@smallwebco/tinypivot-mcp)
 [![React Package](https://img.shields.io/badge/npm-React-61dafb)](https://www.npmjs.com/package/@smallwebco/tinypivot-react)
