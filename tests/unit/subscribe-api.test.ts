@@ -1,9 +1,11 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  buildInstallReminderEmail,
   isValidUnsubscribeToken,
   normalizeSubscriberEmail,
   parseSubscribePayload,
+  sendInstallReminderEmail,
   syncResendContact,
   unsubscribeByToken,
   upsertSubscriber,
@@ -229,5 +231,68 @@ describe('api/subscribe and api/unsubscribe handlers', () => {
     )
     expect(resPost.statusCode).toBe(200)
     expect(resPost.jsonBody).toEqual({ ok: true, unsubscribed: true })
+  })
+
+  it('builds and sends install reminder emails for mobile_install signups', async () => {
+    const parsed = parseSubscribePayload(
+      { email: 'Phone@Example.com', source: 'mobile_install', optionId: 'claude-code' },
+      'US',
+    )
+    expect(parsed).toMatchObject({
+      email: 'phone@example.com',
+      source: 'mobile_install',
+      optionId: 'claude-code',
+      country: 'US',
+    })
+
+    const bogusOpt = parseSubscribePayload({ email: 'a@b.co', source: 'mobile_install', optionId: 'rm -rf /' })
+    expect(bogusOpt?.optionId).toBeUndefined()
+
+    const built = buildInstallReminderEmail('claude-code', 'validToken_1234567890')
+    expect(built.subject).toBe('Your TinyPivot Studio install command')
+    expect(built.text).toContain('claude mcp add tinypivot -- npx -y @smallwebco/tinypivot-mcp@latest')
+    expect(built.text).toContain('init --connect')
+    expect(built.text).toContain('https://www.tiny-pivot.com/api/unsubscribe?token=validToken_1234567890')
+    expect(built.html).toContain('claude mcp add tinypivot')
+
+    vi.stubEnv('RESEND_API_KEY', '')
+    const unconfigured = await sendInstallReminderEmail('phone@example.com', 'init')
+    expect(unconfigured).toMatchObject({ sent: false })
+
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: 'email_mobile_1' }),
+    })) as unknown as typeof fetch
+
+    const sent = await sendInstallReminderEmail('phone@example.com', 'plugin', 'validToken_1234567890', {
+      apiKey: 're_test',
+      fetchImpl,
+    })
+    expect(sent).toEqual({ sent: true, id: 'email_mobile_1' })
+    expect(fetchImpl).toHaveBeenCalledOnce()
+
+    vi.stubEnv('DATABASE_URL', '')
+    vi.stubEnv('POSTGRES_URL', '')
+    vi.stubEnv('RESEND_API_KEY', 're_test')
+    vi.stubGlobal('fetch', fetchImpl)
+
+    const resMobile = mockRes()
+    await subscribeHandler(
+      {
+        method: 'POST',
+        headers: { 'x-vercel-ip-country': 'US' },
+        body: { email: 'mobile@example.com', source: 'mobile_install', optionId: 'init' },
+        socket: { remoteAddress: '10.0.0.99' },
+      } as unknown as VercelRequest,
+      resMobile as unknown as VercelResponse,
+    )
+    expect(resMobile.statusCode).toBe(200)
+    expect(resMobile.jsonBody).toEqual({
+      ok: true,
+      subscribed: true,
+      emailed: true,
+      alreadySubscribed: false,
+    })
   })
 })

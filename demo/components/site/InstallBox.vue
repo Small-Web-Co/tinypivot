@@ -3,6 +3,7 @@ import { track } from '@vercel/analytics'
 import { computed, ref } from 'vue'
 import { installOptions } from '../../site/install'
 import { useCopy } from '../../site/useCopy'
+import MobileInstallEmail from './MobileInstallEmail.vue'
 
 const props = defineProps<{
   source: string
@@ -67,6 +68,8 @@ async function copyActive() {
     <p class="install-note">
       {{ active.note }}
     </p>
+
+    <MobileInstallEmail :source="source" :option-id="active.id" />
   </div>
 </template>
 

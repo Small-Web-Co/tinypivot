@@ -5,6 +5,7 @@ import DirectConnections from '../components/site/DirectConnections.vue'
 import DownloadCount from '../components/site/DownloadCount.vue'
 import HeroCharts from '../components/site/HeroCharts.vue'
 import InstallBox from '../components/site/InstallBox.vue'
+import MobileInstallEmail from '../components/site/MobileInstallEmail.vue'
 import ModelComparisonChart from '../components/site/ModelComparisonChart.vue'
 import RetroWindow from '../components/site/RetroWindow.vue'
 import RotatingWord from '../components/site/RotatingWord.vue'
@@ -113,6 +114,7 @@ const capabilities = [
                   Get started · paste in your terminal
                 </p>
                 <CopyCommand source="hero" />
+                <MobileInstallEmail source="hero" framed />
                 <p class="hero-install-note mono">
                   Sets up Claude Code, Claude Desktop, Cursor, Codex, OpenCode, Antigravity and pi.
                   <a href="#install-options" class="hero-proof-link">Other ways to install ↓</a>

@@ -10,13 +10,40 @@
 import crypto from 'node:crypto'
 import { cleanToken, getSqlClient } from './telemetry-store.js'
 
-const ALLOWED_SOURCES = new Set(['mcp_init', 'docs', 'studio', 'cli'] as const)
+const ALLOWED_SOURCES = new Set(['mcp_init', 'docs', 'studio', 'cli', 'mobile_install'] as const)
 const ALLOWED_TIERS = new Set(['free', 'pro'] as const)
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const UNSUBSCRIBE_TOKEN_RE = /^[\w-]{16,128}$/
 
-export type SubscribeSource = 'mcp_init' | 'docs' | 'studio' | 'cli'
+export type SubscribeSource = 'mcp_init' | 'docs' | 'studio' | 'cli' | 'mobile_install'
 export type SubscribeTier = 'free' | 'pro'
+export type InstallOptionId = 'init' | 'claude-code' | 'plugin' | 'pi' | 'cursor'
+
+const INSTALL_OPTION_COMMANDS: Record<InstallOptionId, { label: string, lines: string[] }> = {
+  'init': {
+    label: 'Any harness (Claude Code, Claude Desktop, Cursor, Antigravity, OpenCode, Codex & pi)',
+    lines: ['npx @smallwebco/tinypivot-mcp@latest init'],
+  },
+  'claude-code': {
+    label: 'Claude Code',
+    lines: ['claude mcp add tinypivot -- npx -y @smallwebco/tinypivot-mcp@latest'],
+  },
+  'plugin': {
+    label: 'Claude Code / Desktop Plugin',
+    lines: [
+      '/plugin marketplace add Small-Web-Co/tinypivot',
+      '/plugin install tinypivot@tinypivot',
+    ],
+  },
+  'pi': {
+    label: 'pi',
+    lines: ['npx @smallwebco/tinypivot-mcp@latest init --targets=pi'],
+  },
+  'cursor': {
+    label: 'Cursor',
+    lines: ['npx @smallwebco/tinypivot-mcp@latest init --targets=cursor'],
+  },
+}
 
 export interface SubscribeInput {
   email: string
@@ -24,6 +51,7 @@ export interface SubscribeInput {
   tier: SubscribeTier
   version?: string
   country?: string
+  optionId?: InstallOptionId
 }
 
 export interface UpsertSubscriberResult {
@@ -90,12 +118,18 @@ export function parseSubscribePayload(
     ? body.tier as SubscribeTier
     : 'free'
 
+  const rawOption = typeof body.optionId === 'string' ? body.optionId.trim().toLowerCase() : ''
+  const optionId: InstallOptionId | undefined = rawOption in INSTALL_OPTION_COMMANDS
+    ? rawOption as InstallOptionId
+    : undefined
+
   return {
     email,
     source,
     tier,
     version: cleanToken(body.version, 20),
     country: cleanToken(countryHeader, 8),
+    ...(optionId ? { optionId } : {}),
   }
 }
 
@@ -283,5 +317,116 @@ export async function syncResendContact(
     else
       console.error('[tinypivot-subscribe] Resend sync failed:', err instanceof Error ? err.message : String(err))
     return { synced: false, reason: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+export interface InstallReminderEmailResult {
+  sent: boolean
+  id?: string
+  reason?: string
+}
+
+export function buildInstallReminderEmail(
+  optionId: InstallOptionId = 'init',
+  unsubscribeToken?: string,
+): { subject: string, text: string, html: string } {
+  const option = INSTALL_OPTION_COMMANDS[optionId] ?? INSTALL_OPTION_COMMANDS.init
+  const commandBlock = option.lines.join('\n')
+  const unsubUrl = unsubscribeToken && isValidUnsubscribeToken(unsubscribeToken)
+    ? `https://www.tiny-pivot.com/api/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}`
+    : null
+
+  const subject = 'Your TinyPivot Studio install command'
+  const textLines = [
+    'Here is your TinyPivot Studio install command for when you are back at your computer:',
+    '',
+    `Setup (${option.label}):`,
+    commandBlock,
+    '',
+    'Have BigQuery, Snowflake, Databricks, ClickHouse, MySQL, or Postgres CLI auth locally?',
+    'Run this instead to connect read-only warehouses automatically (included in Free):',
+    'npx @smallwebco/tinypivot-mcp@latest init --connect',
+    '',
+    'First prompt to try once installed:',
+    '"Open TinyPivot with the built-in sample dataset"',
+    '',
+    'Docs: https://tiny-pivot.com/docs',
+    'GitHub: https://github.com/Small-Web-Co/tinypivot',
+    '',
+    '— Brice (Small Web, LLC)',
+    ...(unsubUrl ? ['', `Unsubscribe from release updates: ${unsubUrl}`] : []),
+  ]
+
+  const esc = (s: string) => s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+
+  const html = `<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:16px;background:#ece7dc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif;color:#111111;">
+  <div style="max-width:520px;margin:0 auto;background:#faf8f4;border:2px solid #111111;padding:18px 20px;">
+    <div style="font-family:ui-monospace,Menlo,monospace;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#e8502a;margin-bottom:6px;">TinyPivot Studio</div>
+    <h1 style="margin:0 0 10px;font-size:20px;line-height:1.25;color:#111111;">Your 1-line install command</h1>
+    <p style="margin:0 0 12px;font-size:14px;line-height:1.5;color:#3f3b35;">Run this in your terminal when you're back at your laptop (${esc(option.label)}):</p>
+    <pre style="margin:0 0 14px;padding:12px 14px;background:#111111;color:#ece7dc;font-family:ui-monospace,Menlo,monospace;font-size:13px;line-height:1.5;overflow-x:auto;white-space:pre-wrap;word-break:break-word;">${esc(commandBlock)}</pre>
+    <p style="margin:0 0 8px;font-size:13px;line-height:1.5;color:#3f3b35;"><strong>Connecting SQL warehouses?</strong> Add <code>--connect</code> to reuse existing read-only CLI sign-ins for BigQuery, Snowflake, Databricks, ClickHouse, MySQL &amp; Postgres (free, no signup):</p>
+    <pre style="margin:0 0 14px;padding:10px 12px;background:#e3ddcf;border:1px solid #111111;color:#111111;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.4;white-space:pre-wrap;word-break:break-word;">npx @smallwebco/tinypivot-mcp@latest init --connect</pre>
+    <p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#3f3b35;"><strong>First prompt to try:</strong> <em>&ldquo;Open TinyPivot with the built-in sample dataset&rdquo;</em></p>
+    <p style="margin:0;font-size:13px;line-height:1.5;">
+      <a href="https://tiny-pivot.com/docs" style="color:#111111;font-weight:700;">Docs</a>
+      &nbsp;·&nbsp;
+      <a href="https://github.com/Small-Web-Co/tinypivot" style="color:#111111;font-weight:700;">GitHub</a>
+    </p>
+    <hr style="border:0;border-top:1px solid #c9c2b3;margin:16px 0 10px;" />
+    <p style="margin:0;font-size:11.5px;color:#6d665a;">Sent at your request from tiny-pivot.com. Hit reply anytime with questions — Brice.${unsubUrl ? ` <a href="${esc(unsubUrl)}" style="color:#6d665a;">Unsubscribe</a>` : ''}</p>
+  </div>
+</body>
+</html>`
+
+  return { subject, text: textLines.join('\n'), html }
+}
+
+export async function sendInstallReminderEmail(
+  email: string,
+  optionId: InstallOptionId = 'init',
+  unsubscribeToken?: string,
+  deps: { apiKey?: string, fetchImpl?: typeof fetch } = {},
+): Promise<InstallReminderEmailResult> {
+  const apiKey = deps.apiKey ?? process.env.RESEND_API_KEY?.trim()
+  if (!apiKey)
+    return { sent: false, reason: 'RESEND_API_KEY not configured' }
+
+  const { subject, text, html } = buildInstallReminderEmail(optionId, unsubscribeToken)
+  const fetchImpl = deps.fetchImpl ?? fetch
+  const timeout = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(5000) : undefined
+
+  try {
+    const res = await fetchImpl('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: 'TinyPivot <brice@tiny-pivot.com>',
+        reply_to: 'brice@thesmallweb.co',
+        to: email,
+        subject,
+        html,
+        text,
+      }),
+      signal: timeout,
+    })
+
+    const body = await res.json().catch(() => ({})) as { id?: string, message?: string }
+    if (!res.ok)
+      return { sent: false, reason: body.message || `Resend HTTP ${res.status}` }
+
+    return { sent: true, id: body.id }
+  }
+  catch (err) {
+    return { sent: false, reason: err instanceof Error ? err.message : String(err) }
   }
 }
