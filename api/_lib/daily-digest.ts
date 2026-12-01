@@ -6,6 +6,7 @@
  * vs. local dev/benchmark traffic and automated MCP crawlers.
  */
 
+import { queryScannerAnons } from './scanner-filter.js'
 import { getSqlClient } from './telemetry-store.js'
 
 export interface McpSummary {
@@ -86,6 +87,8 @@ export interface DailyDigestData {
   mcp24h: McpSummary
   mcp7d: McpSummary
   crawlerHits24h: number
+  scannerAnons24h?: number
+  scannerHits24h?: number
   subscribers?: {
     activeTotal: number
     new24h: number
@@ -173,6 +176,8 @@ export async function queryDailyDigest(options: {
 
   const excluded = options.excludedAnons ?? parseExcludedAnons()
   const now = options.now ?? new Date()
+  const { scannerAnonIds } = await queryScannerAnons(sql, excluded, 30)
+  const realUserExcluded = [...excluded, ...scannerAnonIds]
 
   const queryMcpWindow = async (hours: number): Promise<McpSummary> => {
     const [row] = await sql`
@@ -180,7 +185,7 @@ export async function queryDailyDigest(options: {
         SELECT anon_id, event, tier, outcome
         FROM telemetry_events
         WHERE ts >= now() - (${hours}::int * INTERVAL '1 hour')
-          AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
+          AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
           AND COALESCE(client, '') NOT LIKE '%-local'
           AND COALESCE(client, '') NOT LIKE '%-probe'
           AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -225,7 +230,7 @@ export async function queryDailyDigest(options: {
     }
   }
 
-  const [mcp24h, mcp7d, crawlerRow, recentUsers, topTools, topGates, topErrors, npmTrend, npmLatest, ghRows, subRow, recentSubRows, ownUsers, npmDailyRows, mcpDailyRows, mcpMauRows] = await Promise.all([
+  const [mcp24h, mcp7d, crawlerRow, scanner24hRow, recentUsers, topTools, topGates, topErrors, npmTrend, npmLatest, ghRows, subRow, recentSubRows, ownUsers, npmDailyRows, mcpDailyRows, mcpMauRows] = await Promise.all([
     queryMcpWindow(24),
     queryMcpWindow(168),
     sql`
@@ -234,6 +239,16 @@ export async function queryDailyDigest(options: {
       WHERE ts >= now() - INTERVAL '24 hours'
         AND (COALESCE(client, '') LIKE '%-probe' OR COALESCE(client, '') LIKE 'mcpwatch%')
     `,
+    scannerAnonIds.length > 0
+      ? sql`
+          SELECT
+            COUNT(DISTINCT anon_id)::int AS anons,
+            COUNT(*)::int AS hits
+          FROM telemetry_events
+          WHERE ts >= now() - INTERVAL '24 hours'
+            AND anon_id = ANY(${scannerAnonIds}::text[])
+        `
+      : Promise.resolve([{ anons: 0, hits: 0 }]),
     sql`
       SELECT
         left(COALESCE(anon_id, 'unknown'), 8) AS anon_prefix,
@@ -246,7 +261,7 @@ export async function queryDailyDigest(options: {
         COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls
       FROM telemetry_events
       WHERE ts >= now() - INTERVAL '24 hours'
-        AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
+        AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -263,7 +278,7 @@ export async function queryDailyDigest(options: {
       WHERE ts >= now() - INTERVAL '7 days'
         AND event = 'tool_call'
         AND tool IS NOT NULL
-        AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
+        AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -279,7 +294,7 @@ export async function queryDailyDigest(options: {
       FROM telemetry_events
       WHERE ts >= now() - INTERVAL '7 days'
         AND event = 'gate_hit'
-        AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
+        AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -295,7 +310,7 @@ export async function queryDailyDigest(options: {
       FROM telemetry_events
       WHERE ts >= now() - INTERVAL '7 days'
         AND error_code IS NOT NULL
-        AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
+        AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -420,7 +435,7 @@ export async function queryDailyDigest(options: {
         FROM telemetry_events
         WHERE ts >= now() - INTERVAL '14 days'
           AND anon_id IS NOT NULL
-          AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
+          AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
           AND COALESCE(client, '') NOT LIKE '%-local'
           AND COALESCE(client, '') NOT LIKE '%-probe'
           AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -452,7 +467,7 @@ export async function queryDailyDigest(options: {
         FROM telemetry_events
         WHERE ts >= date_trunc('month', now() AT TIME ZONE 'UTC') - INTERVAL '5 months'
           AND anon_id IS NOT NULL
-          AND NOT (COALESCE(anon_id, '') = ANY(${excluded}::text[]))
+          AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
           AND COALESCE(client, '') NOT LIKE '%-local'
           AND COALESCE(client, '') NOT LIKE '%-probe'
           AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -533,11 +548,15 @@ export async function queryDailyDigest(options: {
       toolCalls: Number(r.tool_calls ?? 0),
     }))
 
+  const scanner24h = (scanner24hRow as Array<Record<string, unknown>>)[0]
+
   return {
     generatedAt: now.toISOString(),
     mcp24h,
     mcp7d,
     crawlerHits24h: Number((crawlerRow as Array<Record<string, unknown>>)[0]?.hits ?? 0),
+    scannerAnons24h: Number(scanner24h?.anons ?? 0),
+    scannerHits24h: Number(scanner24h?.hits ?? 0),
     subscribers,
     ownActivity24h: mapUserRows(ownUsers),
     recentExternalUsers24h: mapUserRows(recentUsers),
@@ -653,7 +672,7 @@ function renderMcpInstallsChartHtml(points: DailyMcpInstallPoint[]): string {
     const startedPx = segPx(p.startedOnly)
     const initPx = segPx(p.initOnly)
     const stack = [
-      initPx > 0 ? `<div style="height:${initPx}px;background:#cfc7b8;margin:0 auto;max-width:26px;"></div>` : '',
+      initPx > 0 ? `<div style="height:${initPx}px;background:#d4a853;margin:0 auto;max-width:26px;"></div>` : '',
       startedPx > 0 ? `<div style="height:${startedPx}px;background:#2f7fa3;margin:0 auto;max-width:26px;"></div>` : '',
       activePx > 0 ? `<div style="height:${activePx}px;background:#1d7a4f;margin:0 auto;max-width:26px;"></div>` : '',
     ].filter(Boolean).join('') || `<div style="height:1px;background:#e6e0d4;margin:0 auto;max-width:26px;"></div>`
@@ -669,16 +688,16 @@ function renderMcpInstallsChartHtml(points: DailyMcpInstallPoint[]): string {
 
   return `
     <div style="margin-top:12px;padding-top:10px;border-top:1px solid #eee9df;">
-      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:8px;">MCP Installs Over Time (Unique Devices / Day)</div>
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:8px;">MCP Installs Over Time (Real Users / Day)</div>
       <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed;">
         <tr>${bars}</tr>
       </table>
       <div style="margin-top:6px;font-size:10.5px;color:#6d665a;">
         <span style="display:inline-block;width:8px;height:8px;background:#1d7a4f;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Active (ran a tool)
         &nbsp;&nbsp;
-        <span style="display:inline-block;width:8px;height:8px;background:#2f7fa3;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Installed &amp; opened (likely user)
+        <span style="display:inline-block;width:8px;height:8px;background:#2f7fa3;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Opened
         &nbsp;&nbsp;
-        <span style="display:inline-block;width:8px;height:8px;background:#cfc7b8;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Setup-only (likely bot)
+        <span style="display:inline-block;width:8px;height:8px;background:#d4a853;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Installed (init only)
       </div>
     </div>
   `
@@ -751,11 +770,11 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     : 'React —'
 
   const startedOnly24h = startedOnlyCount(data.mcp24h)
-  const likelyUsers24h = data.mcp24h.activeAnons + startedOnly24h
-  const likelyUsers7d = data.mcp7d.activeAnons + startedOnlyCount(data.mcp7d)
+  const realUsers24h = data.mcp24h.activeAnons + startedOnly24h + data.mcp24h.initOnlyAnons
+  const realUsers7d = data.mcp7d.activeAnons + startedOnlyCount(data.mcp7d) + data.mcp7d.initOnlyAnons
 
-  const mcpPart = likelyUsers24h > 0
-    ? `${plural(likelyUsers24h, 'MCP user')} (${data.mcp24h.activeAnons} active)`
+  const mcpPart = realUsers24h > 0
+    ? `${plural(realUsers24h, 'MCP user')} (${data.mcp24h.activeAnons} active)`
     : '0 MCP users (24h)'
   const starPart = mainRepo
     ? `${mainRepo.stars}★${mainRepo.starDelta > 0 ? ` (+${mainRepo.starDelta})` : ''}`
@@ -780,17 +799,19 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     `
   }).join('')
 
-  const formatLikelyUser = (u: ExternalUserActivity) => {
+  const formatRealUser = (u: ExternalUserActivity) => {
     const isActive = u.toolCalls > 0
+    const starts = u.starts ?? 0
     const badge = isActive
       ? '<span style="background:#dff3e8;color:#145a39;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:6px;">active</span>'
-      : '<span style="background:#e2f0f7;color:#1e5d7a;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:6px;">likely user</span>'
-    const starts = u.starts ?? 0
+      : starts > 0
+        ? '<span style="background:#e2f0f7;color:#1e5d7a;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:6px;">opened</span>'
+        : '<span style="background:#f6ecd4;color:#8a6318;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:6px;">installed</span>'
     const activity = isActive
       ? `<strong>${plural(u.toolCalls, 'tool call')}</strong>`
       : starts > 0
         ? `installed &amp; opened ${plural(starts, 'time')} (no tool calls yet)`
-        : 'installed (no tool calls yet)'
+        : 'ran init (not opened yet)'
     return `
       <li style="margin:0 0 7px;font-size:13px;color:#1f1d1a;line-height:1.4;">
         ${badge}<strong>${esc(fmtCountry(u.country))}</strong> · ${esc(fmtOs(u.os))} · ${esc(u.client)} — ${activity}
@@ -799,22 +820,21 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     `
   }
 
-  const activeUsers24h = data.recentExternalUsers24h.filter(u => u.toolCalls > 0)
-  const installedUsers24h = data.recentExternalUsers24h.filter(u => u.toolCalls === 0 && (u.starts ?? 0) > 0)
-  const setupOnlyUsers24h = data.recentExternalUsers24h.filter(u => u.toolCalls === 0 && (u.starts ?? 0) === 0)
-  const likelyUsersList24h = [...activeUsers24h, ...installedUsers24h]
+  const realUsersList24h = data.recentExternalUsers24h
 
-  const likelyUsersHtml = likelyUsersList24h.length > 0
-    ? `<ul style="margin:0;padding-left:18px;">${likelyUsersList24h.map(formatLikelyUser).join('')}</ul>`
+  const likelyUsersHtml = realUsersList24h.length > 0
+    ? `<ul style="margin:0;padding-left:18px;">${realUsersList24h.map(formatRealUser).join('')}</ul>`
     : `<p style="margin:0;font-size:13px;color:#6d665a;">No external users installed or ran TinyPivot MCP in the last 24 hours.</p>`
 
   const filteredParts: string[] = []
-  if (setupOnlyUsers24h.length > 0)
-    filteredParts.push(`${plural(setupOnlyUsers24h.length, 'installer-only ping')} that never opened TinyPivot`)
+  const scannerAnons24h = data.scannerAnons24h ?? 0
+  const scannerHits24h = data.scannerHits24h ?? 0
+  if (scannerAnons24h > 0)
+    filteredParts.push(`${plural(scannerAnons24h, 'automated scanner')} (${plural(scannerHits24h, 'hit')})`)
   if (data.crawlerHits24h > 0)
-    filteredParts.push(`${plural(data.crawlerHits24h, 'automated registry probe')}`)
+    filteredParts.push(`${plural(data.crawlerHits24h, 'registry probe')}`)
   const filteredNoteHtml = filteredParts.length > 0
-    ? `<p style="margin:8px 0 0;font-size:11.5px;color:#6d665a;">Filtered out likely bots: ${filteredParts.join(' and ')}.</p>`
+    ? `<p style="margin:8px 0 0;font-size:11px;color:#8a8275;">Ignored: ${filteredParts.join(' · ')}.</p>`
     : ''
 
   const ownUsers24h = data.ownActivity24h ?? []
@@ -889,9 +909,9 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
       <tr>
         <td width="50%" style="padding:0 5px 8px 0;">
           <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:10px 12px;">
-            <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#6d665a;font-weight:700;">Likely MCP Users (24h / 7d)</div>
-            <div style="font-size:20px;font-weight:800;color:#141311;margin:2px 0;">${likelyUsers24h} <span style="font-size:13px;font-weight:600;color:#6d665a;">/ ${likelyUsers7d} in 7d</span></div>
-            <div style="font-size:11px;color:#5e584e;">${data.mcp24h.activeAnons} active · ${startedOnly24h} installed · ${plural(data.mcp24h.toolCalls, 'tool call')}</div>
+            <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#6d665a;font-weight:700;">Real MCP Users (24h / 7d)</div>
+            <div style="font-size:20px;font-weight:800;color:#141311;margin:2px 0;">${realUsers24h} <span style="font-size:13px;font-weight:600;color:#6d665a;">/ ${realUsers7d} in 7d</span></div>
+            <div style="font-size:11px;color:#5e584e;">${data.mcp24h.activeAnons} active · ${startedOnly24h} opened · ${data.mcp24h.initOnlyAnons} init-only · ${plural(data.mcp24h.toolCalls, 'tool call')}</div>
           </div>
         </td>
         <td width="50%" style="padding:0 0 8px 5px;">
@@ -954,10 +974,17 @@ ${data.subscribers
   const textLines = [
     `TinyPivot Daily Usage Summary (${dateLabel})`,
     '',
-    `Likely MCP Users (24h): ${likelyUsers24h} (${data.mcp24h.activeAnons} active, ${startedOnly24h} installed & opened) | ${plural(data.mcp24h.toolCalls, 'tool call')}`,
-    `Likely MCP Users (7d):  ${likelyUsers7d} (${data.mcp7d.activeAnons} active) | ${plural(data.mcp7d.toolCalls, 'tool call')}`,
-    ...likelyUsersList24h.map(u => `  - ${fmtCountry(u.country)} (${fmtOs(u.os)}, ${u.client}): ${u.toolCalls > 0 ? `${plural(u.toolCalls, 'tool call')}` : `installed & opened ${plural(u.starts ?? 0, 'time')}`} [${u.anonPrefix}]`),
-    ...(filteredParts.length > 0 ? [`Filtered out likely bots: ${filteredParts.join(' and ')}.`] : []),
+    `Real MCP Users (24h): ${realUsers24h} (${data.mcp24h.activeAnons} active, ${startedOnly24h} opened, ${data.mcp24h.initOnlyAnons} init-only) | ${plural(data.mcp24h.toolCalls, 'tool call')}`,
+    `Real MCP Users (7d):  ${realUsers7d} (${data.mcp7d.activeAnons} active) | ${plural(data.mcp7d.toolCalls, 'tool call')}`,
+    ...realUsersList24h.map((u) => {
+      const activity = u.toolCalls > 0
+        ? plural(u.toolCalls, 'tool call')
+        : (u.starts ?? 0) > 0
+            ? `installed & opened ${plural(u.starts ?? 0, 'time')}`
+            : 'ran init (not opened yet)'
+      return `  - ${fmtCountry(u.country)} (${fmtOs(u.os)}, ${u.client}): ${activity} [${u.anonPrefix}]`
+    }),
+    ...(filteredParts.length > 0 ? [`Ignored: ${filteredParts.join(' · ')}.`] : []),
     ...(ownUsers24h.length > 0
       ? [`Your devices (not counted above): ${ownUsers24h.map(u => `${fmtCountry(u.country)}/${fmtOs(u.os)} (${plural(u.toolCalls, 'tool call')}) [${u.anonPrefix}]`).join('; ')}`]
       : []),

@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildDailyDigestEmail, sendDailyDigestEmail } from '../../api/_lib/daily-digest'
 import { buildPublishWindowMap, nextUtcDay } from '../../api/_lib/growth-snapshot'
+import { classifyScannerAnons } from '../../api/_lib/scanner-filter'
 import { parseTelemetryRecord, persistTelemetryEvent } from '../../api/_lib/telemetry-store'
 import cronGrowthHandler from '../../api/cron/growth'
 import handler from '../../api/telemetry'
@@ -292,15 +293,47 @@ describe('vercel analytics referrer filter', () => {
   })
 })
 
+describe('classifyScannerAnons', () => {
+  it('flags burst_init and multi-version Linux publish sandboxes without false positives on real users', () => {
+    const classified = classifyScannerAnons([
+      // JP burst scanner: 12 init events inside 0.5s
+      { anonId: 'jp-burst-1', country: 'JP', os: 'linux', client: 'claude', version: '0.9.21', inits: 12, starts: 0, tools: 0, gates: 0, spanSecs: 0.5 },
+      // DE ephemeral publish sandbox: 3+ distinct versions, 3+ distinct anons, all init-only on Linux
+      { anonId: 'de-bot-1', country: 'DE', os: 'linux', client: 'claude,cursor,codex', version: '0.9.20', inits: 1, starts: 0, tools: 0, gates: 0, spanSecs: 0 },
+      { anonId: 'de-bot-2', country: 'DE', os: 'linux', client: 'claude,cursor,codex', version: '0.9.21', inits: 1, starts: 0, tools: 0, gates: 0, spanSecs: 0 },
+      { anonId: 'de-bot-3', country: 'DE', os: 'linux', client: 'claude,cursor,codex', version: '0.9.22', inits: 1, starts: 0, tools: 0, gates: 0, spanSecs: 0 },
+      // Real German Linux developer with the SAME client triad who actually opens the server
+      { anonId: 'de-real-human', country: 'DE', os: 'linux', client: 'claude,cursor,codex', version: '0.9.22', inits: 1, starts: 2, tools: 0, gates: 0, spanSecs: 120 },
+      // Real Windows init-only user (single version, non-Linux)
+      { anonId: 've-real-human', country: 'VE', os: 'win32', client: 'antigravity', version: '0.9.22', inits: 1, starts: 0, tools: 0, gates: 0, spanSecs: 0 },
+      // Real Italian Linux user who opened pi
+      { anonId: 'it-real-human', country: 'IT', os: 'linux', client: 'pi,opencode', version: '0.9.8', inits: 1, starts: 3, tools: 0, gates: 0, spanSecs: 900 },
+      // Real US macOS user who ran a tool
+      { anonId: 'us-real-human', country: 'US', os: 'darwin', client: 'claude-code', version: '0.9.8', inits: 0, starts: 1, tools: 4, gates: 0, spanSecs: 300 },
+    ])
+
+    expect(classified.get('jp-burst-1')).toBe('burst_init')
+    expect(classified.get('de-bot-1')).toBe('publish_sandbox')
+    expect(classified.get('de-bot-2')).toBe('publish_sandbox')
+    expect(classified.get('de-bot-3')).toBe('publish_sandbox')
+    expect(classified.has('de-real-human')).toBe(false)
+    expect(classified.has('ve-real-human')).toBe(false)
+    expect(classified.has('it-real-human')).toBe(false)
+    expect(classified.has('us-real-human')).toBe(false)
+  })
+})
+
 describe('daily usage digest email', () => {
   const sampleDigest = {
     generatedAt: '2026-11-28T12:00:00.000Z',
-    mcp24h: { uniqueAnons: 2, activeAnons: 1, initOnlyAnons: 1, proAnons: 0, events: 5, inits: 1, starts: 1, toolCalls: 3, toolErrors: 0, gateHits: 0 },
-    mcp7d: { uniqueAnons: 3, activeAnons: 2, initOnlyAnons: 1, proAnons: 1, events: 12, inits: 1, starts: 3, toolCalls: 8, toolErrors: 1, gateHits: 2 },
+    mcp24h: { uniqueAnons: 2, activeAnons: 1, startedOnlyAnons: 0, initOnlyAnons: 1, proAnons: 0, events: 5, inits: 1, starts: 1, toolCalls: 3, toolErrors: 0, gateHits: 0 },
+    mcp7d: { uniqueAnons: 3, activeAnons: 2, startedOnlyAnons: 0, initOnlyAnons: 1, proAnons: 1, events: 12, inits: 1, starts: 3, toolCalls: 8, toolErrors: 1, gateHits: 2 },
     crawlerHits24h: 1,
+    scannerAnons24h: 23,
+    scannerHits24h: 147,
     recentExternalUsers24h: [
-      { anonPrefix: 'aa11bb22', client: 'claude-code', os: 'darwin', country: 'US', tier: 'free', events: 4, toolCalls: 3 },
-      { anonPrefix: 'b30ba0bc', client: 'claude,cursor,codex', os: 'linux', country: 'DE', tier: 'free', events: 1, toolCalls: 0 },
+      { anonPrefix: 'aa11bb22', client: 'claude-code', os: 'darwin', country: 'US', tier: 'free', events: 4, starts: 1, toolCalls: 3 },
+      { anonPrefix: '281dd6bb', client: 'antigravity', os: 'win32', country: 'VE', tier: 'free', events: 1, starts: 0, toolCalls: 0 },
     ],
     topTools7d: [{ tool: 'query', calls: 4, errors: 1 }],
     topGates7d: [{ feature: 'analyze_pro', anons: 1, hits: 2 }],
@@ -315,30 +348,36 @@ describe('daily usage digest email', () => {
 
   it('builds a concise mobile-friendly subject, HTML, and plain text summary in plain English', () => {
     const { subject, html, text } = buildDailyDigestEmail(sampleDigest)
-    expect(subject).toBe('TinyPivot Daily: 1 MCP user (1 active) · React 90.9/day (+67%) · 19★ (+2)')
+    expect(subject).toBe('TinyPivot Daily: 2 MCP users (1 active) · React 90.9/day (+67%) · 19★ (+2)')
     expect(html).toContain('aa11bb22')
+    expect(html).toContain('281dd6bb')
     expect(html).toContain('United States')
+    expect(html).toContain('Venezuela')
     expect(html).toContain('macOS')
+    expect(html).toContain('Windows')
     expect(html).toContain('3 tool calls')
-    expect(html).toContain('Filtered out likely bots: 1 installer-only ping that never opened TinyPivot and 1 automated registry probe.')
+    expect(html).toContain('ran init (not opened yet)')
+    expect(html).toContain('Ignored: 23 automated scanners (147 hits) · 1 registry probe.')
     expect(html).toContain('analyze_pro')
-    expect(text).toContain('Likely MCP Users (24h): 1 (1 active, 0 installed & opened) | 3 tool calls')
+    expect(text).toContain('Real MCP Users (24h): 2 (1 active, 0 opened, 1 init-only) | 3 tool calls')
+    expect(text).toContain('Ignored: 23 automated scanners (147 hits) · 1 registry probe.')
   })
 
-  it('highlights likely users who installed and opened TinyPivot even with 0 tool calls', () => {
+  it('highlights real users who installed and opened TinyPivot even with 0 tool calls', () => {
     const { subject, html, text } = buildDailyDigestEmail({
       ...sampleDigest,
-      mcp24h: { ...sampleDigest.mcp24h, uniqueAnons: 2, activeAnons: 0, startedOnlyAnons: 1, initOnlyAnons: 1, toolCalls: 0 },
+      mcp24h: { ...sampleDigest.mcp24h, uniqueAnons: 1, activeAnons: 0, startedOnlyAnons: 1, initOnlyAnons: 0, toolCalls: 0 },
+      scannerAnons24h: 2,
+      scannerHits24h: 13,
       recentExternalUsers24h: [
         { anonPrefix: 'cd54795f', client: 'pi', os: 'linux', country: 'IT', tier: 'free', events: 4, starts: 3, toolCalls: 0 },
-        { anonPrefix: 'b30ba0bc', client: 'claude,cursor,codex', os: 'linux', country: 'DE', tier: 'free', events: 1, starts: 0, toolCalls: 0 },
       ],
       ownActivity24h: [
         { anonPrefix: '24f68755', client: 'pi', os: 'darwin', country: 'US', tier: 'pro', events: 12, starts: 4, toolCalls: 6 },
       ],
       mcpDaily14d: [
-        { day: '2026-11-28', active: 0, startedOnly: 0, initOnly: 6 },
-        { day: '2026-11-30', active: 0, startedOnly: 1, initOnly: 1 },
+        { day: '2026-11-28', active: 0, startedOnly: 0, initOnly: 1 },
+        { day: '2026-11-30', active: 0, startedOnly: 1, initOnly: 0 },
       ],
       mcpMau6m: [
         { month: '2026-10', active: 0, startedOnly: 0 },
@@ -361,7 +400,7 @@ describe('daily usage digest email', () => {
     expect(html).toContain('installed &amp; opened 3 times (no tool calls yet)')
     expect(html).toContain('Your Devices — Not Counted Above (1)')
     expect(html).toContain('24f68755')
-    expect(html).toContain('MCP Installs Over Time')
+    expect(html).toContain('MCP Installs Over Time (Real Users / Day)')
     expect(html).toContain('Monthly MCP Users — MAU (Last 2 Months)')
     expect(html).toContain('early@example.com')
     expect(html).toContain('Daily UI Library Installs (React + Vue, Last 2 Days)')

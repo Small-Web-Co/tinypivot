@@ -292,12 +292,65 @@ async function runSnapshot(sql, lookbackDays) {
   console.log(`Growth snapshot complete: upserted ${rows.length} rows (${lookbackDays}d npm + GitHub).`)
 }
 
+async function detectScannerAnons(sql, excludedAnons, lookbackDays = 30) {
+  const rows = await sql`
+    WITH base AS (
+      SELECT anon_id, country, os, client, version, event, ts
+      FROM telemetry_events
+      WHERE ts >= now() - (${lookbackDays}::int * INTERVAL '1 day')
+        AND anon_id IS NOT NULL
+        AND NOT (anon_id = ANY(${excludedAnons}::text[]))
+        AND COALESCE(client, '') NOT LIKE '%-local'
+        AND COALESCE(client, '') NOT LIKE '%-probe'
+        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+    ),
+    per_anon AS (
+      SELECT
+        anon_id,
+        COALESCE(MAX(country), '') AS country,
+        COALESCE(MAX(os), '') AS os,
+        COALESCE(MAX(client), '') AS client,
+        COALESCE(MAX(version), '') AS version,
+        COUNT(*) FILTER (WHERE event = 'init')::int AS inits,
+        COUNT(*) FILTER (WHERE event = 'server_start')::int AS starts,
+        COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tools,
+        COUNT(*) FILTER (WHERE event = 'gate_hit')::int AS gates,
+        EXTRACT(EPOCH FROM (MAX(ts) - MIN(ts)))::float AS span_secs
+      FROM base
+      GROUP BY anon_id
+    ),
+    init_only_fingerprints AS (
+      SELECT country, os, client
+      FROM per_anon
+      WHERE starts = 0 AND tools = 0 AND gates = 0 AND inits > 0
+        AND LOWER(os) = 'linux'
+        AND version <> ''
+      GROUP BY country, os, client
+      HAVING COUNT(DISTINCT version) >= 3 AND COUNT(DISTINCT anon_id) >= 3
+    )
+    SELECT p.anon_id
+    FROM per_anon p
+    LEFT JOIN init_only_fingerprints f
+      ON p.country = f.country AND p.os = f.os AND p.client = f.client
+    WHERE
+      (p.starts = 0 AND p.tools = 0 AND p.gates = 0 AND p.inits >= 4 AND p.span_secs <= 10)
+      OR (p.starts = 0 AND p.tools = 0 AND p.gates = 0 AND p.inits > 0 AND LOWER(p.os) = 'linux' AND f.client IS NOT NULL)
+  `
+  return rows.map(r => String(r.anon_id))
+}
+
 async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
   const localAnonId = readLocalAnonId()
   const excludedAnons = includeSelf
     ? []
     : [...new Set([localAnonId, ...configuredExcluded].filter(Boolean))]
   const excludeLocal = !includeSelf
+  const scannerAnons = excludeLocal
+    ? await detectScannerAnons(sql, excludedAnons, Math.max(30, days))
+    : []
+  const realUserExcluded = excludeLocal
+    ? [...new Set([...excludedAnons, ...scannerAnons])]
+    : []
 
   const [totals] = await sql`
     WITH filtered AS (
@@ -305,7 +358,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
       FROM telemetry_events
       WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
         AND (${excludeLocal} = false OR (
-          NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
+          NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
           AND COALESCE(client, '') NOT LIKE '%-local'
           AND COALESCE(client, '') NOT LIKE '%-probe'
           AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -343,6 +396,17 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
       AND (COALESCE(client, '') LIKE '%-probe' OR COALESCE(client, '') LIKE 'mcpwatch%')
   `
 
+  const [scannerStats] = excludeLocal && scannerAnons.length > 0
+    ? await sql`
+        SELECT
+          COUNT(DISTINCT anon_id)::int AS anons,
+          COUNT(*)::int AS hits
+        FROM telemetry_events
+        WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
+          AND anon_id = ANY(${scannerAnons}::text[])
+      `
+    : [{ anons: 0, hits: 0 }]
+
   const daily = await sql`
     SELECT
       to_char(date_trunc('day', ts AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
@@ -354,7 +418,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     FROM telemetry_events
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
       AND (${excludeLocal} = false OR (
-        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
+        NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -373,7 +437,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     FROM telemetry_events
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
       AND (${excludeLocal} = false OR (
-        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
+        NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -394,7 +458,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
       AND event = 'tool_call'
       AND tool IS NOT NULL
       AND (${excludeLocal} = false OR (
-        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
+        NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -413,7 +477,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
       AND error_code IS NOT NULL
       AND (${excludeLocal} = false OR (
-        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
+        NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -432,7 +496,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
       AND event = 'gate_hit'
       AND (${excludeLocal} = false OR (
-        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
+        NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -451,7 +515,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     FROM telemetry_events
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
       AND (${excludeLocal} = false OR (
-        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
+        NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -469,7 +533,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
       AND model IS NOT NULL
       AND (${excludeLocal} = false OR (
-        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
+        NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -488,7 +552,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     FROM telemetry_events
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
       AND (${excludeLocal} = false OR (
-        NOT (COALESCE(anon_id, '') = ANY(${excludedAnons}::text[]))
+        NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
         AND COALESCE(client, '') NOT LIKE '%-probe'
         AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
@@ -571,8 +635,13 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     LIMIT 10
   `.catch(() => [])
 
-  const scopeLabel = includeSelf ? 'ALL (including local dev/bench & probes)' : 'EXTERNAL ONLY (excluding local anonId, *-local & *-probe)'
-  const probeNote = excludeLocal && probes.hits > 0 ? ` | ${probes.hits} probe hits excluded` : ''
+  const scopeLabel = includeSelf ? 'ALL (including local dev/bench, scanners & probes)' : 'REAL EXTERNAL USERS (excluding own devices, scanners & probes)'
+  const excludedParts = []
+  if (excludeLocal && scannerStats.anons > 0)
+    excludedParts.push(`${scannerStats.anons} scanners (${scannerStats.hits} hits)`)
+  if (excludeLocal && probes.hits > 0)
+    excludedParts.push(`${probes.hits} probe hits`)
+  const probeNote = excludedParts.length > 0 ? ` | ${excludedParts.join(' + ')} excluded` : ''
   console.log(`\nTinyPivot MCP Telemetry — Last ${days}d [${scopeLabel}]`)
   console.log(`Totals: ${totals.active_anons} active anons (${totals.pro_anons} pro) | ${totals.init_only_anons} init-only (${totals.unique_anons} total anons) | ${totals.total_events} events (${totals.inits} inits, ${totals.starts} starts, ${totals.tool_calls} tools [${totals.tool_errors} err], ${totals.gate_hits} gates)${probeNote}`)
 
