@@ -655,7 +655,7 @@ export function NoteComposer({ agent, aboutRun, attachment, onAttachView, onClea
   )
 }
 
-function SessionsList({
+export function SessionsList({
   sessions,
   activeSessionId,
   liveSessionId,

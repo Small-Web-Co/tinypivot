@@ -11,7 +11,7 @@ import { postToStudio } from './companionApi'
 import { checkReport, claimSummary, lastStep, runTitle } from './runs'
 import { shownSql, sqlOneLine } from './sqlFormat'
 import { LineageProofPanel } from './SqlPane'
-import { AnswerText, buildPrompt, CheckReport, clockTime, NoteComposer, OfflineAgent, renderInline, useChecks } from './StudioPanel'
+import { AnswerText, buildPrompt, CheckReport, clockTime, NoteComposer, OfflineAgent, renderInline, SessionsList, useChecks } from './StudioPanel'
 
 /**
  * Traditional Notebook View for TinyPivot Studio:
@@ -44,6 +44,7 @@ interface StudioNotebookProps {
   onCellClick: (payload: { row: number, col: number, value: unknown, rowData: Record<string, unknown> }) => void
   onDrillThrough: (result: DrillThroughResult) => void
   onOpenInIde: (step: StudioStep) => void
+  onSelectSession: (sessionId: string) => void
   onTogglePinSession: (sessionId: string, pinned: boolean) => void
   onExportHtml: (sessionId: string) => void
   notify: (message: string) => void
@@ -517,6 +518,7 @@ export function StudioNotebook({
   onCellClick,
   onDrillThrough,
   onOpenInIde,
+  onSelectSession,
   onTogglePinSession,
   onExportHtml,
   notify,
@@ -530,7 +532,7 @@ export function StudioNotebook({
       : gridTheme
   const { checks, checkTimes, checking, check } = useChecks(notify, snapshot.sessionId)
 
-  const [outlineOpen, setOutlineOpen] = useState(true)
+  const [sidebarTab, setSidebarTab] = useState<'outline' | 'sessions' | null>('outline')
   const [showAllCode, setShowAllCode] = useState(false)
   const [checkingAll, setCheckingAll] = useState(false)
   const [aboutId, setAboutId] = useState<string | null>(null)
@@ -598,10 +600,18 @@ export function StudioNotebook({
         <div className="tp-nb-toolbar-left">
           <button
             type="button"
-            className={`tp-mcp-btn ${outlineOpen ? 'active' : ''}`}
-            onClick={() => setOutlineOpen(open => !open)}
+            className={`tp-mcp-btn ${sidebarTab === 'outline' ? 'active' : ''}`}
+            onClick={() => setSidebarTab(tab => (tab === 'outline' ? null : 'outline'))}
           >
             Outline
+          </button>
+          <button
+            type="button"
+            className={`tp-mcp-btn ${sidebarTab === 'sessions' ? 'active' : ''}`}
+            title="Browse saved and pinned sessions (isolated)"
+            onClick={() => setSidebarTab(tab => (tab === 'sessions' ? null : 'sessions'))}
+          >
+            {`Sessions (${snapshot.sessions.length})`}
           </button>
           <span className="tp-ws-pane-meta">
             {`${runs.length} turn${runs.length === 1 ? '' : 's'} · ${totalOutputs} output${totalOutputs === 1 ? '' : 's'}`}
@@ -659,36 +669,69 @@ export function StudioNotebook({
       </div>
 
       <div className="tp-nb-layout">
-        {outlineOpen && (
-          <aside className="tp-nb-outline" aria-label="Train of thought outline">
-            <div className="tp-nb-outline-title">Train of thought</div>
-            {runs.length === 0
-              ? <p className="tp-studio-empty">Questions and findings appear here as your session unfolds.</p>
-              : (
-                  <ol className="tp-nb-outline-list">
-                    {runs.map((run, idx) => {
-                      const runOutputs = run.steps.filter(s => s.tool !== 'reply' && s.tool !== 'note' && s.tool !== 'profile' && Boolean(s.datasetId && (loaded.has(s.datasetId) || s.historyId)))
-                      const hasEdits = runOutputs.some(s => Boolean(s.editedAt))
-                      const results = run.steps.flatMap(s => checks[s.id] ?? [])
-                      const checkStatus = results.length === 0 ? null : results.every(c => c.ok) ? 'ok' : 'warn'
-                      return (
-                        <li key={run.id}>
-                          <button type="button" className="tp-nb-outline-item" onClick={() => scrollToRun(run.id)}>
-                            <span className="tp-nb-outline-num">{`#${idx + 1}`}</span>
-                            <span className="tp-nb-outline-body">
-                              <span className="tp-nb-outline-label">{runTitle(run)}</span>
-                              <span className="tp-nb-outline-meta">
-                                {`${runOutputs.length} view${runOutputs.length === 1 ? '' : 's'}`}
-                                {hasEdits ? ' · edited' : ''}
-                                {checkStatus === 'ok' ? ' · ✓' : checkStatus === 'warn' ? ' · !' : ''}
+        {sidebarTab !== null && (
+          <aside className="tp-nb-outline" aria-label={sidebarTab === 'sessions' ? 'Saved sessions' : 'Train of thought outline'}>
+            <div className="tp-nb-sidebar-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === 'outline'}
+                className={sidebarTab === 'outline' ? 'active' : ''}
+                onClick={() => setSidebarTab('outline')}
+              >
+                Outline
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === 'sessions'}
+                className={sidebarTab === 'sessions' ? 'active' : ''}
+                onClick={() => setSidebarTab('sessions')}
+              >
+                Sessions
+                <span className="tp-studio-count">{snapshot.sessions.length}</span>
+              </button>
+            </div>
+            {sidebarTab === 'sessions'
+              ? (
+                  <SessionsList
+                    sessions={snapshot.sessions}
+                    activeSessionId={snapshot.sessionId}
+                    liveSessionId={snapshot.liveSessionId}
+                    onSelect={(sid) => {
+                      onSelectSession(sid)
+                      setSidebarTab('outline')
+                    }}
+                    onTogglePin={onTogglePinSession}
+                  />
+                )
+              : runs.length === 0
+                ? <p className="tp-studio-empty">Questions and findings appear here as your session unfolds.</p>
+                : (
+                    <ol className="tp-nb-outline-list">
+                      {runs.map((run, idx) => {
+                        const runOutputs = run.steps.filter(s => s.tool !== 'reply' && s.tool !== 'note' && s.tool !== 'profile' && Boolean(s.datasetId && (loaded.has(s.datasetId) || s.historyId)))
+                        const hasEdits = runOutputs.some(s => Boolean(s.editedAt))
+                        const results = run.steps.flatMap(s => checks[s.id] ?? [])
+                        const checkStatus = results.length === 0 ? null : results.every(c => c.ok) ? 'ok' : 'warn'
+                        return (
+                          <li key={run.id}>
+                            <button type="button" className="tp-nb-outline-item" onClick={() => scrollToRun(run.id)}>
+                              <span className="tp-nb-outline-num">{`#${idx + 1}`}</span>
+                              <span className="tp-nb-outline-body">
+                                <span className="tp-nb-outline-label">{runTitle(run)}</span>
+                                <span className="tp-nb-outline-meta">
+                                  {`${runOutputs.length} view${runOutputs.length === 1 ? '' : 's'}`}
+                                  {hasEdits ? ' · edited' : ''}
+                                  {checkStatus === 'ok' ? ' · ✓' : checkStatus === 'warn' ? ' · !' : ''}
+                                </span>
                               </span>
-                            </span>
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ol>
-                )}
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ol>
+                  )}
           </aside>
         )}
 
@@ -813,20 +856,38 @@ export function StudioNotebook({
                 })}
 
             <div className="tp-nb-composer-wrap">
-              {live
+              {!isLiveSession
                 ? (
-                    <NoteComposer
-                      agent={snapshot.agent}
-                      aboutRun={aboutRun}
-                      attachment={attachment}
-                      onAttachView={onAttachView}
-                      onClearAttachment={onClearAttachment}
-                      onDetach={() => setAboutId(null)}
-                      notify={notify}
-                      focusKey={focusKey}
-                    />
+                    <div className="tp-studio-composer">
+                      <p className="tp-studio-offline">
+                        Viewing isolated saved session
+                        {' '}
+                        <code>{snapshot.sessionId}</code>
+                        . SQL edits stay inside this session and never bleed into other sessions.
+                      </p>
+                      {snapshot.liveSessionId && (
+                        <div className="tp-studio-actions">
+                          <button type="button" className="tp-studio-btn tp-studio-btn-primary" onClick={() => onSelectSession(snapshot.liveSessionId!)}>
+                            Return to live session
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )
-                : <OfflineAgent agent={snapshot.agent} notify={notify} />}
+                : live
+                  ? (
+                      <NoteComposer
+                        agent={snapshot.agent}
+                        aboutRun={aboutRun}
+                        attachment={attachment}
+                        onAttachView={onAttachView}
+                        onClearAttachment={onClearAttachment}
+                        onDetach={() => setAboutId(null)}
+                        notify={notify}
+                        focusKey={focusKey}
+                      />
+                    )
+                  : <OfflineAgent agent={snapshot.agent} notify={notify} />}
             </div>
           </div>
         </div>

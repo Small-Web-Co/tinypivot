@@ -275,18 +275,45 @@ export class Studio {
   private warehouseConnectHandler?: (req: WarehouseConnectRequest) => Promise<Omit<WarehouseConnectResult, 'connectors'>>
 
   /**
-   * Which conversation this Studio belongs to. Each server process is one conversation, so its
-   * trace is its own: other sessions, harnesses and tools running on the machine never show up here.
+   * Which conversation this Studio belongs to. Rotates to a fresh id after prolonged inactivity so
+   * long-lived IDE MCP processes keep separate analyses cleanly isolated on disk.
    */
-  readonly sessionId: string
+  private _sessionId: string
+
+  get sessionId(): string {
+    return this._sessionId
+  }
 
   constructor(readonly store: DatasetStore, options: { history?: HistoryStore, memory?: DataMemoryStore, duck?: DuckDbRunner, sessionId?: string, formatSql?: SqlFormatter } = {}) {
     this.history = options.history ?? new HistoryStore()
     this.memory = options.memory ?? new DataMemoryStore()
     this.formatSql = options.formatSql ?? sqlfluffFormatter()
     this.duck = options.duck ?? new DuckDbRunner()
-    this.sessionId = options.sessionId ?? newSessionId()
+    this._sessionId = options.sessionId ?? newSessionId()
     this.steps = this.readTraceFile()
+  }
+
+  /** Number of trace steps recorded in the active session. */
+  stepCount(): number {
+    return this.steps.length
+  }
+
+  /**
+   * Starts a fresh isolated session after inactivity, releasing in-memory datasets while keeping
+   * the previous session's trace and saved pulls safely archived on disk.
+   */
+  rotateSession(sessionKey = DEFAULT_SESSION_KEY): string {
+    const previousId = this._sessionId
+    this.store.clearSession(sessionKey)
+    this.steps = []
+    this.files.clear()
+    this.pullsByDataset.clear()
+    let next = newSessionId()
+    if (next === previousId)
+      next = `${next}-${(++sequence).toString(36)}`
+    this._sessionId = next
+    this.changed()
+    return next
   }
 
   /** Lets steps from a direct database tool run their SQL there again, instead of in the local DuckDB. */

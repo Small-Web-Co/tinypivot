@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { PassThrough } from 'node:stream'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CHART_THEME_IDS, TERMINAL_PALETTES } from '@smallwebco/tinypivot-core'
-import { startCompanionServer, STUDIO_IDLE_STOP_MS } from './companion.js'
+import { startCompanionServer, STUDIO_IDLE_STOP_MS, STUDIO_INACTIVITY_STOP_MS } from './companion.js'
 import { computeGainReport, formatGainReport } from './gain.js'
 import { formatSessionList, HistoryStore } from './history.js'
 import { runInitCommand } from './init.js'
@@ -444,6 +444,7 @@ Options:
     demoToken,
     port,
     idleStopMs: 0,
+    inactivityStopMs: 0,
   })
 
   console.error(`[tinypivot-mcp] Reopened isolated session ${targetId} (${hydratedCount} table${hydratedCount === 1 ? '' : 's'} hydrated)`)
@@ -515,6 +516,13 @@ function studioIdleStopMs(): number {
   const raw = process.env.TINYPIVOT_STUDIO_IDLE_MINUTES?.trim()
   const minutes = raw ? Number(raw) : Number.NaN
   return Number.isFinite(minutes) && minutes >= 0 ? minutes * 60_000 : STUDIO_IDLE_STOP_MS
+}
+
+/** TINYPIVOT_STUDIO_INACTIVITY_MINUTES: how long Studio stays up with zero activity even if a tab stays open (default 120; 0 disables). */
+function studioInactivityStopMs(): number {
+  const raw = process.env.TINYPIVOT_STUDIO_INACTIVITY_MINUTES?.trim()
+  const minutes = raw ? Number(raw) : Number.NaN
+  return Number.isFinite(minutes) && minutes >= 0 ? minutes * 60_000 : STUDIO_INACTIVITY_STOP_MS
 }
 
 async function main() {
@@ -635,11 +643,24 @@ async function main() {
     demoToken,
     port: onPort,
     idleStopMs: studioIdleStopMs(),
+    inactivityStopMs: studioInactivityStopMs(),
     onStopped: (reason) => {
-      console.error(`[tinypivot-mcp] TinyPivot Studio stopped (${reason === 'idle' ? 'no tab open' : 'Stop pressed'}); the next TinyPivot call starts it again.`)
+      const detail = reason === 'idle'
+        ? 'no tab open'
+        : reason === 'inactive'
+          ? 'inactive — session saved'
+          : 'Stop pressed'
+      console.error(`[tinypivot-mcp] TinyPivot Studio stopped (${detail}); the next TinyPivot call starts it again.`)
       companion = undefined
       companionPromise = null
-      studioWasStopped = true
+      if (reason === 'inactive') {
+        const hasLoadedData = store.listMetadata().some(d => d.id !== 'sample_sales')
+        if (studio.stepCount() > 0 || hasLoadedData)
+          studio.rotateSession()
+      }
+      else {
+        studioWasStopped = true
+      }
     },
   })
 
@@ -654,8 +675,10 @@ async function main() {
   const ensureCompanionStarted = (openStudio = autoOpen): Promise<CompanionServerHandle | undefined> => {
     if (disableCompanion)
       return Promise.resolve(undefined)
-    if (companion)
+    if (companion) {
+      companion.touchActivity()
       return Promise.resolve(companion)
+    }
     if (companionPromise)
       return companionPromise
     // A restart asks for the port it had, so links already in the terminal keep working.
@@ -848,7 +871,10 @@ async function main() {
       ? undefined
       // A terminal agent's first data step opens the Studio, unless TINYPIVOT_OPEN_STUDIO=0 / TINYPIVOT_NO_OPEN=1 / TINYPIVOT_NO_STUDIO=1.
       : async ({ open = true } = {}) => (await ensureCompanionStarted(open && !suppressBrowserOpen))?.link,
-    onStateChanged: () => companion?.broadcastUpdate(),
+    onStateChanged: () => {
+      companion?.touchActivity()
+      companion?.broadcastUpdate()
+    },
   })
 
   let transport: StdioServerTransport

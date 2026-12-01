@@ -210,6 +210,9 @@ export function McpApp() {
   const userPickedModeRef = useRef(false)
   /** The live stream from the local Studio server, closed when the user stops the Studio. */
   const eventSourceRef = useRef<EventSource | null>(null)
+  /** Prevents tab-visibility sync fetches after the Studio server intentionally stopped. */
+  const serverStoppedRef = useRef(false)
+  const [studioPaused, setStudioPaused] = useState<{ sessionId: string } | null>(null)
   /** The pivot and chart as the user last arranged them in the grid, which may differ from the agent's. */
   const livePivotConfig = useRef<Partial<PivotConfig> | undefined>(undefined)
   const liveChartConfig = useRef<Partial<ChartConfig> | undefined>(undefined)
@@ -731,6 +734,9 @@ export function McpApp() {
       }, delayMs)
     }
 
+    serverStoppedRef.current = false
+    setStudioPaused(null)
+
     try {
       const es = new EventSource(`/api/events${qs}`)
       eventSourceRef.current = es
@@ -743,6 +749,28 @@ export function McpApp() {
         }
         sseOpenedOnce = true
       }
+      es.addEventListener('stopped', (ev) => {
+        if (!isActive())
+          return
+        serverStoppedRef.current = true
+        es.close()
+        eventSourceRef.current = null
+        let reason: string | undefined
+        let stoppedSessionId = requestedSessionId ?? ''
+        try {
+          const parsed = JSON.parse((ev as MessageEvent).data) as { reason?: string, sessionId?: string }
+          reason = parsed.reason
+          if (parsed.sessionId)
+            stoppedSessionId = parsed.sessionId
+        }
+        catch {}
+        if (reason === 'inactive') {
+          setStudioPaused({ sessionId: stoppedSessionId })
+        }
+        else {
+          setStudioStopped(true)
+        }
+      })
       es.addEventListener('update', (ev) => {
         if (!isActive())
           return
@@ -781,7 +809,7 @@ export function McpApp() {
     catch {}
 
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && isActive()) {
+      if (document.visibilityState === 'visible' && isActive() && !serverStoppedRef.current) {
         void syncStudioFromServer()
         void syncStateFromServer()
       }
@@ -1344,11 +1372,19 @@ export function McpApp() {
               )}
 
           {transportMode === 'companion' && (
-            <span className="tp-mcp-pill tp-mcp-pill-live" title="Live-synced with your AI agent">
-              ● LIVE
-            </span>
+            studioPaused
+              ? (
+                  <span className="tp-mcp-pill tp-mcp-pill-paused" title="Studio server paused after inactivity; your analysis is saved on disk">
+                    ○ PAUSED
+                  </span>
+                )
+              : (
+                  <span className="tp-mcp-pill tp-mcp-pill-live" title="Live-synced with your AI agent">
+                    ● LIVE
+                  </span>
+                )
           )}
-          {transportMode === 'companion' && (
+          {transportMode === 'companion' && !studioPaused && (
             <button
               type="button"
               className="tp-mcp-pill"
@@ -1757,6 +1793,38 @@ export function McpApp() {
         </div>
       )}
 
+      {studioPaused && (
+        <div className="tp-session-banner is-paused" role="status">
+          <span>
+            <strong>Studio paused after inactivity</strong>
+            {' · '}
+            This session is saved locally
+            {studioPaused.sessionId && (
+              <>
+                {' ('}
+                <code>{studioPaused.sessionId}</code>
+                )
+              </>
+            )}
+            . Ask your agent to start a fresh Studio, or reopen this one anytime.
+          </span>
+          {studioPaused.sessionId && (
+            <button
+              type="button"
+              className="tp-mcp-btn"
+              onClick={() => {
+                const cmd = `npx @smallwebco/tinypivot-mcp studio ${studioPaused.sessionId}`
+                void navigator.clipboard?.writeText(cmd)
+                  .then(() => showToast('Copied reopen command'))
+                  .catch(() => showToast(cmd))
+              }}
+            >
+              Copy reopen command
+            </button>
+          )}
+        </div>
+      )}
+
       {studio && studio.liveSessionId && studio.sessionId !== studio.liveSessionId && (
         <div className="tp-session-banner" role="status">
           <span>
@@ -1790,6 +1858,7 @@ export function McpApp() {
               onCellClick={handleCellClick}
               onDrillThrough={handleDrillThrough}
               onOpenInIde={handleOpenStepInIde}
+              onSelectSession={handleSelectSession}
               onTogglePinSession={(sid, pinned) => void handleTogglePinSession(sid, pinned)}
               onExportHtml={sid => void handleExportHtml(sid)}
               notify={message => showToast(message)}

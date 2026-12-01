@@ -26,6 +26,8 @@ export interface CompanionServerHandle {
   link: string
   port: number
   broadcastUpdate: () => void
+  /** Resets the inactivity auto-stop countdown on external MCP activity. */
+  touchActivity: () => void
   /** Browser tabs connected to the live stream right now. */
   clientCount: () => number
   close: () => Promise<void>
@@ -46,8 +48,13 @@ export interface StartCompanionOptions {
    * connected, so a Live link printed in a card keeps working until someone opens it. 0 keeps it up.
    */
   idleStopMs?: number
-  /** Called once the server has closed itself: the user pressed Stop, or every tab stayed closed. */
-  onStopped?: (reason: 'stopped' | 'idle') => void
+  /**
+   * How long the server stays up with zero MCP tool calls or Studio UI activity, even while a
+   * browser tab remains open (useful in long-lived IDE MCP hosts). 0 disables.
+   */
+  inactivityStopMs?: number
+  /** Called once the server has closed itself: Stop pressed, all tabs closed, or prolonged inactivity. */
+  onStopped?: (reason: 'stopped' | 'idle' | 'inactive') => void
   /** How often to look for a theme saved elsewhere (another Studio, pi, an agent), in ms. */
   themeWatchMs?: number
 }
@@ -106,6 +113,9 @@ const THEME_WATCH_MS = 1000
 
 /** Long enough to reload the page or reopen a tab without losing the Studio. */
 export const STUDIO_IDLE_STOP_MS = 2 * 60 * 1000
+
+/** Generous inactivity window for long-lived IDE sessions (2 hours) even when a tab stays open. */
+export const STUDIO_INACTIVITY_STOP_MS = 2 * 60 * 60 * 1000
 
 /**
  * Only this machine, on this server's own address, may use the API. Checking Host stops DNS
@@ -299,6 +309,7 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
   }
 
   const broadcastUpdate = () => {
+    resetInactivityTimer()
     const payload = buildFullCompanionPayload(options.store, undefined, options)
     if (payload)
       sendToSession(primarySessionId, 'update', payload)
@@ -313,7 +324,10 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       sendToSession(entry.studio.sessionId, 'studio', snapshotFor(entry.studio))
   }
 
-  studio?.subscribe(() => sendToSession(studio.sessionId, 'studio', snapshotFor(studio)))
+  const unsubscribePrimary = studio?.subscribe(() => {
+    resetInactivityTimer()
+    sendToSession(studio.sessionId, 'studio', snapshotFor(studio))
+  })
 
   const resolveStudio = async (requestedSessionId?: string): Promise<Studio | null> => {
     if (!studio)
@@ -550,6 +564,7 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
   let listenPort = 0
   let closePromise: Promise<void> | null = null
   let idleTimer: ReturnType<typeof setTimeout> | undefined
+  let inactivityTimer: ReturnType<typeof setTimeout> | undefined
   const preferencesPath = getPreferencesPath()
   let shownTheme = options.store.getVisualTheme()
   const server = http.createServer(async (req, res) => {
@@ -565,6 +580,9 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
     }, listenPort)
     if (!allowed)
       return sendJson(res, 403, { error: 'Forbidden' })
+
+    if (pathname !== '/api/studio/stop')
+      resetInactivityTimer()
 
     // A link names its conversation. Another live conversation's link is forwarded to its server;
     // a saved session on disk is served directly in its own isolated Studio context.
@@ -818,10 +836,12 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
   }
   catch {}
 
-  function closeServer(): Promise<void> {
+  function closeServer(stopReason?: 'stopped' | 'idle' | 'inactive'): Promise<void> {
     if (closePromise)
       return closePromise
     clearTimeout(idleTimer)
+    clearTimeout(inactivityTimer)
+    unsubscribePrimary?.()
     unwatchFile(preferencesPath, followTheme)
     if (registration)
       void fs.rm(registration, { force: true })
@@ -829,13 +849,26 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       for (const entry of archivedStudios.values())
         entry.unsubscribe()
       archivedStudios.clear()
-      for (const client of sseClients.keys()) {
+      const flushPromises: Promise<void>[] = []
+      for (const [client, clientSessionId] of sseClients.entries()) {
         try {
-          client.end()
+          if (stopReason) {
+            const frame = `event: stopped\ndata: ${JSON.stringify({ reason: stopReason, sessionId: clientSessionId })}\n\n`
+            flushPromises.push(new Promise<void>(resolve => client.end(frame, () => resolve())))
+          }
+          else {
+            client.end()
+          }
         }
         catch {}
       }
       sseClients.clear()
+      if (flushPromises.length > 0) {
+        await Promise.race([
+          Promise.all(flushPromises),
+          new Promise<void>(resolve => setTimeout(resolve, 50)),
+        ])
+      }
 
       // Agent streams and keep-alive sockets stay open on their own; close them so this resolves.
       await new Promise<void>((resolve) => {
@@ -858,8 +891,8 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
     return closePromise
   }
 
-  async function stopSelf(reason: 'stopped' | 'idle') {
-    await closeServer()
+  async function stopSelf(reason: 'stopped' | 'idle' | 'inactive') {
+    await closeServer(reason)
     options.onStopped?.(reason)
   }
 
@@ -885,6 +918,16 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
     idleTimer.unref()
   }
 
+  /** Stops the Studio after prolonged zero activity, even when a background tab stays open. */
+  function resetInactivityTimer() {
+    clearTimeout(inactivityTimer)
+    if (!options.inactivityStopMs || closePromise)
+      return
+    inactivityTimer = setTimeout(() => void stopSelf('inactive'), options.inactivityStopMs)
+    inactivityTimer.unref()
+  }
+
+  resetInactivityTimer()
   watchFile(preferencesPath, { interval: options.themeWatchMs ?? THEME_WATCH_MS, persistent: false }, followTheme)
 
   return {
@@ -892,7 +935,8 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
     link: studio ? `${url}/s/${studio.sessionId}` : url,
     port: address.port,
     broadcastUpdate,
+    touchActivity: resetInactivityTimer,
     clientCount: () => sseClients.size,
-    close: closeServer,
+    close: () => closeServer(),
   }
 }

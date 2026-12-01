@@ -266,6 +266,8 @@ Data tools take an optional `why`: one sentence the agent writes about each step
 - `TINYPIVOT_TELEMETRY=0` or `DO_NOT_TRACK=1` — Disable anonymous usage telemetry
 - `TINYPIVOT_LICENSE_REFRESH=0` — Don't renew a yearly key online. Yearly keys run to the end of the paid year plus 14 days; in a key's last month (daily for Team keys) TinyPivot asks tiny-pivot.com for a renewed key and saves it in `~/.config/tinypivot/license.json`. Team keys also send a one-way install hash so the buyer can be told when more than 5 people use the key; nothing is ever switched off for that.
 - `TINYPIVOT_PORT` — Localhost port for the Studio (default `47317`; when it is taken, the Studio uses a free port and the tool replies link to it)
+- `TINYPIVOT_STUDIO_IDLE_MINUTES` — Minutes the Studio server stays up after the last browser tab closes (default `2`; `0` disables)
+- `TINYPIVOT_STUDIO_INACTIVITY_MINUTES` — Minutes the Studio server stays up with zero MCP tool calls or Studio UI activity, even while a tab stays open (default `120`; `0` disables). When it fires, the session is archived on disk and the next tool call starts a fresh isolated session.
 - `TINYPIVOT_CLAUDE_CHANNEL` — `1` or `0` overrides whether TinyPivot offers Claude Code a channel. By default it does when Claude Code was started with this server in `--channels` or `--dangerously-load-development-channels`.
 - `TINYPIVOT_REPRINT_CARDS` — Set to `0` so the model does not reprint each chart card in a terminal. Saves about 400 output tokens per question; the card stays visible in the Studio, the `tui` pane and pi.
 - `TINYPIVOT_HISTORY` — Set to `0` to stop saving pulls to history. `TINYPIVOT_HISTORY_DAYS` sets how long they are kept (default 30).

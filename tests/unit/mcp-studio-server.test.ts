@@ -138,13 +138,22 @@ describe('studio routes', () => {
 })
 
 describe('stopping the Studio server', () => {
-  const start = (idleStopMs = 0) => new Promise<{ handle: CompanionServerHandle, stopped: Promise<string> }>((resolve) => {
-    let onStopped: (reason: string) => void = () => {}
-    const stopped = new Promise<string>((done) => {
-      onStopped = done
+  const start = (opts: { idleStopMs?: number, inactivityStopMs?: number, studio?: Studio } = {}) =>
+    new Promise<{ handle: CompanionServerHandle, stopped: Promise<string> }>((resolve) => {
+      let onStopped: (reason: string) => void = () => {}
+      const stopped = new Promise<string>((done) => {
+        onStopped = done
+      })
+      const store = opts.studio?.store ?? new DatasetStore()
+      void startCompanionServer({
+        store,
+        studio: opts.studio,
+        loadHtml: async () => '',
+        idleStopMs: opts.idleStopMs ?? 0,
+        inactivityStopMs: opts.inactivityStopMs ?? 0,
+        onStopped,
+      }).then(handle => resolve({ handle, stopped }))
     })
-    void startCompanionServer({ store: new DatasetStore(), loadHtml: async () => '', idleStopMs, onStopped }).then(handle => resolve({ handle, stopped }))
-  })
 
   it('closes when the user presses Stop, and stops taking requests', async () => {
     const { handle, stopped } = await start()
@@ -162,7 +171,7 @@ describe('stopping the Studio server', () => {
   })
 
   it('closes a while after the last tab closes, but not before any tab has opened', async () => {
-    const { handle, stopped } = await start(60)
+    const { handle, stopped } = await start({ idleStopMs: 60 })
     await new Promise(resolve => setTimeout(resolve, 120))
     expect((await fetch(`${handle.url}/api/state`)).ok).toBe(true)
 
@@ -171,6 +180,79 @@ describe('stopping the Studio server', () => {
     await tab.body!.getReader().read()
     controller.abort()
     expect(await stopped).toBe('idle')
+  })
+
+  it('stops on prolonged inactivity even while a browser tab stays open, sending an SSE stopped event first', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tinypivot-inactivity-'))
+    try {
+      const store = new DatasetStore()
+      const studio = new Studio(store, { history: new HistoryStore({ dir }), sessionId: 'sess-idle-test' })
+      const { handle, stopped } = await start({ inactivityStopMs: 90, studio })
+
+      const res = await fetch(`${handle.url}/api/events`)
+      const reader = res.body!.getReader()
+      const decoder = new TextDecoder()
+      let streamText = ''
+      while (true) {
+        const { value, done } = await reader.read()
+        if (value)
+          streamText += decoder.decode(value)
+        if (done)
+          break
+      }
+
+      expect(await stopped).toBe('inactive')
+      expect(streamText).toContain('event: stopped')
+      expect(streamText).toContain('"reason":"inactive"')
+      expect(streamText).toContain('"sessionId":"sess-idle-test"')
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('resets the inactivity timer when touchActivity() or HTTP requests occur', async () => {
+    const { handle, stopped } = await start({ inactivityStopMs: 120 })
+    let resolved = false
+    void stopped.then(() => {
+      resolved = true
+    })
+
+    await new Promise(resolve => setTimeout(resolve, 70))
+    handle.touchActivity()
+    await new Promise(resolve => setTimeout(resolve, 70))
+    expect(resolved).toBe(false)
+    expect((await fetch(`${handle.url}/api/state`)).ok).toBe(true)
+
+    expect(await stopped).toBe('inactive')
+  })
+
+  it('rotates to a fresh isolated session while preserving the previous session on disk', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tinypivot-rotate-'))
+    try {
+      const history = new HistoryStore({ dir, enabled: true })
+      const store = new DatasetStore()
+      const studio = new Studio(store, { history, sessionId: 'sess-first' })
+      const ds = store.register({ id: 'sales_1', name: 'Q1 Sales', source: 'SELECT 1', rows: [{ a: 1 }] })
+      studio.remember(ds, { kind: 'query', source: 'SELECT 1' })
+      studio.recordDatasetStep(ds, { actor: 'agent', tool: 'query', ask: 'Show Q1 sales', sql: 'SELECT 1' })
+
+      expect(studio.stepCount()).toBe(1)
+      expect(store.listMetadata().map(d => d.id)).toContain('sales_1')
+
+      const nextId = studio.rotateSession()
+      expect(nextId).not.toBe('sess-first')
+      expect(studio.sessionId).toBe(nextId)
+      expect(studio.stepCount()).toBe(0)
+      expect(store.listMetadata().map(d => d.id)).not.toContain('sales_1')
+
+      // Previous session remains persisted on disk and discoverable in Sessions list
+      expect(history.hasSession('sess-first')).toBe(true)
+      expect(history.listSessions().map(s => s.id)).toContain('sess-first')
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
