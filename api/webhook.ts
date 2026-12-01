@@ -21,6 +21,11 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import type { SubscriptionLike } from './_lib/renewal.js'
 import Stripe from 'stripe'
+import {
+  buildAbandonedCheckoutAlertEmail,
+  buildCheckoutRecoveryEmail,
+  extractRecoveryTarget,
+} from './_lib/checkout-recovery.js'
 import { claimEvent } from './_lib/idempotency.js'
 import { buildLicenseEmail } from './_lib/license-email.js'
 import { expiryAfter, mintLicenseKey, PERPETUAL_EXPIRY } from './_lib/license.js'
@@ -97,6 +102,52 @@ function maskEmail(email: string): string {
   return `${local[0]}${'*'.repeat(Math.max(2, local.length - 1))}@${domain}`
 }
 
+interface ResendMessage {
+  from: string
+  to: string
+  replyTo?: string
+  subject: string
+  html: string
+  text: string
+}
+
+async function sendResendEmail(msg: ResendMessage): Promise<boolean> {
+  if (!process.env.RESEND_API_KEY)
+    return false
+
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: msg.from,
+        to: msg.to,
+        ...(msg.replyTo ? { reply_to: msg.replyTo } : {}),
+        subject: msg.subject,
+        html: msg.html,
+        text: msg.text,
+      }),
+    })
+
+    const result = await response.json()
+
+    if (!response.ok) {
+      console.error('❌ Resend API error:', result)
+      return false
+    }
+
+    console.log(`✅ Email sent successfully! ID: ${result.id}`)
+    return true
+  }
+  catch (error) {
+    console.error('❌ Failed to send email:', error)
+    return false
+  }
+}
+
 /**
  * Send license email via Resend
  */
@@ -118,39 +169,57 @@ async function sendLicenseEmail(email: string, licenseKey: string, plan: string)
     : 'TinyPivot <license@tiny-pivot.com>'
 
   const emailContent = buildLicenseEmail(licenseKey, plan, { isDev })
+  console.log(`📧 Sending license email to ${maskEmail(email)}... (${isDev ? 'DEV MODE' : 'PRODUCTION'})`)
 
-  try {
-    console.log(`📧 Sending license email to ${maskEmail(email)}... (${isDev ? 'DEV MODE' : 'PRODUCTION'})`)
+  return sendResendEmail({
+    from: fromAddress,
+    to: email,
+    replyTo: 'brice@thesmallweb.co',
+    subject: emailContent.subject,
+    html: emailContent.html,
+    text: emailContent.text,
+  })
+}
 
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromAddress,
-        to: email,
-        subject: emailContent.subject,
-        html: emailContent.html,
-        text: emailContent.text,
-      }),
+async function handleExpiredCheckout(session: Stripe.Checkout.Session): Promise<void> {
+  const target = extractRecoveryTarget(session)
+  if (!target) {
+    console.log(`Ignoring expired checkout ${session.id}: non-TinyPivot, already paid, or no buyer email`)
+    return
+  }
+
+  const fromAddress = isDev
+    ? 'TinyPivot <onboarding@resend.dev>'
+    : 'TinyPivot <brice@tiny-pivot.com>'
+  const replyTo = 'brice@thesmallweb.co'
+
+  let recoverySent = false
+  if (target.canEmailBuyer) {
+    const recovery = buildCheckoutRecoveryEmail(target, { isDev })
+    console.log(`📧 Sending checkout recovery email to ${maskEmail(target.email)} for ${target.plan}`)
+    recoverySent = await sendResendEmail({
+      from: fromAddress,
+      to: target.email,
+      replyTo,
+      subject: recovery.subject,
+      html: recovery.html,
+      text: recovery.text,
     })
-
-    const result = await response.json()
-
-    if (!response.ok) {
-      console.error('❌ Resend API error:', result)
-      return false
-    }
-
-    console.log(`✅ Email sent successfully! ID: ${result.id}`)
-    return true
   }
-  catch (error) {
-    console.error('❌ Failed to send email:', error)
-    return false
+  else {
+    console.log(`Skipping buyer recovery email for ${maskEmail(target.email)}: opted out of promotions`)
   }
+
+  const notifyEmail = process.env.NOTIFY_EMAIL?.trim() || 'brice@thesmallweb.co'
+  const alert = buildAbandonedCheckoutAlertEmail(target, recoverySent, { isDev })
+  await sendResendEmail({
+    from: fromAddress,
+    to: notifyEmail,
+    replyTo: target.email,
+    subject: alert.subject,
+    html: alert.html,
+    text: alert.text,
+  })
 }
 
 /**
@@ -362,6 +431,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     else {
       console.error('⚠️ No email found in checkout session!')
     }
+  }
+  else if (event.type === 'checkout.session.expired') {
+    const isFirstDelivery = await claimEvent(event.id)
+    if (!isFirstDelivery) {
+      console.log(`Ignoring duplicate expired-checkout webhook event: ${event.id}`)
+      return res.status(200).json({ received: true, duplicate: true })
+    }
+
+    const session = event.data.object as Stripe.Checkout.Session
+    await handleExpiredCheckout(session)
   }
 
   return res.status(200).json({ received: true })

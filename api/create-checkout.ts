@@ -96,10 +96,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const baseUrl = process.env.BASE_URL || 'https://tiny-pivot.com'
+    const expiresAt = Math.floor(Date.now() / 1000) + 3600 // 1 hour so abandoned-checkout recovery fires promptly
 
     const sessionParams: Stripe.Checkout.SessionCreateParams = {
       mode: planConfig.mode,
       payment_method_types: ['card'],
+      expires_at: expiresAt,
+      after_expiration: {
+        recovery: {
+          enabled: true,
+          allow_promotion_codes: true,
+        },
+      },
+      consent_collection: {
+        promotions: 'auto',
+      },
       automatic_tax: {
         enabled: true,
       },
