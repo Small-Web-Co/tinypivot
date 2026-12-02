@@ -18,6 +18,7 @@ overrides:
   brace-expansion@>=2.0.0 <2.1.7: 2.1.7
   brace-expansion@>=4.0.0 <5.0.12: 5.0.12
   browserslist: '>=4.28.7'
+  cross-spawn@>=7.0.0 <7.1.0: '>=7.1.0 <8.0.0'
   esbuild: '>=0.25.0'
   glob@>=9.0.0 <14.0.2: '>=14.0.2'
   js-cookie: '>=3.0.7'
@@ -37,8 +38,8 @@ overrides:
   shell-quote: '>=1.11.0'
   smol-toml: '>=1.9.0'
   source-map-js@<1.2.2: 1.2.2
-  tar: '>=7.5.21'
+  tar: '>=8.0.2'
   undici: '>=6.24.0'
   uuid@<11.1.1: 11.1.1
-  ws: '>=8.21.0'
+  ws: '>=8.23.0'
   zod: '>=4.6.6'
