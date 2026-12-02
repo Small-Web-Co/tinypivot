@@ -10,8 +10,10 @@ import {
   CHART_TYPES,
   chartKicker,
   commonLabelPrefix,
+  computeCategoryAxisLayout,
   describeUnmatchedRegions,
   detectGeography,
+  detectPercentScale,
   EXTENDED_THEMES,
   formatChartValue,
   formatCompactChartValue,
@@ -29,11 +31,15 @@ import {
   matchRegion,
   matchRegions,
   mixColor,
+  processChartData,
   processChartDataForBullet,
   processChartDataForChoropleth,
+  processChartDataForHeatmap,
   processChartDataForHierarchy,
   processChartDataForPie,
+  processChartDataForScatter,
   processChartDataForSlope,
+  resolveChartPercentScale,
   resolveChartSortOrder,
   resolveChartType,
   UNIFIED_THEME_IDS,
@@ -493,6 +499,121 @@ describe('house style', () => {
     expect(inferChartValueFormat('RX_UNITS')).toBe('number')
     expect(inferChartValueFormat('patient_count')).toBe('number')
     expect(inferChartValueFormat('amount', 'Quarterly Revenue ($)')).toBe('currency')
+    expect(inferChartValueFormat('GROSS_MARGIN_PCT', undefined, 'count')).toBe('number')
+    expect(inferChartValueFormat('trx_share', undefined, 'countDistinct')).toBe('number')
+  })
+
+  it('scales decimal proportion columns (0..1) to 0%..100% instead of displaying 1% for 1.0', () => {
+    expect(detectPercentScale([0, 0.25, 0.5, 0.75, 1])).toBe(100)
+    expect(detectPercentScale([1, 1, 1])).toBe(100)
+    expect(detectPercentScale([-0.15, 0.08, 0.68])).toBe(100)
+    expect(detectPercentScale([15, 42.5, 100])).toBe(1)
+    expect(detectPercentScale(['0.5%', '1.0%'])).toBe(1)
+
+    expect(formatChartValue(1, 'percent', undefined, 100)).toBe('100%')
+    expect(formatChartValue(0.68, 'percent', undefined, 100)).toBe('68%')
+    expect(formatChartValue(0.684, 'percent', undefined, 100)).toBe('68.4%')
+    expect(formatChartValue(0.0045, 'percent', undefined, 100)).toBe('0.45%')
+    expect(formatChartValue(0.30000000000000004, 'percent', undefined, 100)).toBe('30%')
+    expect(formatChartValue(100, 'percent', undefined, 1)).toBe('100%')
+    expect(formatCompactChartValue(1, 'percent', 100)).toBe('100%')
+    expect(formatCompactChartValue(0.68, 'percent', 100)).toBe('68%')
+
+    const propRows = [
+      { region: 'North America', completion_rate: 1.0 },
+      { region: 'EMEA', completion_rate: 0.75 },
+      { region: 'APAC', completion_rate: 0.5 },
+    ]
+    expect(resolveChartPercentScale(propRows, 'completion_rate')).toBe(100)
+    const story = buildChartStory(propRows, {
+      type: 'lollipop',
+      xAxis: dimension('region'),
+      yAxis: { field: 'completion_rate', role: 'measure', aggregation: 'avg' },
+    })
+    expect(story?.headline).toContain('100%')
+    expect(story?.headline).not.toContain(' 1% ')
+
+    // Formatted string percentages like "100%" and "42.5%" parse cleanly without double-scaling
+    const strRows = [
+      { region: 'North America', share_pct: '100%' },
+      { region: 'EMEA', share_pct: '42.5%' },
+    ]
+    const parsed = processChartData(strRows, {
+      type: 'bar',
+      xAxis: dimension('region'),
+      yAxis: { field: 'share_pct', role: 'measure', aggregation: 'sum' },
+    })
+    expect(parsed.series[0]?.data).toEqual([100, 42.5])
+    expect(resolveChartPercentScale(strRows, 'share_pct', parsed.series[0]?.data)).toBe(1)
+  })
+
+  it('preserves small decimal numbers & currencies instead of rounding them to 0 or $0, and parses formatted strings in scatter/heatmap', () => {
+    expect(formatChartValue(0.45, 'currency')).toBe('$0.45')
+    expect(formatChartValue(1.25, 'currency')).toBe('$1.25')
+    expect(formatChartValue(0.25, 'number')).toBe('0.25')
+    expect(formatChartValue(0.042, 'number')).toBe('0.042')
+    expect(formatChartValue(0.30000000000000004, 'number')).toBe('0.3')
+    expect(formatCompactChartValue(0.042, 'number')).toBe('0.042')
+    expect(formatCompactChartValue(0.45, 'currency')).toBe('$0.45')
+
+    const scatter = processChartDataForScatter(
+      [
+        { discount: '15%', price: '$1,250.50', units: '42' },
+        { discount: '25%', price: '$980.00', units: '60' },
+      ],
+      {
+        type: 'bubble',
+        xAxis: { field: 'discount', role: 'measure' },
+        yAxis: { field: 'price', role: 'measure' },
+        sizeField: { field: 'units', role: 'measure' },
+      },
+    )
+    expect(scatter.series[0]?.data).toEqual([
+      { x: 15, y: 1250.5, z: 42 },
+      { x: 25, y: 980, z: 60 },
+    ])
+
+    const heatmap = processChartDataForHeatmap(
+      [
+        { cohort: 'Jan', month: 'M1', retention: '100%' },
+        { cohort: 'Jan', month: 'M2', retention: '82.5%' },
+      ],
+      {
+        type: 'heatmap',
+        xAxis: dimension('month'),
+        yAxis: dimension('cohort'),
+        colorField: { field: 'retention', role: 'measure', aggregation: 'avg' },
+      },
+    )
+    expect(heatmap.series[0]?.data).toEqual([
+      { x: 'M1', y: 100 },
+      { x: 'M2', y: 82.5 },
+    ])
+  })
+
+  it('computes anti-overlap X-axis label layout for dense series and long category names', () => {
+    const short = computeCategoryAxisLayout(['Q1', 'Q2', 'Q3', 'Q4'])
+    expect(short.hideOverlappingLabels).toBe(true)
+    expect(short.trim).toBe(true)
+    expect(short.rotate).toBe(0)
+    expect(short.tickAmount).toBeUndefined()
+
+    const longNames = computeCategoryAxisLayout([
+      'Enterprise Annual Subscription',
+      'Mid-Market Self Serve Plan',
+      'Strategic Global Accounts',
+      'Channel Partner Resellers',
+      'Public Sector Government',
+    ])
+    expect(longNames.rotate).toBe(-35)
+    expect(longNames.hideOverlappingLabels).toBe(true)
+    expect(longNames.trim).toBe(true)
+
+    const denseDates = Array.from({ length: 36 }, (_, i) => `2024-${String((i % 12) + 1).padStart(2, '0')}`)
+    const dense = computeCategoryAxisLayout(denseDates)
+    expect(dense.tickAmount).toBeLessThanOrEqual(10)
+    expect(dense.rotate).toBe(-35)
+    expect(dense.hideOverlappingLabels).toBe(true)
   })
 
   it('gives every theme muted context colours between surface and ink', () => {

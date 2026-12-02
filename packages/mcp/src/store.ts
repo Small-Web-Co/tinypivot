@@ -9,6 +9,7 @@ import {
   coerceReadCell,
   detectXlsxHeaderFromRows,
   extractReadmeLines,
+  inferChartValueFormat,
   inspectXlsxBuffer,
   isReadmeSheetName,
   readXlsxBuffer,
@@ -492,11 +493,14 @@ export function suggestVisualConfigs(
   if (!xCol || !measureCol)
     return {}
 
-  const isStacked = Boolean(seriesCol)
+  const isRateMeasure = inferChartValueFormat(measureCol.name) === 'percent'
+    || /(?:^|[\s_-])(?:avg|mean|median|score|rating|nps|index|arpu|aov|ltv|cac|roas|bps|yield)(?:$|[\s_-])/i.test(measureCol.name)
+  const defaultAgg = isRateMeasure ? 'avg' : 'sum'
+  const isStacked = Boolean(seriesCol) && !isRateMeasure
   const chartConfig: Partial<ChartConfig> = {
     type: isStacked ? 'stackedBar' : 'bar',
     xAxis: { field: xCol.name, role: xCol.type === 'date' ? 'temporal' : 'dimension' },
-    yAxis: { field: measureCol.name, role: 'measure', aggregation: 'sum' },
+    yAxis: { field: measureCol.name, role: 'measure', aggregation: defaultAgg },
     seriesField: seriesCol ? { field: seriesCol.name, role: 'dimension' } : undefined,
     options: {
       title: `${datasetName}: ${measureCol.name} by ${xCol.name}${seriesCol ? ` & ${seriesCol.name}` : ''}`,
@@ -510,7 +514,7 @@ export function suggestVisualConfigs(
   const pivotConfig: Partial<PivotConfig> = {
     rowFields: [xCol.name],
     columnFields: seriesCol ? [seriesCol.name] : [],
-    valueFields: [{ field: measureCol.name, aggregation: 'sum' }],
+    valueFields: [{ field: measureCol.name, aggregation: defaultAgg }],
     showRowTotals: true,
     showColumnTotals: true,
   }
@@ -534,9 +538,10 @@ export function chartConfigFromPivot(
   const supportedAgg = ['sum', 'avg', 'count', 'min', 'max'].includes(yField.aggregation)
     ? (yField.aggregation as 'sum' | 'avg' | 'count' | 'min' | 'max')
     : 'sum'
+  const canStack = Boolean(series) && (supportedAgg === 'sum' || supportedAgg === 'count')
 
   return {
-    type: series ? 'stackedBar' : 'bar',
+    type: canStack ? 'stackedBar' : 'bar',
     xAxis: { field: xField, role: 'dimension' },
     yAxis: { field: yField.field, role: 'measure', aggregation: supportedAgg },
     seriesField: series ? { field: series, role: 'dimension' } : undefined,
@@ -545,7 +550,7 @@ export function chartConfigFromPivot(
       showLegend: true,
       showDataLabels: false,
       showGrid: true,
-      stacked: Boolean(series),
+      stacked: canStack,
     },
   }
 }

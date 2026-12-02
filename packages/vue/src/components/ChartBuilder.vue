@@ -25,9 +25,11 @@ import {
   chartGlowApplies,
   chartMarkers,
   chartPatternFill,
+  computeCategoryAxisLayout,
   createDefaultChartConfig,
   extractSeriesYValues,
   formatChartValue,
+  formatCompactChartValue,
   formatFieldLabel,
   getChartGuidance,
   getChartLook,
@@ -35,12 +37,14 @@ import {
   getChartTypeInfo,
   getChartZoneLabels,
   getD3ChartTheme,
+  inferChartValueFormat,
   isChartConfigValid,
   isD3ChartConfig,
   processChartData,
   processChartDataForHeatmap,
   processChartDataForPie,
   processChartDataForScatter,
+  resolveChartPercentScale,
   resolveChartSortOrder,
   resolveChartTheme,
   shouldStartYAxisAtZero,
@@ -428,7 +432,14 @@ const chartOptions = computed<ApexOptions>(() => {
       formatter: (val: unknown) => {
         if (isStacked && val === 0)
           return ''
-        return formatChartValue(val, options.valueFormat, options.decimals)
+        if (config.type === 'pie' || config.type === 'donut') {
+          return typeof val === 'number' ? formatChartValue(val, 'percent', options.decimals, 1) : String(val ?? '')
+        }
+        const fmt = resolvedValueFormat.value
+        const scale = percentScale.value
+        return typeof val === 'number' && fmt !== 'percent' && Math.abs(val) >= 1000
+          ? formatCompactChartValue(val, fmt, scale)
+          : formatChartValue(val, fmt, options.decimals, scale)
       },
     },
     tooltip: {
@@ -441,7 +452,7 @@ const chartOptions = computed<ApexOptions>(() => {
       cssClass: isDark ? '' : 'apexcharts-tooltip-light',
       marker: { show: true },
       y: {
-        formatter: (val: number) => formatChartValue(val, options.valueFormat, options.decimals),
+        formatter: (val: number) => formatChartValue(val, resolvedValueFormat.value, options.decimals, percentScale.value),
       },
     },
     stroke: {
@@ -508,17 +519,34 @@ const chartOptions = computed<ApexOptions>(() => {
         },
       },
       labels: {
+        hideOverlappingLabels: true,
+        trim: true,
+        maxHeight: 84,
         style: {
           colors: mutedColor,
           fontSize: '11px',
           fontFamily: monoFont,
         },
+        ...(scatterXFormat.value
+          ? {
+              formatter: (val: string) => {
+                const num = Number(val)
+                const xf = scatterXFormat.value
+                if (!Number.isFinite(num) || !xf)
+                  return val
+                return xf.fmt !== 'percent' && Math.abs(num) >= 1000
+                  ? formatCompactChartValue(num, xf.fmt, xf.scale)
+                  : formatChartValue(num, xf.fmt, options.decimals, xf.scale)
+              },
+            }
+          : {}),
       },
     }
   }
 
   if (config.yAxis && !['pie', 'donut', 'radar'].includes(config.type)) {
     baseOptions.yaxis = {
+      tickAmount: config.type === 'heatmap' ? undefined : 5,
       title: {
         text: options.yAxisTitle || config.yAxis.label,
         style: {
@@ -529,12 +557,17 @@ const chartOptions = computed<ApexOptions>(() => {
         },
       },
       labels: {
+        maxWidth: 110,
         style: {
           colors: mutedColor,
           fontSize: '11px',
           fontFamily: monoFont,
         },
-        formatter: (val: number) => formatChartValue(val, options.valueFormat, options.decimals),
+        formatter: (val: number) => (
+          resolvedValueFormat.value !== 'percent' && Math.abs(val) >= 1000
+            ? formatCompactChartValue(val, resolvedValueFormat.value, percentScale.value)
+            : formatChartValue(val, resolvedValueFormat.value, options.decimals, percentScale.value)
+        ),
       },
     }
   }
@@ -562,7 +595,16 @@ const chartOptions = computed<ApexOptions>(() => {
           size: config.type === 'donut' ? '62%' : '0%',
           labels: {
             show: config.type === 'donut',
-            value: { fontFamily: monoFont, fontWeight: 700 },
+            value: {
+              fontFamily: monoFont,
+              fontWeight: 700,
+              formatter: (val: string) => {
+                const num = Number(val)
+                return Number.isFinite(num)
+                  ? formatChartValue(num, resolvedValueFormat.value, options.decimals, percentScale.value)
+                  : val
+              },
+            },
             total: {
               show: true,
               label: 'TOTAL',
@@ -570,7 +612,7 @@ const chartOptions = computed<ApexOptions>(() => {
               fontSize: '11px',
               formatter: (w) => {
                 const total = w.globals.seriesTotals.reduce((a: number, b: number) => a + b, 0)
-                return formatChartValue(total, options.valueFormat, options.decimals)
+                return formatChartValue(total, resolvedValueFormat.value, options.decimals, percentScale.value)
               },
             },
           },
@@ -628,6 +670,29 @@ const processedChartData = computed(() => {
   return processChartData(props.data, config)
 })
 
+const activeValueField = computed(() =>
+  chartConfig.value.type === 'heatmap' ? chartConfig.value.colorField : chartConfig.value.yAxis,
+)
+
+const resolvedValueFormat = computed<'number' | 'percent' | 'currency'>(() =>
+  chartConfig.value.options?.valueFormat
+  ?? inferChartValueFormat(activeValueField.value?.field, chartConfig.value.options?.title, activeValueField.value?.aggregation),
+)
+
+const percentScale = computed<1 | 100>(() => {
+  if (resolvedValueFormat.value !== 'percent')
+    return 1
+  return resolveChartPercentScale(props.data, activeValueField.value?.field, extractSeriesYValues(processedChartData.value.series))
+})
+
+const scatterXFormat = computed(() => {
+  if (chartConfig.value.type !== 'scatter' && chartConfig.value.type !== 'bubble')
+    return null
+  const fmt = inferChartValueFormat(chartConfig.value.xAxis?.field)
+  const scale: 1 | 100 = fmt === 'percent' ? resolveChartPercentScale(props.data, chartConfig.value.xAxis?.field) : 1
+  return { fmt, scale }
+})
+
 const d3Spec = computed<D3ChartSpec | null>(() => {
   if (!isD3Type.value)
     return null
@@ -654,9 +719,19 @@ const chartOptionsWithCategories = computed<ApexOptions>(() => {
 
   // Heatmap, scatter, bubble have x values in data itself
   if (!['pie', 'donut', 'scatter', 'bubble', 'heatmap'].includes(config.type)) {
+    const axisLayout = computeCategoryAxisLayout(chartLabels.value)
     options.xaxis = {
       ...options.xaxis,
       categories: chartLabels.value,
+      ...(axisLayout.tickAmount !== undefined ? { tickAmount: axisLayout.tickAmount } : {}),
+      labels: {
+        ...options.xaxis?.labels,
+        rotate: axisLayout.rotate,
+        rotateAlways: axisLayout.rotateAlways,
+        hideOverlappingLabels: axisLayout.hideOverlappingLabels,
+        trim: axisLayout.trim,
+        maxHeight: axisLayout.maxHeight,
+      },
     }
   }
 
@@ -697,11 +772,7 @@ const chartOptionsWithCategories = computed<ApexOptions>(() => {
           return ''
         if (typeof val !== 'number')
           return String(val)
-        if (val >= 1000000)
-          return `${(val / 1000000).toFixed(1)}M`
-        if (val >= 1000)
-          return `${(val / 1000).toFixed(0)}K`
-        return Math.round(val).toLocaleString()
+        return formatCompactChartValue(val, resolvedValueFormat.value, percentScale.value)
       },
     }
     options.plotOptions = {

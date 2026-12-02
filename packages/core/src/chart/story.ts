@@ -20,7 +20,7 @@ import {
   processChartDataForStreamgraph,
   processChartDataForWaterfall,
 } from './d3-data'
-import { formatCompactChartValue, inferChartValueFormat } from './d3-theme'
+import { formatCompactChartValue, inferChartValueFormat, resolveChartPercentScale } from './d3-theme'
 import { regionDisplayName } from './geo'
 import { formatFieldLabel, processChartData } from './index'
 
@@ -58,10 +58,12 @@ function pct(part: number, whole: number): string {
   return whole > 0 ? `${Math.round((part / whole) * 100)}%` : '0%'
 }
 
+let activeStoryPercentScale: 1 | 100 = 1
+
 /** Compact numbers in the chart's own value format, so the headline matches the labels. */
 function compact(config: ChartConfig, value: number): string {
-  const fmt = config.options?.valueFormat ?? inferChartValueFormat(config.yAxis?.field, config.options?.title)
-  return formatCompactChartValue(value, fmt)
+  const fmt = config.options?.valueFormat ?? inferChartValueFormat(config.yAxis?.field, config.options?.title, config.yAxis?.aggregation)
+  return formatCompactChartValue(value, fmt, fmt === 'percent' ? activeStoryPercentScale : 1)
 }
 
 /**
@@ -481,7 +483,15 @@ export function buildChartStory(data: Record<string, unknown>[], config: ChartCo
       : Boolean(config.xAxis && config.yAxis)
   if (!hasMinFields)
     return null
-  const body = STORIES[config.type]?.(data, config) ?? null
+  const fmt = config.options?.valueFormat ?? inferChartValueFormat(config.yAxis?.field, config.options?.title, config.yAxis?.aggregation)
+  activeStoryPercentScale = fmt === 'percent' ? resolveChartPercentScale(data, config.yAxis?.field) : 1
+  let body: StoryBody | null
+  try {
+    body = STORIES[config.type]?.(data, config) ?? null
+  }
+  finally {
+    activeStoryPercentScale = 1
+  }
   if (!body)
     return null
   return {

@@ -2,8 +2,8 @@ import type { ChartConfig, ChartThemePreset, ChartType, DataGridViewMode, PivotC
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { CHART_THEME_IDS, computePivotResult, processChartData, TERMINAL_PALETTES } from '@smallwebco/tinypivot-core'
-import { padEndVisual, padStartVisual, truncateVisual, visualWidth } from './card.js'
+import { CHART_THEME_IDS, computePivotResult, inferChartValueFormat, processChartData, resolveChartPercentScale, TERMINAL_PALETTES } from '@smallwebco/tinypivot-core'
+import { formatCompactNumber, padEndVisual, padStartVisual, truncateVisual, visualWidth } from './card.js'
 import { saveVisualThemePreference } from './store.js'
 
 interface TuiPayload {
@@ -177,12 +177,20 @@ function renderChartView(
       lowIdx = i
   }
 
+  const valueFormat = cfg.options?.valueFormat
+    ?? inferChartValueFormat(cfg.yAxis.field, cfg.options?.title, cfg.yAxis.aggregation)
+  const percentScale: 1 | 100 = valueFormat === 'percent'
+    ? resolveChartPercentScale(rows, cfg.yAxis.field, processed.series.flatMap(s => s.data))
+    : 1
+  const fmtChartVal = (v: number) => formatCompactNumber(v, valueFormat, percentScale)
+  const isNonAdditive = valueFormat === 'percent' || cfg.yAxis.aggregation === 'avg' || cfg.yAxis.aggregation === 'min' || cfg.yAxis.aggregation === 'max'
+
   const lines: string[] = []
   const title = cfg.options?.title || `${payload.name} · ${cfg.yAxis.field} by ${cfg.xAxis.field}`
   const delta = totals.length >= 2 && totals[0] > 0
     ? ` · ${totals[totals.length - 1] >= totals[0] ? '+' : ''}${(((totals[totals.length - 1] - totals[0]) / totals[0]) * 100).toFixed(1)}%`
     : ''
-  const kpiPlain = `Total ${fmtNum(grandTotal)}${effectiveType === 'line' || effectiveType === 'area' ? delta : ''}`
+  const kpiPlain = `${isNonAdditive ? `Avg ${fmtChartVal(grandTotal / totals.length)}` : `Total ${fmtChartVal(grandTotal)}`}${effectiveType === 'line' || effectiveType === 'area' ? delta : ''}`
   const safeTitle = truncateVisual(title, Math.max(16, innerWidth - visualWidth(kpiPlain) - 4))
   const headerGap = Math.max(2, innerWidth - visualWidth(safeTitle) - visualWidth(kpiPlain))
   lines.push(`${fgBold(pal.text, safeTitle)}${' '.repeat(headerGap)}${fgBold(pal.accent2, kpiPlain)}`)
@@ -240,9 +248,9 @@ function renderChartView(
       }
     }
 
-    const topL = fmtNum(maxVal)
-    const midL = fmtNum(minVal + span / 2)
-    const botL = fmtNum(minVal)
+    const topL = fmtChartVal(maxVal)
+    const midL = fmtChartVal(minVal + span / 2)
+    const botL = fmtChartVal(minVal)
     const yW = Math.max(visualWidth(topL), visualWidth(midL), visualWidth(botL), 6)
     const midR = Math.floor(chartRows / 2)
 
@@ -263,9 +271,9 @@ function renderChartView(
     lines.push(`${' '.repeat(yW + 2)}${fg(pal.muted, `${firstX}${' '.repeat(leftGap)}${midX}${' '.repeat(rightGap)}${lastX}`)}`)
     lines.push('')
     lines.push(
-      `${fg(pal.accent2, '▲')} ${fg(pal.muted, 'Peak:')} ${fgBold(pal.accent2, `${processed.categories[peakIdx]} (${fmtNum(totals[peakIdx])})`)}`
-      + `   ${fg(pal.muted, '▼ Low:')} ${fg(pal.text, `${processed.categories[lowIdx]} (${fmtNum(totals[lowIdx])})`)}`
-      + `   ${fg(pal.muted, '◆ Avg:')} ${fg(pal.text, fmtNum(grandTotal / totals.length))}`,
+      `${fg(pal.accent2, '▲')} ${fg(pal.muted, 'Peak:')} ${fgBold(pal.accent2, `${processed.categories[peakIdx]} (${fmtChartVal(totals[peakIdx])})`)}`
+      + `   ${fg(pal.muted, '▼ Low:')} ${fg(pal.text, `${processed.categories[lowIdx]} (${fmtChartVal(totals[lowIdx])})`)}`
+      + `   ${fg(pal.muted, '◆ Avg:')} ${fg(pal.text, fmtChartVal(grandTotal / totals.length))}`,
     )
     return lines
   }
@@ -288,10 +296,10 @@ function renderChartView(
     lines.push('')
   }
 
-  const maxVal = Math.max(...entries.map(e => Math.abs(e.total)), 1)
+  const maxVal = Math.max(...entries.map(e => Math.abs(e.total)), 0) || 1
   const labelW = Math.min(22, Math.max(...entries.map(e => visualWidth(e.label)), 8))
-  const valW = Math.max(...entries.map(e => visualWidth(fmtNum(e.total))), 6)
-  const barW = Math.max(14, Math.min(48, innerWidth - labelW - valW - 14))
+  const valW = Math.max(...entries.map(e => visualWidth(fmtChartVal(e.total))), 6)
+  const barW = Math.max(14, Math.min(48, innerWidth - labelW - valW - (isNonAdditive ? 6 : 14)))
 
   for (const e of entries) {
     const label = fg(pal.text, padEndVisual(truncateVisual(e.label, labelW), labelW))
@@ -315,9 +323,9 @@ function renderChartView(
       const rawBar = preciseBar(Math.abs(e.total) / maxVal, barW)
       barOut = fg(pal.accent, rawBar) + ' '.repeat(Math.max(0, barW - visualWidth(rawBar)))
     }
-    const valStr = fgBold(pal.text, padStartVisual(fmtNum(e.total), valW))
-    const pct = grandTotal > 0 ? fg(pal.muted, `${((e.total / grandTotal) * 100).toFixed(1).padStart(5)}%`) : ''
-    lines.push(`${label} ${fg(pal.border, '│')} ${barOut} ${valStr}  ${pct}`)
+    const valStr = fgBold(pal.text, padStartVisual(fmtChartVal(e.total), valW))
+    const pct = !isNonAdditive && grandTotal > 0 ? `  ${fg(pal.muted, `${((e.total / grandTotal) * 100).toFixed(1).padStart(5)}%`)}` : ''
+    lines.push(`${label} ${fg(pal.border, '│')} ${barOut} ${valStr}${pct}`)
   }
 
   if (processed.categories.length > entries.length) {
@@ -325,9 +333,9 @@ function renderChartView(
   }
   lines.push('')
   lines.push(
-    `${fg(pal.accent2, '▲')} ${fg(pal.muted, 'Peak:')} ${fgBold(pal.accent2, `${processed.categories[peakIdx]} (${fmtNum(totals[peakIdx])})`)}`
-    + `   ${fg(pal.muted, '▼ Low:')} ${fg(pal.text, `${processed.categories[lowIdx]} (${fmtNum(totals[lowIdx])})`)}`
-    + `   ${fg(pal.muted, '◆ Avg:')} ${fg(pal.text, fmtNum(grandTotal / totals.length))}`,
+    `${fg(pal.accent2, '▲')} ${fg(pal.muted, 'Peak:')} ${fgBold(pal.accent2, `${processed.categories[peakIdx]} (${fmtChartVal(totals[peakIdx])})`)}`
+    + `   ${fg(pal.muted, '▼ Low:')} ${fg(pal.text, `${processed.categories[lowIdx]} (${fmtChartVal(totals[lowIdx])})`)}`
+    + `   ${fg(pal.muted, '◆ Avg:')} ${fg(pal.text, fmtChartVal(grandTotal / totals.length))}`,
   )
   return lines
 }

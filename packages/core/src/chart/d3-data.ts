@@ -508,7 +508,7 @@ function toFiniteNumber(raw: unknown): number | null {
   if (typeof raw === 'number' && Number.isFinite(raw))
     return raw
   if (typeof raw === 'string' && raw.trim() !== '') {
-    const n = Number(raw.replace(/[$,%\s]/g, ''))
+    const n = Number(raw.replace(/[$,€£¥%\s]/g, ''))
     if (Number.isFinite(n))
       return n
   }

@@ -123,8 +123,15 @@ const COUNT_EXCLUSION_RE = /(?:^|[\s_-])(?:count|cnt|num|number|qty|quantity|uni
 /**
  * Infers `'currency'`, `'percent'`, or `'number'` from a chart's Y-axis column name (or title)
  * when `options.valueFormat` is not explicitly set.
+ * Count aggregations (`count` / `countDistinct`) always format as plain numbers.
  */
-export function inferChartValueFormat(fieldName?: string, title?: string): 'number' | 'percent' | 'currency' {
+export function inferChartValueFormat(
+  fieldName?: string,
+  title?: string,
+  aggregation?: string,
+): 'number' | 'percent' | 'currency' {
+  if (aggregation === 'count' || aggregation === 'countDistinct')
+    return 'number'
   const field = fieldName?.trim() ?? ''
   const cleanField = field.replace(/([a-z0-9])([A-Z])/g, '$1 $2')
   if (cleanField) {
@@ -145,8 +152,80 @@ export function inferChartValueFormat(fieldName?: string, title?: string): 'numb
   return 'number'
 }
 
+/**
+ * Detects whether a percent-formatted series stores decimal proportions (`0..1` / `-1..1`, e.g.
+ * `0.68` -> `68%`, `1.0` -> `100%`) or percentage points (`0..100`, e.g. `68` -> `68%`, `100` -> `100%`).
+ * Returns `100` when values should be multiplied by 100 for display, or `1` when already scaled.
+ */
+export function detectPercentScale(values: Iterable<unknown>): 1 | 100 {
+  let maxAbs = 0
+  let hasNonZero = false
+  for (const raw of values) {
+    if (raw === null || raw === undefined || raw === '')
+      continue
+    if (typeof raw === 'string' && raw.trim().endsWith('%'))
+      return 1
+    const num = typeof raw === 'number' ? raw : Number(String(raw).replace(/[,$%\s]/g, ''))
+    if (!Number.isFinite(num))
+      continue
+    const abs = Math.abs(num)
+    if (abs > 0)
+      hasNonZero = true
+    if (abs > maxAbs)
+      maxAbs = abs
+  }
+  return hasNonZero && maxAbs <= 1 + 1e-6 ? 100 : 1
+}
+
+/**
+ * Resolves the percent display multiplier (`1` or `100`) for a chart given its raw rows,
+ * Y-axis field, and optional plotted numeric values.
+ */
+export function resolveChartPercentScale(
+  data: readonly Record<string, unknown>[],
+  fieldName?: string,
+  plottedValues?: Iterable<unknown>,
+): 1 | 100 {
+  if (fieldName) {
+    for (const row of data) {
+      const raw = row[fieldName]
+      if (typeof raw === 'string' && raw.trim().endsWith('%'))
+        return 1
+    }
+  }
+  if (plottedValues) {
+    const collected: unknown[] = []
+    for (const v of plottedValues) {
+      if (v !== null && v !== undefined && v !== '')
+        collected.push(v)
+    }
+    if (collected.length > 0)
+      return detectPercentScale(collected)
+  }
+  if (!fieldName)
+    return 1
+  return detectPercentScale(data.map(row => row[fieldName]))
+}
+
+function formatPercentNumber(val: number, decimals?: number, percentScale: 1 | 100 = 1): string {
+  const scaled = val * percentScale
+  const clean = Math.abs(scaled - Math.round(scaled)) < 1e-6 ? Math.round(scaled) : scaled
+  if (decimals !== undefined)
+    return `${clean.toFixed(decimals)}%`
+  if (Number.isInteger(clean))
+    return `${clean}%`
+  if (Math.abs(clean) < 1)
+    return `${Number(clean.toFixed(2))}%`
+  return `${Number(clean.toFixed(1))}%`
+}
+
 /** Format a chart value the same way in every renderer. */
-export function formatChartValue(val: unknown, format?: 'number' | 'percent' | 'currency', decimals?: number): string {
+export function formatChartValue(
+  val: unknown,
+  format?: 'number' | 'percent' | 'currency',
+  decimals?: number,
+  percentScale: 1 | 100 = 1,
+): string {
   if (val === null || val === undefined)
     return ''
   if (typeof val !== 'number')
@@ -154,38 +233,67 @@ export function formatChartValue(val: unknown, format?: 'number' | 'percent' | '
   if (Number.isNaN(val))
     return ''
   if (decimals === undefined && format !== 'percent' && Math.abs(val) >= 1_000_000)
-    return formatCompactChartValue(val, format)
-  const dec = decimals ?? 0
+    return formatCompactChartValue(val, format, percentScale)
   if (format === 'percent')
-    return `${val.toFixed(dec)}%`
+    return formatPercentNumber(val, decimals, percentScale)
+  const clean = Math.abs(val - Math.round(val)) < 1e-6 ? Math.round(val) : val
   if (format === 'currency') {
-    const sign = val < 0 ? '-' : ''
-    return `${sign}$${Math.abs(val).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })}`
+    const sign = clean < 0 ? '-' : ''
+    const abs = Math.abs(clean)
+    if (decimals !== undefined) {
+      return `${sign}$${abs.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`
+    }
+    if (Number.isInteger(abs))
+      return `${sign}$${abs.toLocaleString(undefined, { maximumFractionDigits: 0 })}`
+    if (abs < 100)
+      return `${sign}$${abs.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    return `${sign}$${abs.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
   }
-  if (Math.abs(val) >= 1000)
-    return val.toLocaleString(undefined, { maximumFractionDigits: dec })
-  return val.toFixed(dec)
+  if (decimals !== undefined) {
+    if (Math.abs(clean) >= 1000)
+      return clean.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+    return clean.toFixed(decimals)
+  }
+  if (Number.isInteger(clean)) {
+    return Math.abs(clean) >= 1000 ? clean.toLocaleString(undefined, { maximumFractionDigits: 0 }) : String(clean)
+  }
+  const abs = Math.abs(clean)
+  const maxFrac = abs < 1 ? 3 : abs < 100 ? 2 : 1
+  if (abs >= 1000)
+    return clean.toLocaleString(undefined, { maximumFractionDigits: maxFrac })
+  return String(Number(clean.toFixed(maxFrac)))
 }
 
 /**
  * Compact value for tight labels: $4.24B, $1.3M, 34K, 950. Honours the chart's value
  * format so a deck reads "$4.24B" or "12.5%" everywhere, not just in tooltips.
  */
-export function formatCompactChartValue(val: number, format?: 'number' | 'percent' | 'currency'): string {
+export function formatCompactChartValue(
+  val: number,
+  format?: 'number' | 'percent' | 'currency',
+  percentScale: 1 | 100 = 1,
+): string {
   if (format === 'percent')
-    return `${Number.isInteger(val) ? val : val.toFixed(1)}%`
+    return formatPercentNumber(val, undefined, percentScale)
   const abs = Math.abs(val)
+  const cleanAbs = Math.abs(abs - Math.round(abs)) < 1e-6 ? Math.round(abs) : abs
   let text: string
-  if (abs >= 1e12)
-    text = `${Number((abs / 1e12).toFixed(2))}T`
-  else if (abs >= 1e9)
-    text = `${Number((abs / 1e9).toFixed(abs >= 100e9 ? 1 : 2))}B`
-  else if (abs >= 1e6)
-    text = `${(abs / 1e6).toFixed(1)}M`
-  else if (abs >= 1e3)
-    text = `${(abs / 1e3).toFixed(abs >= 1e4 ? 0 : 1)}K`
+  if (cleanAbs >= 1e12)
+    text = `${Number((cleanAbs / 1e12).toFixed(2))}T`
+  else if (cleanAbs >= 1e9)
+    text = `${Number((cleanAbs / 1e9).toFixed(cleanAbs >= 100e9 ? 1 : 2))}B`
+  else if (cleanAbs >= 1e6)
+    text = `${(cleanAbs / 1e6).toFixed(1)}M`
+  else if (cleanAbs >= 1e3)
+    text = `${(cleanAbs / 1e3).toFixed(cleanAbs >= 1e4 ? 0 : 1)}K`
+  else if (Number.isInteger(cleanAbs))
+    text = String(cleanAbs)
+  else if (cleanAbs < 0.1)
+    text = String(Number(cleanAbs.toFixed(3)))
+  else if (cleanAbs < 10)
+    text = format === 'currency' ? cleanAbs.toFixed(2) : String(Number(cleanAbs.toFixed(2)))
   else
-    text = Number.isInteger(abs) ? String(abs) : abs.toFixed(1)
+    text = String(Number(cleanAbs.toFixed(1)))
   const sign = val < 0 ? '-' : ''
   return format === 'currency' ? `${sign}$${text}` : `${sign}${text}`
 }

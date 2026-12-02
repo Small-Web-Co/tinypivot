@@ -10,6 +10,7 @@ import type { ChartStory } from '../chart/story'
 import type { ChartConfig, ChartType } from '../types'
 import type { DrawContext } from './context'
 import { select } from 'd3-selection'
+import { inferChartValueFormat, resolveChartPercentScale } from '../chart/d3-theme'
 import { buildChartStory } from '../chart/story'
 import { drawBullet } from './bullet'
 import { drawChoropleth } from './choropleth'
@@ -167,6 +168,8 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
     svg.attr('viewBox', `0 0 ${width} ${height}`)
       .attr('role', 'img')
       .attr('aria-label', spec.config.options?.title || `${spec.config.type} chart`)
+    const valueFmt = spec.config.options?.valueFormat
+      ?? inferChartValueFormat(spec.config.yAxis?.field, spec.config.options?.title, spec.config.yAxis?.aggregation)
     const ctx: DrawContext = {
       svg,
       width,
@@ -182,6 +185,7 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
       isStale: () => current !== generation,
       story,
       key: [],
+      percentScale: valueFmt === 'percent' ? resolveChartPercentScale(spec.data, spec.config.yAxis?.field) : 1,
     }
     hasDrawn = true
     writeDefs(ctx)

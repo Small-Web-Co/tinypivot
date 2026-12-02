@@ -133,17 +133,26 @@ export function drawStreamgraph(ctx: DrawContext): void {
     }
   })
 
-  // X-axis labels
-  const stride = Math.max(1, Math.ceil(sg.categories.length / Math.max(4, Math.floor(innerW / 72))))
-  sg.categories.forEach((cat, idx) => {
-    if (idx % stride !== 0 && idx !== sg.categories.length - 1)
-      return
+  // X-axis labels (collision-free spacing, keeping first and last ticks legible)
+  const minGapPx = 68
+  const xLabelPositions = sg.categories.map((cat, idx) => ({ cat, idx, px: x(cat) ?? 0 }))
+  const lastPx = xLabelPositions.at(-1)?.px ?? 0
+  let prevShownPx = Number.NEGATIVE_INFINITY
+  for (const { cat, idx, px } of xLabelPositions) {
+    const isLast = idx === sg.categories.length - 1
+    if (!isLast && px - prevShownPx < minGapPx)
+      continue
+    if (!isLast && lastPx - px < minGapPx * 0.85)
+      continue
+    if (isLast && px - prevShownPx < minGapPx * 0.55)
+      continue
+    prevShownPx = px
     styleText(root.append('text'), ctx, { mono: true, size: 10 })
-      .attr('x', x(cat) ?? 0)
+      .attr('x', px)
       .attr('y', innerH + 18)
-      .attr('text-anchor', 'middle')
-      .text(truncate(cat, 68, 10))
-  })
+      .attr('text-anchor', isLast ? 'end' : idx === 0 ? 'start' : 'middle')
+      .text(truncate(cat, 66, 10))
+  }
 
   ctx.key = sg.seriesNames.slice(0, 16).map((label, i) => ({ label, fill: seriesFill(ctx, i) }))
 }
@@ -290,12 +299,16 @@ export function drawBoxplot(ctx: DrawContext): void {
         .attr('stroke-width', 1)
     }
 
-    // X label
-    styleText(root.append('text'), ctx, { size: 10.5, color: ctx.theme.ink })
-      .attr('x', cx)
-      .attr('y', innerH + 18)
-      .attr('text-anchor', 'middle')
-      .text(truncate(group.label, Math.max(48, bw + 14), 10.5))
+    // X label (fit strictly inside band step so adjacent group labels never collide)
+    const boxStep = x.step()
+    const boxStride = boxStep < 42 ? Math.ceil(42 / Math.max(1, boxStep)) : 1
+    if (gi % boxStride === 0) {
+      styleText(root.append('text'), ctx, { size: 10.5, color: ctx.theme.ink })
+        .attr('x', cx)
+        .attr('y', innerH + 18)
+        .attr('text-anchor', 'middle')
+        .text(truncate(group.label, Math.max(24, boxStep * boxStride - 8), 10.5))
+    }
   })
 
   const hasOutliers = bp.groups.some(g => g.outliers.length > 0)
@@ -325,8 +338,11 @@ export function drawBump(ctx: DrawContext): void {
 
   const root = ctx.svg.append('g').attr('transform', `translate(${pad.left}, ${pad.top})`)
 
-  // Period vertical guide lines + top headers
-  for (const period of bp.periods) {
+  // Period vertical guide lines + collision-free top headers
+  const bumpMinGap = 58
+  const bumpLastPx = x(bp.periods[bp.periods.length - 1]) ?? innerW
+  let bumpPrevPx = Number.NEGATIVE_INFINITY
+  bp.periods.forEach((period, idx) => {
     const px = x(period) ?? 0
     root.append('line')
       .attr('x1', px)
@@ -336,12 +352,18 @@ export function drawBump(ctx: DrawContext): void {
       .attr('stroke', ctx.theme.grid)
       .attr('stroke-opacity', 0.65)
       .attr('stroke-dasharray', '2 3')
-    styleText(root.append('text'), ctx, { mono: true, size: 10, weight: 600, color: ctx.theme.ink })
-      .attr('x', px)
-      .attr('y', -10)
-      .attr('text-anchor', 'middle')
-      .text(truncate(period, 76, 10))
-  }
+    const isLast = idx === bp.periods.length - 1
+    const tooClosePrev = px - bumpPrevPx < (isLast ? bumpMinGap * 0.6 : bumpMinGap)
+    const tooCloseLast = !isLast && bumpLastPx - px < bumpMinGap * 0.85
+    if (!tooClosePrev && !tooCloseLast) {
+      bumpPrevPx = px
+      styleText(root.append('text'), ctx, { mono: true, size: 10, weight: 600, color: ctx.theme.ink })
+        .attr('x', px)
+        .attr('y', -10)
+        .attr('text-anchor', isLast ? 'end' : idx === 0 ? 'start' : 'middle')
+        .text(truncate(period, 68, 10))
+    }
+  })
 
   const lineGen = d3Line<{ period: string, rank: number }>()
     .x(d => x(d.period) ?? 0)

@@ -8,7 +8,7 @@ import type { ChartStory } from '../chart/story'
 import type { ChartPatternStyle } from '../theme'
 import type { ChartConfig } from '../types'
 import { expandDistinctPalette } from '../chart'
-import { formatChartValue, formatCompactChartValue, inferChartValueFormat, mixColor } from '../chart/d3-theme'
+import { formatChartValue, formatCompactChartValue, inferChartValueFormat, mixColor, resolveChartPercentScale } from '../chart/d3-theme'
 import { formatFieldLabel } from '../chart/index'
 import { commonLabelPrefix } from '../chart/story'
 
@@ -35,6 +35,8 @@ export interface DrawContext {
   story: ChartStory | null
   /** Series key, rendered in the header (direct labels are preferred; this is for stacks) */
   key: KeyEntry[]
+  /** Multiplier for percent-formatted values (`100` for `0..1` proportions, `1` for `0..100` points). */
+  percentScale?: 1 | 100
 }
 
 /** Whether the chart uses the house highlight style (accent for the story, muted for the rest). */
@@ -295,18 +297,26 @@ export function bindTooltip<D>(
 
 /** Effective value format: explicit `options.valueFormat` or inferred from Y column/title. */
 export function resolvedValueFormat(config: ChartConfig): 'number' | 'percent' | 'currency' {
-  return config.options?.valueFormat ?? inferChartValueFormat(config.yAxis?.field, config.options?.title)
+  return config.options?.valueFormat ?? inferChartValueFormat(config.yAxis?.field, config.options?.title, config.yAxis?.aggregation)
 }
 
-/** A tight label value in the chart's format: "$4.24B", "$1.3M", "34K", "12.5%". */
+function resolvedPercentScale(ctx: DrawContext): 1 | 100 {
+  if (ctx.percentScale !== undefined)
+    return ctx.percentScale
+  if (resolvedValueFormat(ctx.config) !== 'percent')
+    return 1
+  return resolveChartPercentScale(ctx.data, ctx.config.yAxis?.field)
+}
+
+/** A tight label value in the chart's format: "$4.24B", "$1.3M", "34K", "12.5%", "100%". */
 export function compact(ctx: DrawContext, value: number): string {
-  return formatCompactChartValue(value, resolvedValueFormat(ctx.config))
+  return formatCompactChartValue(value, resolvedValueFormat(ctx.config), resolvedPercentScale(ctx))
 }
 
 /** A value formatted with the chart's number format options. */
 export function formatValue(ctx: DrawContext, value: number): string {
   const options = ctx.config.options ?? {}
-  return formatChartValue(value, resolvedValueFormat(ctx.config), options.decimals)
+  return formatChartValue(value, resolvedValueFormat(ctx.config), options.decimals, resolvedPercentScale(ctx))
 }
 
 /** Measure label for tooltips: "Revenue (sum)". */

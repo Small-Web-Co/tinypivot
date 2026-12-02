@@ -24,6 +24,7 @@ import {
   chartGlowApplies,
   chartMarkers,
   chartPatternFill,
+  computeCategoryAxisLayout,
   createDefaultChartConfig,
   extractSeriesYValues,
   formatChartValue,
@@ -42,6 +43,7 @@ import {
   processChartDataForHeatmap,
   processChartDataForPie,
   processChartDataForScatter,
+  resolveChartPercentScale,
   resolveChartSortOrder,
   resolveChartTheme,
   shouldStartYAxisAtZero,
@@ -415,6 +417,62 @@ export function ChartBuilder({
     })
   }, [onConfigChange])
 
+  const processedChartData = useMemo(() => {
+    const config = chartConfig
+    // D3 types shape their own data inside the lazy renderer
+    if (!chartIsValid || isD3Type)
+      return { categories: [] as string[], series: [] as ApexAxisChartSeries | ApexNonAxisChartSeries }
+
+    if (config.type === 'pie' || config.type === 'donut') {
+      const chartData = processChartDataForPie(data, config)
+      return {
+        categories: chartData.categories,
+        series: chartData.series[0]?.data || [],
+      }
+    }
+
+    if (config.type === 'scatter' || config.type === 'bubble') {
+      const scatterData = processChartDataForScatter(data, config)
+      return {
+        categories: [] as string[],
+        series: scatterData.series,
+      }
+    }
+
+    if (config.type === 'heatmap') {
+      const heatmapData = processChartDataForHeatmap(data, config)
+      return {
+        categories: [] as string[],
+        series: heatmapData.series,
+      }
+    }
+
+    // Standard charts (bar, stackedBar, line, area, radar)
+    return processChartData(data, config)
+  }, [data, chartConfig, chartIsValid, isD3Type])
+
+  const activeValueField = chartConfig.type === 'heatmap' ? chartConfig.colorField : chartConfig.yAxis
+
+  const resolvedValueFormat = useMemo(
+    () => chartConfig.options?.valueFormat
+      ?? inferChartValueFormat(activeValueField?.field, chartConfig.options?.title, activeValueField?.aggregation),
+    [activeValueField?.aggregation, activeValueField?.field, chartConfig.options?.title, chartConfig.options?.valueFormat],
+  )
+
+  const percentScale = useMemo<1 | 100>(() => {
+    if (resolvedValueFormat !== 'percent')
+      return 1
+    return resolveChartPercentScale(data, activeValueField?.field, extractSeriesYValues(processedChartData.series))
+  }, [activeValueField?.field, data, processedChartData.series, resolvedValueFormat])
+
+  const scatterXFormat = useMemo(() => {
+    if (chartConfig.type !== 'scatter' && chartConfig.type !== 'bubble')
+      return null
+    const fmt = inferChartValueFormat(chartConfig.xAxis?.field)
+    const scale: 1 | 100 = fmt === 'percent' ? resolveChartPercentScale(data, chartConfig.xAxis?.field) : 1
+    return { fmt, scale }
+  }, [chartConfig.type, chartConfig.xAxis?.field, data])
+
   const chartOptions = useMemo<ApexOptions>(() => {
     const config = chartConfig
     const options = config.options || {}
@@ -528,10 +586,12 @@ export function ChartBuilder({
         formatter: (val: unknown) => {
           if (isStacked && val === 0)
             return ''
-          const fmt = options.valueFormat ?? inferChartValueFormat(config.yAxis?.field, options.title)
-          return typeof val === 'number' && Math.abs(val) >= 1000
-            ? formatCompactChartValue(val, fmt)
-            : formatChartValue(val, fmt, options.decimals)
+          if (config.type === 'pie' || config.type === 'donut') {
+            return typeof val === 'number' ? formatChartValue(val, 'percent', options.decimals, 1) : String(val ?? '')
+          }
+          return typeof val === 'number' && resolvedValueFormat !== 'percent' && Math.abs(val) >= 1000
+            ? formatCompactChartValue(val, resolvedValueFormat, percentScale)
+            : formatChartValue(val, resolvedValueFormat, options.decimals, percentScale)
         },
       },
       tooltip: {
@@ -544,10 +604,7 @@ export function ChartBuilder({
         cssClass: isDark ? '' : 'apexcharts-tooltip-light',
         marker: { show: true },
         y: {
-          formatter: (val: number) => {
-            const fmt = options.valueFormat ?? inferChartValueFormat(config.yAxis?.field, options.title)
-            return formatChartValue(val, fmt, options.decimals)
-          },
+          formatter: (val: number) => formatChartValue(val, resolvedValueFormat, options.decimals, percentScale),
         },
       },
       stroke: {
@@ -614,17 +671,33 @@ export function ChartBuilder({
           },
         },
         labels: {
+          hideOverlappingLabels: true,
+          trim: true,
+          maxHeight: 84,
           style: {
             colors: mutedColor,
             fontSize: '11px',
             fontFamily: monoFont,
           },
+          ...(scatterXFormat
+            ? {
+                formatter: (val: string) => {
+                  const num = Number(val)
+                  if (!Number.isFinite(num))
+                    return val
+                  return scatterXFormat.fmt !== 'percent' && Math.abs(num) >= 1000
+                    ? formatCompactChartValue(num, scatterXFormat.fmt, scatterXFormat.scale)
+                    : formatChartValue(num, scatterXFormat.fmt, options.decimals, scatterXFormat.scale)
+                },
+              }
+            : {}),
         },
       }
     }
 
     if (config.yAxis && !['pie', 'donut', 'radar'].includes(config.type)) {
       baseOptions.yaxis = {
+        tickAmount: config.type === 'heatmap' ? undefined : 5,
         title: {
           text: options.yAxisTitle || config.yAxis.label,
           style: {
@@ -635,17 +708,17 @@ export function ChartBuilder({
           },
         },
         labels: {
+          maxWidth: 110,
           style: {
             colors: mutedColor,
             fontSize: '11px',
             fontFamily: monoFont,
           },
-          formatter: (val: number) => {
-            const fmt = options.valueFormat ?? inferChartValueFormat(config.yAxis?.field, options.title)
-            return Math.abs(val) >= 1000
-              ? formatCompactChartValue(val, fmt)
-              : formatChartValue(val, fmt, options.decimals)
-          },
+          formatter: (val: number) => (
+            resolvedValueFormat !== 'percent' && Math.abs(val) >= 1000
+              ? formatCompactChartValue(val, resolvedValueFormat, percentScale)
+              : formatChartValue(val, resolvedValueFormat, options.decimals, percentScale)
+          ),
         },
       }
     }
@@ -673,7 +746,16 @@ export function ChartBuilder({
             size: config.type === 'donut' ? '62%' : '0%',
             labels: {
               show: config.type === 'donut',
-              value: { fontFamily: monoFont, fontWeight: 700 },
+              value: {
+                fontFamily: monoFont,
+                fontWeight: 700,
+                formatter: (val: string) => {
+                  const num = Number(val)
+                  return Number.isFinite(num)
+                    ? formatChartValue(num, resolvedValueFormat, options.decimals, percentScale)
+                    : val
+                },
+              },
               total: {
                 show: true,
                 label: 'TOTAL',
@@ -681,8 +763,7 @@ export function ChartBuilder({
                 fontSize: '11px',
                 formatter: (w) => {
                   const total = w.globals.seriesTotals.reduce((a: number, b: number) => a + b, 0)
-                  const fmt = options.valueFormat ?? inferChartValueFormat(config.yAxis?.field, options.title)
-                  return formatChartValue(total, fmt, options.decimals)
+                  return formatChartValue(total, resolvedValueFormat, options.decimals, percentScale)
                 },
               },
             },
@@ -704,41 +785,7 @@ export function ChartBuilder({
     }
 
     return baseOptions
-  }, [chartConfig, theme, activeChartTheme])
-
-  const processedChartData = useMemo(() => {
-    const config = chartConfig
-    // D3 types shape their own data inside the lazy renderer
-    if (!chartIsValid || isD3Type)
-      return { categories: [] as string[], series: [] as ApexAxisChartSeries | ApexNonAxisChartSeries }
-
-    if (config.type === 'pie' || config.type === 'donut') {
-      const chartData = processChartDataForPie(data, config)
-      return {
-        categories: chartData.categories,
-        series: chartData.series[0]?.data || [],
-      }
-    }
-
-    if (config.type === 'scatter' || config.type === 'bubble') {
-      const scatterData = processChartDataForScatter(data, config)
-      return {
-        categories: [] as string[],
-        series: scatterData.series,
-      }
-    }
-
-    if (config.type === 'heatmap') {
-      const heatmapData = processChartDataForHeatmap(data, config)
-      return {
-        categories: [] as string[],
-        series: heatmapData.series,
-      }
-    }
-
-    // Standard charts (bar, stackedBar, line, area, radar)
-    return processChartData(data, config)
-  }, [data, chartConfig, chartIsValid, isD3Type])
+  }, [chartConfig, theme, activeChartTheme, resolvedValueFormat, percentScale, scatterXFormat])
 
   const d3Spec = useMemo<D3ChartSpec | null>(() => {
     if (!isD3Type)
@@ -769,9 +816,19 @@ export function ChartBuilder({
 
     // Heatmap, scatter, bubble have x values in data itself
     if (!['pie', 'donut', 'scatter', 'bubble', 'heatmap'].includes(config.type)) {
+      const axisLayout = computeCategoryAxisLayout(chartLabels)
       options.xaxis = {
         ...options.xaxis,
         categories: chartLabels,
+        ...(axisLayout.tickAmount !== undefined ? { tickAmount: axisLayout.tickAmount } : {}),
+        labels: {
+          ...options.xaxis?.labels,
+          rotate: axisLayout.rotate,
+          rotateAlways: axisLayout.rotateAlways,
+          hideOverlappingLabels: axisLayout.hideOverlappingLabels,
+          trim: axisLayout.trim,
+          maxHeight: axisLayout.maxHeight,
+        },
       }
     }
 
@@ -812,11 +869,7 @@ export function ChartBuilder({
             return ''
           if (typeof val !== 'number')
             return String(val)
-          if (val >= 1000000)
-            return `${(val / 1000000).toFixed(1)}M`
-          if (val >= 1000)
-            return `${(val / 1000).toFixed(0)}K`
-          return Math.round(val).toLocaleString()
+          return formatCompactChartValue(val, resolvedValueFormat, percentScale)
         },
       }
       options.plotOptions = {
@@ -845,7 +898,7 @@ export function ChartBuilder({
     }
 
     return options
-  }, [chartOptions, chartConfig, chartLabels, chartSeries, activeChartTheme, theme])
+  }, [chartOptions, chartConfig, chartLabels, chartSeries, activeChartTheme, theme, resolvedValueFormat, percentScale])
 
   // Emit initial config on mount
   useEffect(() => {

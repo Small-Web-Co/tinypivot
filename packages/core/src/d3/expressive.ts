@@ -140,11 +140,16 @@ export function drawWaterfall(ctx: DrawContext): void {
       mono: true,
       weight: 600,
     })
-    styleText(root.append('text'), ctx, { size: 10.5, color: ctx.theme.ink })
-      .attr('x', cx)
-      .attr('y', innerH + 16)
-      .attr('text-anchor', 'middle')
-      .text(truncate(step.label, Math.max(48, bw + 18), 10.5))
+    const wfStep = x.step()
+    const wfStride = wfStep < 44 ? Math.ceil(44 / Math.max(1, wfStep)) : 1
+    const stepIdx = wf.steps.indexOf(step)
+    if (stepIdx % wfStride === 0 || stepIdx === wf.steps.length - 1) {
+      styleText(root.append('text'), ctx, { size: 10.5, color: ctx.theme.ink })
+        .attr('x', cx)
+        .attr('y', innerH + 16)
+        .attr('text-anchor', 'middle')
+        .text(truncate(step.label, Math.max(24, wfStep * wfStride - 8), 10.5))
+    }
   }
 
   ctx.key = [

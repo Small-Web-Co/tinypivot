@@ -145,11 +145,22 @@ export function padStartVisual(text: string, targetWidth: number): string {
   return pad > 0 ? `${' '.repeat(pad)}${text}` : text
 }
 
-export function formatCompactNumber(val: number, format?: 'number' | 'percent' | 'currency'): string {
+export function formatCompactNumber(
+  val: number,
+  format?: 'number' | 'percent' | 'currency',
+  percentScale: 1 | 100 = 1,
+): string {
   if (!Number.isFinite(val))
     return format === 'currency' ? '$0' : format === 'percent' ? '0%' : '0'
-  if (format === 'percent')
-    return `${Number.isInteger(val) ? val : val.toFixed(1)}%`
+  if (format === 'percent') {
+    const scaled = val * percentScale
+    const clean = Math.abs(scaled - Math.round(scaled)) < 1e-6 ? Math.round(scaled) : scaled
+    if (Number.isInteger(clean))
+      return `${clean}%`
+    if (Math.abs(clean) < 1)
+      return `${Number(clean.toFixed(2))}%`
+    return `${Number(clean.toFixed(1))}%`
+  }
   const abs = Math.abs(val)
   const sign = val < 0 ? '-' : ''
   const prefix = format === 'currency' ? '$' : ''
@@ -163,7 +174,14 @@ export function formatCompactNumber(val: number, format?: 'number' | 'percent' |
     return `${sign}${prefix}${(abs / 1000).toFixed(1)}k`
   if (abs >= 1000)
     return `${sign}${prefix}${Math.round(abs).toLocaleString('en-US')}`
-  const num = Number.isInteger(abs) ? String(abs) : abs.toFixed(1)
+  const cleanAbs = Math.abs(abs - Math.round(abs)) < 1e-6 ? Math.round(abs) : abs
+  const num = Number.isInteger(cleanAbs)
+    ? String(cleanAbs)
+    : cleanAbs < 0.1
+      ? String(Number(cleanAbs.toFixed(3)))
+      : cleanAbs < 10
+        ? (format === 'currency' ? cleanAbs.toFixed(2) : String(Number(cleanAbs.toFixed(2))))
+        : String(Number(cleanAbs.toFixed(1)))
   return `${sign}${prefix}${num}`
 }
 

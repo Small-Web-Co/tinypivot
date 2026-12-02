@@ -668,6 +668,23 @@ export function getChartGuidance(config: ChartConfig): string {
 /** Chart types drawn as connected lines, where a missing value is a gap rather than a zero. */
 const GAPPED_CHART_TYPES: ReadonlySet<ChartType> = new Set<ChartType>(['line', 'area'])
 
+/** Parses a numeric cell value, including formatted strings like `"100%"`, `"$1,250.50"`, or `"1,200"`. */
+export function parseNumericCell(raw: unknown): number {
+  if (typeof raw === 'number')
+    return raw
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed)
+      return Number.NaN
+    const direct = Number(trimmed)
+    if (!Number.isNaN(direct))
+      return direct
+    const cleaned = trimmed.replace(/^([+-]?)[$€£¥]\s*/, '$1').replace(/,/g, '').replace(/\s*%$/, '')
+    return cleaned ? Number(cleaned) : Number.NaN
+  }
+  return Number(raw)
+}
+
 /**
  * Reads the number a row contributes to a measure. Counting works on any column, so text is
  * kept: a plain count only needs a placeholder, and a distinct count gets one id per value.
@@ -685,7 +702,7 @@ export function createMeasureReader(aggregation: ChartAggregation): (raw: unknow
       return ids.get(key) as number
     }
   }
-  return raw => Number(raw)
+  return parseNumericCell
 }
 
 /** Guidance from the type's drop-zone labels, for types without a hand-written script. */
@@ -1038,8 +1055,8 @@ export function processChartDataForScatter(
   const grouped = new Map<string, ScatterPoint[]>()
 
   for (const row of data) {
-    const x = Number(row[xField])
-    const y = Number(row[yField])
+    const x = parseNumericCell(row[xField])
+    const y = parseNumericCell(row[yField])
 
     if (Number.isNaN(x) || Number.isNaN(y))
       continue
@@ -1047,7 +1064,7 @@ export function processChartDataForScatter(
     const point: ScatterPoint = { x, y }
 
     if (sizeField) {
-      const z = Number(row[sizeField])
+      const z = parseNumericCell(row[sizeField])
       if (!Number.isNaN(z)) {
         point.z = z
       }
@@ -1098,6 +1115,7 @@ export function processChartDataForHeatmap(
   const yField = config.yAxis.field
   const colorField = config.colorField.field
   const colorAggregation = config.colorField.aggregation || 'sum'
+  const readColor = createMeasureReader(colorAggregation)
 
   // Group data by Y category, then by X category
   // Structure: Map<yValue, Map<xValue, number[]>>
@@ -1105,9 +1123,12 @@ export function processChartDataForHeatmap(
   const allXCategories = new Set<string>()
 
   for (const row of data) {
+    const rawColor = row[colorField]
+    if (rawColor === null || rawColor === undefined || rawColor === '')
+      continue
     const xValue = String(row[xField] ?? '(blank)')
     const yValue = String(row[yField] ?? '(blank)')
-    const colorValue = Number(row[colorField])
+    const colorValue = readColor(rawColor)
 
     if (Number.isNaN(colorValue))
       continue
@@ -1161,6 +1182,34 @@ export function processChartDataForHeatmap(
   })
 
   return { series }
+}
+
+export interface CategoryAxisLayout {
+  tickAmount?: number
+  rotate: number
+  rotateAlways: boolean
+  hideOverlappingLabels: boolean
+  trim: boolean
+  maxHeight: number
+}
+
+/**
+ * Computes anti-crowding X-axis label settings for category charts so dense time series
+ * or long category names never render overlapping text.
+ */
+export function computeCategoryAxisLayout(categories: readonly string[]): CategoryAxisLayout {
+  const count = categories.length
+  const maxLen = categories.reduce((acc, label) => Math.max(acc, String(label ?? '').trim().length), 0)
+  const shouldRotate = (count >= 5 && maxLen > 14) || (count >= 8 && maxLen > 9) || count > 10
+  const tickAmount = count > 12 ? Math.min(count, maxLen > 10 ? 8 : 10) : undefined
+  return {
+    ...(tickAmount !== undefined ? { tickAmount } : {}),
+    rotate: shouldRotate ? -35 : 0,
+    rotateAlways: false,
+    hideOverlappingLabels: true,
+    trim: true,
+    maxHeight: shouldRotate ? 92 : 60,
+  }
 }
 
 /**

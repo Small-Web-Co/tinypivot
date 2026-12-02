@@ -28,7 +28,7 @@ function toNum(v: unknown): number | null {
   if (typeof v === 'number' && Number.isFinite(v))
     return v
   if (typeof v === 'string' && v.trim() !== '') {
-    const n = Number(v.replace(/[$,%\s]/g, ''))
+    const n = Number(v.replace(/[$,€£¥%\s]/g, ''))
     if (Number.isFinite(n))
       return n
   }
@@ -643,8 +643,9 @@ export async function drawCustomD3(ctx: DrawContext): Promise<void> {
     const xBand = scaleBand<string>().domain(cats).range([0, innerW]).padding(0.24)
     bandW = xBand.bandwidth()
     xOf = v => (xBand(String(v ?? '')) ?? 0) + bandW / 2
-    const stride = Math.max(1, Math.ceil(cats.length / Math.max(4, Math.floor(innerW / 64))))
-    xTicks = cats.filter((_, i) => i % stride === 0).map(c => ({ label: truncate(c, Math.max(48, bandW * stride + 14), 10), pos: xOf(c) }))
+    const stride = Math.max(1, Math.ceil(cats.length / Math.max(4, Math.floor(innerW / 72))))
+    const maxTickW = Math.max(28, xBand.step() * stride - 8)
+    xTicks = cats.filter((_, i) => i % stride === 0).map(c => ({ label: truncate(c, maxTickW, 10), pos: xOf(c) }))
   }
 
   const startAtZero = (spec.startAtZero ?? ctx.config.options?.startAtZero) !== false

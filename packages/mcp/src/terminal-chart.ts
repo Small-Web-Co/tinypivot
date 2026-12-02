@@ -1,7 +1,7 @@
 import type { ChartConfig, TerminalPalette } from '@smallwebco/tinypivot-core'
 import type { TerminalFormatOptions } from './card.js'
 import type { StoredDataset } from './store.js'
-import { getChartTypeInfo, inferChartValueFormat, processChartData, processChartDataForScatter } from '@smallwebco/tinypivot-core'
+import { getChartTypeInfo, inferChartValueFormat, processChartData, processChartDataForScatter, resolveChartPercentScale } from '@smallwebco/tinypivot-core'
 import { ansiFg, ansiFgBold, BRAILLE_BITS, CARD_DIVIDER, formatCompactNumber, isFramedCard, padEndVisual, padStartVisual, renderPreciseBar, renderSpacedBar, resolveTerminalPalette, SERIES_GLYPHS, truncateVisual, visualWidth, wrapInCard } from './card.js'
 
 /**
@@ -64,6 +64,7 @@ function renderBrailleLineBody(
   nonAdditive = false,
   valueFormat: 'number' | 'percent' | 'currency' = 'number',
   chartCols = 58,
+  percentScale: 1 | 100 = 1,
 ): BraillePlot {
   const chartRows = 8
   const pxW = chartCols * 2
@@ -149,9 +150,9 @@ function renderBrailleLineBody(
     }
   }
 
-  const topLabel = formatCompactNumber(maxVal, valueFormat)
-  const midLabel = formatCompactNumber(minVal + span / 2, valueFormat)
-  const botLabel = formatCompactNumber(minVal, valueFormat)
+  const topLabel = formatCompactNumber(maxVal, valueFormat, percentScale)
+  const midLabel = formatCompactNumber(minVal + span / 2, valueFormat, percentScale)
+  const botLabel = formatCompactNumber(minVal, valueFormat, percentScale)
   const yWidth = Math.max(visualWidth(topLabel), visualWidth(midLabel), visualWidth(botLabel), 6)
   const midRow = Math.floor(chartRows / 2)
 
@@ -161,8 +162,8 @@ function renderBrailleLineBody(
       const finite = s.values.filter((v): v is number => v !== null && Number.isFinite(v))
       const seriesSum = finite.reduce<number>((acc, v) => acc + v, 0)
       const statLabel = nonAdditive && finite.length > 0
-        ? `avg ${formatCompactNumber(seriesSum / finite.length, valueFormat)}`
-        : formatCompactNumber(seriesSum, valueFormat)
+        ? `avg ${formatCompactNumber(seriesSum / finite.length, valueFormat, percentScale)}`
+        : formatCompactNumber(seriesSum, valueFormat, percentScale)
       return `${LINE_SERIES_STYLES[idx]} ${truncateVisual(s.name, 14)} (${statLabel})`
     })
     if (seriesList.length > LINE_SERIES_STYLES.length)
@@ -239,6 +240,7 @@ interface ChartContext {
   title: string
   nonAdditive: boolean
   valueFormat: 'number' | 'percent' | 'currency'
+  percentScale: 1 | 100
   totalsPerCat: number[]
   grandTotal: number
   pal?: TerminalPalette
@@ -253,7 +255,7 @@ interface ChartContext {
 }
 
 function fmt(ctx: ChartContext, val: number): string {
-  return formatCompactNumber(val, ctx.valueFormat)
+  return formatCompactNumber(val, ctx.valueFormat, ctx.percentScale)
 }
 
 function paint(ctx: ChartContext, rgb: keyof Omit<TerminalPalette, 'label' | 'series'>, text: string): string {
@@ -335,7 +337,7 @@ function lineCard(ctx: ChartContext): string {
     values: s.data.map(val => (val !== null && Number.isFinite(val) ? val : null)),
   }))
   const multi = series.length > 1
-  const plot = renderBrailleLineBody(categories, series, ctx.config.type === 'area', ctx.nonAdditive, ctx.valueFormat, ctx.framed ? 58 : 36)
+  const plot = renderBrailleLineBody(categories, series, ctx.config.type === 'area', ctx.nonAdditive, ctx.valueFormat, ctx.framed ? 58 : 36, ctx.percentScale)
   const body = plot.lines.map((row, i) => {
     if (!ctx.pal)
       return row
@@ -620,7 +622,12 @@ export function formatTerminalChart(
   const framed = isFramedCard(options)
   const pal = resolveTerminalPalette(options.colorTheme)
   const live = framed && options.companionUrl ? `↗ Live: ${options.companionUrl}` : null
-  const valueFormat = chartConfig.options?.valueFormat ?? inferChartValueFormat(chartConfig.yAxis.field, chartConfig.options?.title)
+  const valueFormat = chartConfig.options?.valueFormat
+    ?? inferChartValueFormat(chartConfig.yAxis.field, chartConfig.options?.title, chartConfig.yAxis.aggregation)
+  const plottedValues = processed.series.flatMap(s => s.data)
+  const percentScale: 1 | 100 = valueFormat === 'percent'
+    ? resolveChartPercentScale(dataset.rows, chartConfig.yAxis.field, plottedValues)
+    : 1
   const ctx: ChartContext = {
     dataset,
     config,
@@ -628,14 +635,15 @@ export function formatTerminalChart(
     title: chartConfig.options?.title || `${dataset.name} · ${chartConfig.yAxis.field} by ${chartConfig.xAxis.field}`,
     nonAdditive: isNonAdditiveMeasure(chartConfig.yAxis.field, chartConfig.yAxis.aggregation),
     valueFormat,
+    percentScale,
     totalsPerCat,
     grandTotal,
     pal,
     liveRow: live && pal ? ansiFg(pal.accent, live) : live,
     companionUrl: options.companionUrl,
-    statsLine: `▲ Peak: ${truncateVisual(String(processed.categories[peak]), 14)} (${formatCompactNumber(totalsPerCat[peak], valueFormat)})`
-      + `  ·  ▼ Low: ${truncateVisual(String(processed.categories[low]), 14)} (${formatCompactNumber(totalsPerCat[low], valueFormat)})`
-      + `  ·  ◆ Avg: ${formatCompactNumber(grandTotal / totalsPerCat.length, valueFormat)}`,
+    statsLine: `▲ Peak: ${truncateVisual(String(processed.categories[peak]), 14)} (${formatCompactNumber(totalsPerCat[peak], valueFormat, percentScale)})`
+      + `  ·  ▼ Low: ${truncateVisual(String(processed.categories[low]), 14)} (${formatCompactNumber(totalsPerCat[low], valueFormat, percentScale)})`
+      + `  ·  ◆ Avg: ${formatCompactNumber(grandTotal / totalsPerCat.length, valueFormat, percentScale)}`,
     note: fallback?.note,
     footerLeft: options.showBranding !== false ? 'tiny-pivot.com' : '',
     raw: options.raw,

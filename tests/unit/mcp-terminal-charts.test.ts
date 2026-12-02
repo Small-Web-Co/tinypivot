@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { renderSpacedBar, visualWidth } from '../../packages/mcp/src/card'
-import { DatasetStore } from '../../packages/mcp/src/store'
+import { chartConfigFromPivot, DatasetStore, suggestVisualConfigs } from '../../packages/mcp/src/store'
 import { formatPivotColumnHeader, formatPivotSummary } from '../../packages/mcp/src/summary'
 import { formatTerminalChart } from '../../packages/mcp/src/terminal-chart'
 
@@ -171,5 +171,47 @@ describe('terminal chart kinds', () => {
     for (const line of lines.slice(1, dividerIdx)) {
       expect(visualWidth(line)).toBeLessThanOrEqual(58)
     }
+  })
+
+  it('scales decimal proportion columns (0..1) to 100% instead of 1% in terminal charts', () => {
+    const shareStore = new DatasetStore()
+    const shareDs = shareStore.register({
+      name: 'SLA Attainment',
+      source: 'inline',
+      rows: [
+        { region: 'North America', attainment_rate: 1.0 },
+        { region: 'EMEA', attainment_rate: 0.85 },
+        { region: 'APAC', attainment_rate: 0.68 },
+      ],
+    })
+    const card = formatTerminalChart(shareDs, {
+      type: 'bar',
+      xAxis: { field: 'region', role: 'dimension' },
+      yAxis: { field: 'attainment_rate', role: 'measure', aggregation: 'avg' },
+    }, { showBranding: false })
+    expect(card).toContain('100%')
+    expect(card).toContain('85%')
+    expect(card).toContain('68%')
+    expect(card).not.toMatch(/\b1%/)
+  })
+
+  it('defaults non-additive rate/percent columns to avg and grouped bars instead of summing and stacking', () => {
+    const suggested = suggestVisualConfigs([
+      { name: 'region', type: 'string', distinctCount: 4, nullCount: 0, sampleValues: ['NA', 'EMEA'] },
+      { name: 'channel', type: 'string', distinctCount: 3, nullCount: 0, sampleValues: ['Direct', 'Partner'] },
+      { name: 'margin_pct', type: 'number', distinctCount: 12, nullCount: 0, sampleValues: ['0.68', '0.72'] },
+    ], 'Margins')
+    expect(suggested.chartConfig?.yAxis?.aggregation).toBe('avg')
+    expect(suggested.chartConfig?.type).toBe('bar')
+    expect(suggested.chartConfig?.options?.stacked).toBe(false)
+    expect(suggested.pivotConfig?.valueFields?.[0]?.aggregation).toBe('avg')
+
+    const fromAvgPivot = chartConfigFromPivot({
+      rowFields: ['region'],
+      columnFields: ['channel'],
+      valueFields: [{ field: 'margin_pct', aggregation: 'avg' }],
+    }, 'Margins')
+    expect(fromAvgPivot?.type).toBe('bar')
+    expect(fromAvgPivot?.options?.stacked).toBe(false)
   })
 })
