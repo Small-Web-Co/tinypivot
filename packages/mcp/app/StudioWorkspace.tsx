@@ -93,6 +93,15 @@ interface StudioWorkspaceProps {
   onCellClick: (payload: { row: number, col: number, value: unknown, rowData: Record<string, unknown> }) => void
   onDrillThrough: (result: DrillThroughResult) => void
   onCopyMarkdown: (container: HTMLElement | null) => void
+  /** Pane being dragged from outside the workspace grid (e.g. outer-docked Agent Chat). */
+  externalDragPane?: WorkspacePaneId | null
+  onDragPaneChange?: (pane: WorkspacePaneId | null) => void
+  /** Renderer for the Agent Chat pane when docked inline inside the 2D workspace grid. */
+  renderAgentPane?: (opts: {
+    collapsed: boolean
+    onToggleCollapse: () => void
+    draggableHeaderProps: React.HTMLAttributes<HTMLElement>
+  }) => React.ReactNode
 }
 
 interface HorizontalResizerProps {
@@ -324,6 +333,9 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     onCellClick,
     onDrillThrough,
     onCopyMarkdown,
+    externalDragPane,
+    onDragPaneChange,
+    renderAgentPane,
   } = props
 
   const stackRef = useRef<HTMLDivElement | null>(null)
@@ -337,6 +349,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const [exportingKind, setExportingKind] = useState<'png' | 'gif' | null>(null)
   const [dragPane, setDragPane] = useState<WorkspacePaneId | null>(null)
   const [dropTarget, setDropTarget] = useState<{ pane: WorkspacePaneId, edge: DropEdge } | null>(null)
+  const activeDragPane = externalDragPane ?? dragPane
 
   const chartMetaFooter = useMemo(() => {
     const tool = sqlTool ?? activeStep?.sqlTool ?? activeStep?.tool
@@ -403,18 +416,20 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     draggable: true,
     onDragStart: (e) => {
       setDragPane(id)
+      onDragPaneChange?.(id)
       e.dataTransfer.effectAllowed = 'move'
       e.dataTransfer.setData('text/plain', id)
     },
     onDragEnd: () => {
       setDragPane(null)
+      onDragPaneChange?.(null)
       setDropTarget(null)
     },
   })
 
   const makePaneDropProps = (id: WorkspacePaneId): React.HTMLAttributes<HTMLDivElement> => ({
     onDragOver: (e) => {
-      if (!dragPane || dragPane === id)
+      if (!activeDragPane || activeDragPane === id)
         return
       e.preventDefault()
       e.dataTransfer.dropEffect = 'move'
@@ -428,11 +443,13 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     },
     onDrop: (e) => {
       e.preventDefault()
-      if (dragPane && dragPane !== id) {
+      const droppedId = activeDragPane
+      if (droppedId && droppedId !== id) {
         const edge = dropTarget?.pane === id ? dropTarget.edge : detectDropEdge(e)
-        onDockPane(dragPane, id, edge)
+        onDockPane(droppedId, id, edge)
       }
       setDragPane(null)
+      onDragPaneChange?.(null)
       setDropTarget(null)
     },
   })
@@ -865,7 +882,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                   return (
                     <React.Fragment key={paneId}>
                       <div
-                        className={`tp-ws-slot ${isCollapsed ? 'is-collapsed' : 'is-open'} ${isSplitRow ? 'is-split' : ''} ${dragPane === paneId ? 'is-dragging' : ''} ${dropClass}`}
+                        className={`tp-ws-slot ${isCollapsed ? 'is-collapsed' : 'is-open'} ${isSplitRow ? 'is-split' : ''} ${activeDragPane === paneId ? 'is-dragging' : ''} ${dropClass}`}
                         style={slotStyle}
                         {...makePaneDropProps(paneId)}
                       >
@@ -908,6 +925,15 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                         )}
                         {paneId === 'visual' && renderVisualPane()}
                         {paneId === 'data' && renderDataPane()}
+                        {paneId === 'agent' && renderAgentPane && (
+                          <section className={`tp-ws-pane tp-ws-pane-agent ${isCollapsed ? 'is-collapsed' : ''}`} aria-label="Agent Chat">
+                            {renderAgentPane({
+                              collapsed: isCollapsed,
+                              onToggleCollapse: () => onToggleCollapse('agent'),
+                              draggableHeaderProps: makeHeaderDragProps('agent'),
+                            })}
+                          </section>
+                        )}
                       </div>
                       {nextOpenCol && (
                         <PaneVerticalResizer

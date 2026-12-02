@@ -930,14 +930,22 @@ function buildLineageGraph(params: {
         s.datasetId?.toLowerCase() === src.toLowerCase()
         || (s.file && normalizeTableRef(s.file) === normalizeTableRef(src)),
       )
-      const { title, subtitle } = shortTableName(src)
+      const selfFilePath = !upstream && step && src.toLowerCase() === step.datasetId?.toLowerCase()
+        ? (step.source?.file ?? step.file)
+        : undefined
+      const effectiveRef = selfFilePath ?? src
+      const { title, subtitle } = shortTableName(effectiveRef)
       const cols = collectSourceColumns(src, ctes, mainRefs)
-      const fallbackCols = cols.length > 0 ? cols : (upstream?.columns ?? []).slice(0, 10).map(name => ({ name }))
-      const isFile = /\.(?:csv|tsv|json|jsonl|parquet|xlsx|xls)$/i.test(src) || src.includes('/')
-      const upstreamSql = upstream ? stepSqlText(upstream) : ''
+      const fallbackCols = cols.length > 0
+        ? cols
+        : ((upstream ?? (selfFilePath ? step : undefined))?.columns ?? []).slice(0, 10).map(name => ({ name }))
+      const isFile = Boolean(selfFilePath) || /\.(?:csv|tsv|json|jsonl|parquet|xlsx|xls)$/i.test(effectiveRef) || effectiveRef.includes('/')
+      const upstreamFile = upstream?.source?.file ?? upstream?.file ?? selfFilePath
+      const upstreamSql = (upstream ? stepSqlText(upstream) : '') || (upstreamFile ? buildDuckDbFileReadSql(upstreamFile) : isFile ? buildDuckDbFileReadSql(effectiveRef) : '')
+      const upstreamDialect = upstream ? (dialectLabelForStep(upstream) ?? (upstreamFile ? 'DuckDB SQL' : undefined)) : isFile ? 'DuckDB SQL' : undefined
       const upstreamBadge = upstream
-        ? (TOOL_BADGES[upstream.sqlTool ?? upstream.tool] ?? 'UPSTREAM')
-        : isFile ? 'FILE' : 'TABLE'
+        ? (TOOL_BADGES[upstream.sqlTool ?? upstream.tool] ?? (upstreamFile ? 'FILE → DUCKDB' : 'UPSTREAM'))
+        : selfFilePath ? 'FILE → DUCKDB' : isFile ? 'FILE' : 'TABLE'
       seenNodeIds.add(id)
       nodes.push({
         id,
@@ -946,18 +954,18 @@ function buildLineageGraph(params: {
         badge: upstreamBadge,
         title: upstream?.datasetName ?? title,
         subtitle: upstream && !subtitle ? (upstream.file ? shortTableName(upstream.file).subtitle : undefined) : subtitle,
-        fullName: src,
+        fullName: effectiveRef,
         columns: fallbackCols,
         meta: [
           ...(upstream?.rows !== undefined ? [`${upstream.rows.toLocaleString('en-US')} rows`] : []),
           ...(upstream?.fingerprint ? [`#${upstream.fingerprint.hash.slice(0, 8)}`] : []),
         ],
-        ...(upstreamSql ? { sql: upstreamSql, fullSql: upstreamSql, dialect: dialectLabelForStep(upstream) } : {}),
+        ...(upstreamSql ? { sql: upstreamSql, fullSql: upstreamSql, dialect: upstreamDialect } : {}),
         stepId: upstream?.id,
       })
       nodeIdByRef.set(src.toLowerCase(), id)
 
-      if (upstream && upstreamSql) {
+      if (upstream && stepSqlText(upstream)) {
         addUpstreamSources({
           upstream,
           upstreamNodeId: id,
@@ -977,6 +985,7 @@ function buildLineageGraph(params: {
     const { title, subtitle } = filePath ? shortTableName(filePath) : { title: step?.tool === 'load_data' ? 'Inline agent data' : datasetName, subtitle: undefined }
     const whereCols = (step?.where ?? []).map(w => ({ name: w.field, role: 'FILTER' }))
     const fallbackCols = whereCols.length > 0 ? whereCols : (step?.columns ?? []).slice(0, 10).map(name => ({ name }))
+    const sourceSql = sql.trim() || (filePath ? buildDuckDbFileReadSql(filePath) : '')
     seenNodeIds.add(id)
     nodes.push({
       id,
@@ -991,7 +1000,7 @@ function buildLineageGraph(params: {
         ...(step?.source ? [formatBytes(step.source.bytes)] : []),
         ...(step?.where?.length ? [`${step.where.length} pre-filter${step.where.length === 1 ? '' : 's'}`] : []),
       ],
-      ...(sql.trim() ? { sql: sql.trim(), fullSql: sql.trim(), dialect: stepDialect } : {}),
+      ...(sourceSql ? { sql: sourceSql, fullSql: sourceSql, dialect: stepDialect ?? 'DuckDB SQL' } : {}),
     })
     nodeIdByRef.set('primary', id)
   }
@@ -1087,6 +1096,8 @@ function buildLineageGraph(params: {
   // Visual (Chart / Pivot / Grid) node
   const visId = 'vis:output'
   const visual = buildVisualColumns(viewMode, chartConfig, pivotConfig, filterFields)
+  const visSourceAlias = step?.datasetId || datasetName.replace(/\W+/g, '_') || 'result_rows'
+  const visRollup = buildVisualRollupSql(visSourceAlias, { viewMode, chartConfig, pivotConfig })
   nodes.push({
     id: visId,
     kind: 'visual',
@@ -1095,6 +1106,7 @@ function buildLineageGraph(params: {
     title: visual.title,
     columns: visual.columns,
     meta: visual.meta,
+    ...(visRollup ? { sql: visRollup.sql, fullSql: visRollup.sql, dialect: 'DuckDB SQL' } : {}),
   })
   edges.push({ from: dfId, to: visId })
 
@@ -1293,12 +1305,30 @@ export function buildStepLineage(
   return { nodes, graph, oneLine, upstreamSteps, sqlInfo }
 }
 
+export interface WorkupVisualContext {
+  viewMode?: DataGridViewMode
+  chartConfig?: Partial<ChartConfig>
+  pivotConfig?: Partial<PivotConfig>
+}
+
+export interface WorkupStage {
+  id: string
+  label: string
+  badge: string
+  dialect?: string
+  summary?: string
+  sql: string
+  stepId?: string
+}
+
 export interface FullWorkupSql {
-  /** Complete end-to-end CTE chaining upstream warehouse/SQL steps into the final chart cut. */
+  /** Complete end-to-end CTE chaining upstream warehouse/file/SQL steps into the final chart cut. */
   fullSql: string
   /** This step's own SQL (editable & runnable locally in DuckDB). */
   stepSql: string
-  /** True when `fullSql` was composed across multiple upstream steps. */
+  /** Ordered progression of stages (Source -> Upstream CTEs -> DuckDB Transform -> Visual Rollup) powering the connected Lineage+SQL view. */
+  stages: WorkupStage[]
+  /** True when `fullSql` was composed across multiple stages (upstream steps, file source, or visual rollup). */
   isComposed: boolean
   /** True when the step came from `load_file` with no upstream warehouse SQL attached. */
   isLocalFileOnly: boolean
@@ -1306,7 +1336,7 @@ export interface FullWorkupSql {
   isInlineDataOnly: boolean
   /** Basename of the local file when `isLocalFileOnly` is true. */
   localFileName?: string
-  /** Human-readable SQL dialect label (e.g. `Snowflake SQL`, `BigQuery SQL`, `Workup SQL`). */
+  /** Human-readable SQL dialect label (e.g. `Snowflake SQL`, `BigQuery SQL`, `DuckDB SQL`). */
   dialectLabel?: string
   /** SQLFluff dialect id (e.g. `snowflake`, `bigquery`, `duckdb`). */
   dialectId: string
@@ -1330,7 +1360,7 @@ function detectDialect(sql: string, tool?: string): { id: string, label?: string
     return { id: 'bigquery', label: 'BigQuery SQL' }
   if (/\b(?:FROM|JOIN)\s+[A-Z_][\w$]*\.[A-Z_][\w$]*\.[A-Z_][\w$]*/i.test(sql))
     return { id: 'snowflake', label: 'Warehouse SQL' }
-  return { id: 'duckdb', label: tool === 'load_file' || tool === 'load_data' ? 'Workup SQL' : undefined }
+  return { id: 'duckdb', label: tool === 'load_file' || tool === 'load_data' ? 'DuckDB SQL' : undefined }
 }
 
 function stripTrailingSemicolon(sql: string): string {
@@ -1341,10 +1371,125 @@ function safeCteIdentifier(name: string): string {
   return /^[a-z_]\w*$/i.test(name) ? name : `"${name.replace(/"/g, '""')}"`
 }
 
+function sqlStringLiteral(value: string): string {
+  return `'${value.replace(/'/g, '\'\'')}'`
+}
+
+/** Build the real DuckDB reader SELECT for a local file path so SQL shows the true DuckDB ingestion step. */
+export function buildDuckDbFileReadSql(filePath: string): string {
+  const lit = sqlStringLiteral(filePath)
+  const lower = filePath.toLowerCase()
+  if (lower.endsWith('.parquet') || lower.endsWith('.pq'))
+    return `SELECT *\nFROM read_parquet(${lit})`
+  if (lower.endsWith('.json') || lower.endsWith('.jsonl') || lower.endsWith('.ndjson'))
+    return `SELECT *\nFROM read_json_auto(${lit})`
+  if (lower.endsWith('.csv') || lower.endsWith('.tsv'))
+    return `SELECT *\nFROM read_csv_auto(${lit})`
+  return `SELECT *\nFROM ${lit}`
+}
+
+function duckDbAggSql(aggregation: string | undefined, field: string): string {
+  const col = safeCteIdentifier(field)
+  switch (aggregation ?? 'sum') {
+    case 'avg':
+      return `AVG(${col})`
+    case 'count':
+      return `COUNT(${col})`
+    case 'countDistinct':
+      return `COUNT(DISTINCT ${col})`
+    case 'min':
+      return `MIN(${col})`
+    case 'max':
+      return `MAX(${col})`
+    case 'median':
+      return `MEDIAN(${col})`
+    case 'stdDev':
+      return `STDDEV_SAMP(${col})`
+    default:
+      return `SUM(${col})`
+  }
+}
+
+/** Synthesize the equivalent DuckDB SQL aggregation step for the active Chart or Pivot view. */
+function buildVisualRollupSql(
+  sourceAlias: string,
+  visual: WorkupVisualContext | undefined,
+): { sql: string, label: string, badge: string, summary: string } | null {
+  if (!visual)
+    return null
+  const fromRef = safeCteIdentifier(sourceAlias)
+
+  if (visual.viewMode === 'pivot' && visual.pivotConfig?.valueFields?.length) {
+    const dims = [...(visual.pivotConfig.rowFields ?? []), ...(visual.pivotConfig.columnFields ?? [])]
+      .filter((f, idx, arr) => Boolean(f) && arr.indexOf(f) === idx)
+    const vals = visual.pivotConfig.valueFields
+    const selectParts = [
+      ...dims.map(d => safeCteIdentifier(d)),
+      ...vals.map((v) => {
+        const alias = safeCteIdentifier(vals.length === 1 ? v.field : `${v.field}_${v.aggregation}`)
+        return `${duckDbAggSql(v.aggregation, v.field)} AS ${alias}`
+      }),
+    ]
+    const groupClause = dims.length > 0 ? `\nGROUP BY ${dims.map(safeCteIdentifier).join(', ')}` : ''
+    const orderClause = dims.length > 0 ? `\nORDER BY ${dims.map(safeCteIdentifier).join(', ')}` : ''
+    const summary = `${vals.map(v => `${v.aggregation}(${v.field})`).join(', ')}${dims.length ? ` by ${dims.join(', ')}` : ''}`
+    return {
+      label: 'Pivot Rollup',
+      badge: 'PIVOT',
+      summary,
+      sql: `SELECT\n  ${selectParts.join(',\n  ')}\nFROM ${fromRef}${groupClause}${orderClause}`,
+    }
+  }
+
+  const chart = visual.chartConfig
+  if (visual.viewMode === 'chart' && chart?.yAxis?.field) {
+    const xField = chart.xAxis?.field
+    const seriesField = chart.seriesField?.field
+    const facetField = chart.facetField?.field
+    const dims = [xField, seriesField, facetField].filter((f, idx, arr): f is string => Boolean(f) && arr.indexOf(f) === idx)
+    const yField = chart.yAxis.field
+    const agg = chart.yAxis.aggregation ?? 'sum'
+    const yAlias = safeCteIdentifier(yField)
+    const isScatter = chart.type === 'scatter' || chart.type === 'bubble'
+    if (isScatter) {
+      const cols = [...dims, yField, chart.sizeField?.field].filter((f, idx, arr): f is string => Boolean(f) && arr.indexOf(f) === idx)
+      return {
+        label: `${(chart.type ?? 'scatter').toUpperCase()} Plot`,
+        badge: 'CHART',
+        summary: cols.join(', '),
+        sql: `SELECT\n  ${cols.map(safeCteIdentifier).join(',\n  ')}\nFROM ${fromRef}`,
+      }
+    }
+    const selectParts = [
+      ...dims.map(d => safeCteIdentifier(d)),
+      `${duckDbAggSql(agg, yField)} AS ${yAlias}`,
+    ]
+    const groupClause = dims.length > 0 ? `\nGROUP BY ${dims.map(safeCteIdentifier).join(', ')}` : ''
+    const sortOrder = chart.options?.sortOrder
+    const orderClause = sortOrder === 'value-asc'
+      ? `\nORDER BY ${yAlias} ASC`
+      : sortOrder === 'label-asc' && dims[0]
+        ? `\nORDER BY ${safeCteIdentifier(dims[0])} ASC`
+        : sortOrder === 'data'
+          ? ''
+          : `\nORDER BY ${yAlias} DESC`
+    const summary = `${chart.type ?? 'bar'} · ${agg}(${yField})${dims.length ? ` by ${dims.join(', ')}` : ''}`
+    return {
+      label: 'Chart Rollup',
+      badge: `${(chart.type ?? 'bar').toUpperCase()} CHART`,
+      summary,
+      sql: `SELECT\n  ${selectParts.join(',\n  ')}\nFROM ${fromRef}${groupClause}${orderClause}`,
+    }
+  }
+
+  return null
+}
+
 interface ComposedCteBlock {
   name: string
   sql: string
   comment?: string
+  stage?: WorkupStage
 }
 
 function collectUpstreamCtes(
@@ -1367,11 +1512,38 @@ function collectUpstreamCtes(
   const upstreams = findUpstreamSteps(step, allSteps, info.sources)
 
   for (const upstream of upstreams) {
-    // Only inline steps that carry real SQL (skip bare `load_file` without provenance SQL).
     const upSql = upstream.sql?.trim()
-    if (!upSql)
-      continue
+    const upFile = upstream.source?.file ?? upstream.file
     const upTool = upstream.sqlTool ?? upstream.tool
+    const aliasName = upstream.datasetId || upstream.datasetName?.replace(/\W+/g, '_') || `step_${cteBlocks.length + 1}`
+    const aliasKey = aliasName.toLowerCase()
+
+    if (!upSql) {
+      // Include file-backed upstream steps via DuckDB read_csv_auto / read_parquet / read_json_auto
+      // so the workup SQL always shows the full progression from source file into DuckDB.
+      if (upFile && !seenCteNames.has(aliasKey)) {
+        seenCteNames.add(aliasKey)
+        const fileSql = buildDuckDbFileReadSql(upFile)
+        const stepLabel = upstream.datasetName ?? aliasName
+        const baseFile = upFile.replace(/^.*[/\\]/, '')
+        cteBlocks.push({
+          name: aliasName,
+          sql: fileSql,
+          comment: `-- DuckDB source · ${stepLabel} · file: ${upFile}`,
+          stage: {
+            id: `stage-src-${upstream.id}`,
+            label: baseFile,
+            badge: 'FILE → DUCKDB',
+            dialect: 'DuckDB SQL',
+            summary: typeof upstream.rows === 'number' ? `${upstream.rows.toLocaleString('en-US')} rows` : undefined,
+            sql: fileSql,
+            stepId: upstream.id,
+          },
+        })
+      }
+      continue
+    }
+
     if (upTool)
       foundTools.push(upTool)
 
@@ -1389,15 +1561,22 @@ function collectUpstreamCtes(
       const key = cte.name.toLowerCase()
       if (!seenCteNames.has(key)) {
         seenCteNames.add(key)
+        const cteSql = stripTrailingSemicolon(cte.sql)
         cteBlocks.push({
           name: cte.name,
-          sql: stripTrailingSemicolon(cte.sql),
+          sql: cteSql,
           ...(idx === 0 ? { comment: stepComment } : {}),
+          stage: {
+            id: `stage-cte-${upstream.id}-${cte.name}`,
+            label: cte.name,
+            badge: idx === 0 && upTool && TOOL_BADGES[upTool] ? TOOL_BADGES[upTool] : 'CTE',
+            dialect: stepDialect,
+            sql: cteSql,
+            stepId: upstream.id,
+          },
         })
       }
     })
-    const aliasName = upstream.datasetId || upstream.datasetName?.replace(/\W+/g, '_') || `step_${cteBlocks.length + 1}`
-    const aliasKey = aliasName.toLowerCase()
     const body = stripTrailingSemicolon(mainSql || upSql)
     if (body && !seenCteNames.has(aliasKey)) {
       seenCteNames.add(aliasKey)
@@ -1405,6 +1584,15 @@ function collectUpstreamCtes(
         name: aliasName,
         sql: body,
         ...(ctes.length === 0 ? { comment: stepComment } : {}),
+        stage: {
+          id: `stage-step-${upstream.id}`,
+          label: stepLabel,
+          badge: upTool && TOOL_BADGES[upTool] ? TOOL_BADGES[upTool] : 'DUCKDB',
+          dialect: stepDialect,
+          summary: typeof upstream.rows === 'number' ? `${upstream.rows.toLocaleString('en-US')} rows` : undefined,
+          sql: stripTrailingSemicolon(upSql),
+          stepId: upstream.id,
+        },
       })
     }
   }
@@ -1413,13 +1601,14 @@ function collectUpstreamCtes(
 /**
  * Resolves the full raw-data workup CTE for a Studio step:
  * - Inherits originating SQL onto `configure_chart` / `configure_pivot` steps
- * - Composes multi-step chains (e.g. Snowflake raw pull -> DuckDB aggregation -> Chart) into one
- *   readable end-to-end `WITH ... AS (...) SELECT ...` CTE annotated with each step & FQDN source
+ * - Composes multi-step chains (e.g. Snowflake raw pull -> DuckDB aggregation, or local CSV/Parquet -> DuckDB -> Chart/Pivot)
+ *   into one readable end-to-end `WITH ... AS (...) SELECT ...` workup with stage-by-stage provenance
  * - Flags plain `load_file` / `load_data` steps that have no upstream warehouse SQL attached.
  */
 export function composeFullWorkupSql(
   step: LineageStep | undefined,
   allSteps: LineageStep[],
+  visual?: WorkupVisualContext,
 ): FullWorkupSql {
   const origin = resolveOriginStep(step, allSteps)
   const rawStepSql = stepSqlText(origin)
@@ -1429,14 +1618,76 @@ export function composeFullWorkupSql(
   const filePath = origin?.source?.file ?? origin?.file
   const localFileName = filePath ? filePath.replace(/^.*[/\\]/, '') : undefined
 
-  if (!origin || !rawStepSql) {
+  const effectiveVisual: WorkupVisualContext | undefined = visual ?? (step
+    ? { viewMode: step.viewMode, chartConfig: step.chartConfig, pivotConfig: step.pivotConfig }
+    : undefined)
+
+  if (!origin || (!rawStepSql && !filePath)) {
     return {
       fullSql: rawStepSql,
       stepSql: rawStepSql,
+      stages: [],
       isComposed: false,
       isLocalFileOnly,
       isInlineDataOnly,
       localFileName,
+      dialectId: 'duckdb',
+    }
+  }
+
+  // Local file or inline snapshot with no upstream SQL: synthesize the real DuckDB source -> visual rollup progression.
+  if (!hasRealSql && (isLocalFileOnly || isInlineDataOnly)) {
+    const aliasName = origin.datasetId || origin.datasetName?.replace(/\W+/g, '_') || 'source_data'
+    const sourceSql = filePath ? buildDuckDbFileReadSql(filePath) : (rawStepSql || `SELECT *\nFROM ${safeCteIdentifier(aliasName)}`)
+    const sourceLabel = localFileName ?? origin.datasetName ?? aliasName
+    const sourceComment = filePath
+      ? `-- 1. Source · DuckDB ingestion from ${filePath}`
+      : `-- 1. Source · In-memory rows loaded into DuckDB (${origin.datasetName ?? aliasName})`
+    const rollup = buildVisualRollupSql(aliasName, effectiveVisual)
+    const stages: WorkupStage[] = [
+      {
+        id: `stage-src-${origin.id}`,
+        label: sourceLabel,
+        badge: filePath ? 'FILE → DUCKDB' : 'DUCKDB VIEW',
+        dialect: 'DuckDB SQL',
+        summary: typeof origin.rows === 'number' ? `${origin.rows.toLocaleString('en-US')} rows` : undefined,
+        sql: sourceSql,
+        stepId: origin.id,
+      },
+    ]
+
+    if (rollup) {
+      stages.push({
+        id: `stage-visual-${step?.id ?? origin.id}`,
+        label: rollup.label,
+        badge: rollup.badge,
+        dialect: 'DuckDB SQL',
+        summary: rollup.summary,
+        sql: rollup.sql,
+      })
+      const fullSql = `${sourceComment}\nWITH ${safeCteIdentifier(aliasName)} AS (\n${sourceSql.split('\n').map(l => `  ${l}`).join('\n')}\n)\n-- 2. ${rollup.label} · ${rollup.summary}\n${rollup.sql}`
+      return {
+        fullSql,
+        stepSql: sourceSql,
+        stages,
+        isComposed: true,
+        isLocalFileOnly,
+        isInlineDataOnly,
+        localFileName,
+        dialectLabel: 'DuckDB SQL',
+        dialectId: 'duckdb',
+      }
+    }
+
+    return {
+      fullSql: `${sourceComment}\n${sourceSql}`,
+      stepSql: sourceSql,
+      stages,
+      isComposed: false,
+      isLocalFileOnly,
+      isInlineDataOnly,
+      localFileName,
+      dialectLabel: 'DuckDB SQL',
       dialectId: 'duckdb',
     }
   }
@@ -1448,12 +1699,49 @@ export function composeFullWorkupSql(
 
   const originTool = origin.sqlTool ?? origin.tool
   const warehouseTool = [originTool, ...foundTools].find(t => t && DIALECT_ID_BY_TOOL[t])
+  const { ctes: ownCtes, mainSql: ownMain } = splitCtesAndMain(stripSqlComments(rawStepSql))
+  const originDialect = dialectLabelForStep(origin) ?? detectDialect(rawStepSql, warehouseTool ?? originTool).label ?? 'DuckDB SQL'
+
+  const originVisualRollup = buildVisualRollupSql(
+    origin.datasetId || origin.datasetName?.replace(/\W+/g, '_') || 'query_result',
+    effectiveVisual,
+  )
 
   if (cteBlocks.length === 0) {
     const dialect = detectDialect(rawStepSql, warehouseTool ?? originTool)
+    const stages: WorkupStage[] = [
+      ...ownCtes.map(cte => ({
+        id: `stage-cte-${origin.id}-${cte.name}`,
+        label: cte.name,
+        badge: 'CTE',
+        dialect: dialect.label ?? originDialect,
+        sql: stripTrailingSemicolon(cte.sql),
+        stepId: origin.id,
+      })),
+      {
+        id: `stage-final-${origin.id}`,
+        label: origin.datasetName ?? origin.datasetId ?? 'Output Query',
+        badge: originTool && TOOL_BADGES[originTool] ? TOOL_BADGES[originTool] : 'DUCKDB',
+        dialect: dialect.label ?? originDialect,
+        summary: typeof origin.rows === 'number' ? `${origin.rows.toLocaleString('en-US')} rows` : undefined,
+        sql: stripTrailingSemicolon(ownMain || rawStepSql),
+        stepId: origin.id,
+      },
+      ...(originVisualRollup
+        ? [{
+            id: `stage-visual-${step?.id ?? origin.id}`,
+            label: originVisualRollup.label,
+            badge: originVisualRollup.badge,
+            dialect: 'DuckDB SQL',
+            summary: originVisualRollup.summary,
+            sql: originVisualRollup.sql,
+          }]
+        : []),
+    ]
     return {
       fullSql: rawStepSql,
       stepSql: rawStepSql,
+      stages,
       isComposed: false,
       isLocalFileOnly,
       isInlineDataOnly,
@@ -1463,12 +1751,23 @@ export function composeFullWorkupSql(
     }
   }
 
-  const { ctes: ownCtes, mainSql: ownMain } = splitCtesAndMain(stripSqlComments(rawStepSql))
   for (const cte of ownCtes) {
     const key = cte.name.toLowerCase()
     if (!seenCteNames.has(key)) {
       seenCteNames.add(key)
-      cteBlocks.push({ name: cte.name, sql: stripTrailingSemicolon(cte.sql) })
+      const cteSql = stripTrailingSemicolon(cte.sql)
+      cteBlocks.push({
+        name: cte.name,
+        sql: cteSql,
+        stage: {
+          id: `stage-cte-${origin.id}-${cte.name}`,
+          label: cte.name,
+          badge: 'CTE',
+          dialect: originDialect,
+          sql: cteSql,
+          stepId: origin.id,
+        },
+      })
     }
   }
   const finalSelect = stripTrailingSemicolon(ownMain || rawStepSql)
@@ -1483,12 +1782,37 @@ export function composeFullWorkupSql(
   const fullSql = `${withList}\n${finalComment}\n${finalSelect}`
   const dialect = detectDialect(fullSql, warehouseTool ?? originTool)
 
+  const stages: WorkupStage[] = [
+    ...cteBlocks.map(b => b.stage).filter((s): s is WorkupStage => Boolean(s)),
+    {
+      id: `stage-final-${origin.id}`,
+      label: origin.datasetName ?? origin.datasetId ?? 'Final View',
+      badge: originTool && TOOL_BADGES[originTool] ? TOOL_BADGES[originTool] : 'DUCKDB',
+      dialect: originDialect,
+      summary: typeof origin.rows === 'number' ? `${origin.rows.toLocaleString('en-US')} rows` : undefined,
+      sql: finalSelect,
+      stepId: origin.id,
+    },
+    ...(originVisualRollup
+      ? [{
+          id: `stage-visual-${step?.id ?? origin.id}`,
+          label: originVisualRollup.label,
+          badge: originVisualRollup.badge,
+          dialect: 'DuckDB SQL',
+          summary: originVisualRollup.summary,
+          sql: originVisualRollup.sql,
+        }]
+      : []),
+  ]
+
   return {
     fullSql,
     stepSql: rawStepSql,
+    stages,
     isComposed: true,
     isLocalFileOnly: false,
     isInlineDataOnly: false,
+    localFileName,
     dialectLabel: dialect.label,
     dialectId: dialect.id,
   }

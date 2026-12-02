@@ -1,5 +1,5 @@
 import type { ChartConfig, PivotConfig } from '@smallwebco/tinypivot-core'
-import type { LineageStep } from '../src/lineage'
+import type { LineageGraphNode, LineageStep, WorkupStage } from '../src/lineage'
 import type { SqlConnectorInfo, StepRevision, TransformStep } from '../src/studio-protocol'
 import { SQLDialect, sql as sqlLanguage } from '@codemirror/lang-sql'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
@@ -189,8 +189,15 @@ const SQLFLUFF_DIALECT_BY_TOOL: Record<string, string> = {
 
 const editorTheme = EditorView.theme({
   '&': { height: '100%', backgroundColor: 'var(--color-background-primary, #0b101b)', color: 'var(--color-text-primary, #e2e8f0)' },
-  '.cm-scroller': { overflow: 'auto' },
-  '.cm-content': { fontFamily: 'var(--tp-mono)', caretColor: 'var(--tp-accent)' },
+  '.cm-scroller': { overflowY: 'auto', overflowX: 'hidden' },
+  '.cm-content': {
+    fontFamily: 'var(--tp-mono)',
+    caretColor: 'var(--tp-accent)',
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'anywhere',
+    wordBreak: 'break-word',
+  },
+  '.cm-line': { overflowWrap: 'anywhere', wordBreak: 'break-word' },
   '.cm-gutters': { backgroundColor: 'var(--color-background-secondary, #111827)', color: 'var(--color-text-tertiary, #64748b)', border: 'none' },
   '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--tp-accent-soft)' },
   '&.cm-focused': { outline: 'none' },
@@ -536,6 +543,15 @@ export function SqlPane({
 }: SqlPaneProps) {
   const [codeTab, setCodeTab] = useState<'sql' | 'fyi'>('sql')
   const [sqlScope, setSqlScope] = useState<'full' | 'step'>('full')
+  const [connectedGraphOpen, setConnectedGraphOpen] = useState(false)
+  const [inspectedStage, setInspectedStage] = useState<{
+    id: string
+    label: string
+    badge: string
+    dialect?: string
+    stepId?: string
+    graphNodeId?: string
+  } | null>(null)
   const [name, setName] = useState('')
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -550,15 +566,34 @@ export function SqlPane({
   const headerRef = useRef<HTMLElement | null>(null)
   const isOverride = syncKey.startsWith('override:')
   const workup = useMemo(
-    () => (isOverride ? null : composeFullWorkupSql(activeStep, allSteps)),
-    [activeStep, allSteps, isOverride],
+    () => (isOverride
+      ? null
+      : composeFullWorkupSql(activeStep, allSteps, { viewMode: visualMode, chartConfig, pivotConfig })),
+    [activeStep, allSteps, chartConfig, isOverride, pivotConfig, visualMode],
   )
-  const showingComposedFullCte = Boolean(workup?.isComposed && sqlScope === 'full')
+  const connectedLineage = useMemo(
+    () => (connectedGraphOpen && !collapsed && codeTab === 'sql'
+      ? buildStepLineage(activeStep, allSteps, {
+          datasetName,
+          rowCount,
+          columnCount,
+          viewMode: visualMode,
+          chartConfig,
+          pivotConfig,
+          filterFields,
+        })
+      : null),
+    [activeStep, allSteps, chartConfig, codeTab, collapsed, columnCount, connectedGraphOpen, datasetName, filterFields, pivotConfig, rowCount, visualMode],
+  )
+  const hasFullWorkup = Boolean(workup?.fullSql && (workup.isComposed || workup.isLocalFileOnly || workup.isInlineDataOnly))
+  const showingComposedFullCte = Boolean(hasFullWorkup && sqlScope === 'full')
   const effectiveSyncKey = showingComposedFullCte ? `${syncKey}:full` : `${syncKey}:step`
   const resolvedSql = showingComposedFullCte && workup?.fullSql
     ? formatSql(workup.fullSql)
-    : (sql || starterSql(tables, datasetId))
-  const effectiveFluffed = !showingComposedFullCte && sqlFormattedByFluff
+    : (workup?.isLocalFileOnly && workup.stepSql
+        ? formatSql(workup.stepSql)
+        : (sql || starterSql(tables, datasetId)))
+  const effectiveFluffed = !showingComposedFullCte && !workup?.isLocalFileOnly && sqlFormattedByFluff
   const [draftSql, setDraftSql] = useState(() => resolvedSql)
 
   const sqlHostRef = useRef<HTMLDivElement | null>(null)
@@ -588,13 +623,14 @@ export function SqlPane({
     // Stay on DuckDB only when SQL explicitly reads a local file or a local loaded table.
     const localIds = new Set(tables.map(t => t.id.toLowerCase()))
     const targetsLocalFile = /['"][^'"]+\.(?:csv|tsv|parquet|json|jsonl|ndjson|xlsx|xls)['"]/i.test(resolvedSql)
+      || /\bread_(?:csv|parquet|json)(?:_auto)?\s*\(/i.test(resolvedSql)
     const fromTableMatch = /\b(?:FROM|JOIN)\s+["`]?([A-Z_][\w$]*)["`]?(?!\s*\.)/i.exec(resolvedSql)
     const targetsLocalView = Boolean(fromTableMatch && localIds.has(fromTableMatch[1].toLowerCase()))
-    if (targetsLocalFile || (targetsLocalView && !workup?.isComposed))
+    if (targetsLocalFile || workup?.isLocalFileOnly || workup?.isInlineDataOnly || (targetsLocalView && !workup?.isComposed))
       return 'duckdb'
     // Otherwise ALWAYS default to the active live warehouse connection.
     return remoteConnectors[0].id
-  }, [activeSqlTool, connectors, remoteConnectors, resolvedSql, tables, workup?.dialectId, workup?.isComposed])
+  }, [activeSqlTool, connectors, remoteConnectors, resolvedSql, tables, workup?.dialectId, workup?.isComposed, workup?.isInlineDataOnly, workup?.isLocalFileOnly])
 
   const [connectorOverride, setConnectorOverride] = useState<string | null>(null)
   useEffect(() => {
@@ -653,8 +689,10 @@ export function SqlPane({
     if (effectiveFluffed)
       autoFormattedInputRef.current = resolvedSql
     setError(null)
-    if (syncKeyChanged)
+    if (syncKeyChanged) {
       setRevisionsOpen(false)
+      setInspectedStage(null)
+    }
     const sv = sqlViewRef.current
     if (sv && sv.state.doc.toString() !== resolvedSql) {
       syncingEditorRef.current = true
@@ -702,6 +740,7 @@ export function SqlPane({
       parent: sqlHostRef.current,
       extensions: [
         basicSetup,
+        EditorView.lineWrapping,
         sqlCompartment.current.of(buildSqlExtension(tables)),
         fontSizeCompartment.current.of(buildFontSizeTheme(sqlFontSize)),
         Prec.high(sqlHighlight),
@@ -775,14 +814,9 @@ export function SqlPane({
   }, [activeConnectorId, draftSql, fromStepId, name, notify, running, sessionId])
   runSqlRef.current = () => void runSql(fromStepId ? 'update' : 'new')
 
-  const openLineageSql = useCallback((stepSql?: string, dialect?: string) => {
-    setCodeTab('sql')
-    if (collapsed)
-      onExpand()
-    if (!stepSql?.trim())
-      return
+  const applySqlToEditor = useCallback((stepSql: string, dialect?: string, markDirty = true) => {
     const immediate = formatSql(stepSql)
-    isDirtyRef.current = true
+    isDirtyRef.current = markDirty
     setDraftSql(immediate)
     const view = sqlViewRef.current
     if (view) {
@@ -801,7 +835,75 @@ export function SqlPane({
         syncingEditorRef.current = false
       }
     })
-  }, [collapsed, onExpand, sqlfluffDialect])
+  }, [sqlfluffDialect])
+
+  const openLineageSql = useCallback((stepSql?: string, dialect?: string) => {
+    setCodeTab('sql')
+    if (collapsed)
+      onExpand()
+    if (!stepSql?.trim())
+      return
+    applySqlToEditor(stepSql, dialect, true)
+  }, [applySqlToEditor, collapsed, onExpand])
+
+  const resetToFullWorkup = useCallback(() => {
+    setInspectedStage(null)
+    if (hasFullWorkup)
+      setSqlScope('full')
+    const target = workup?.fullSql || resolvedSql
+    if (target?.trim())
+      applySqlToEditor(target, workup?.dialectId ?? sqlfluffDialect, false)
+  }, [applySqlToEditor, hasFullWorkup, resolvedSql, sqlfluffDialect, workup?.dialectId, workup?.fullSql])
+
+  const dialectKeyFromLabel = (label?: string): string | undefined => {
+    if (!label)
+      return undefined
+    const lower = label.toLowerCase()
+    if (lower.includes('snowflake'))
+      return 'snowflake'
+    if (lower.includes('bigquery'))
+      return 'bigquery'
+    if (lower.includes('postgres'))
+      return 'postgres'
+    if (lower.includes('databricks'))
+      return 'databricks'
+    if (lower.includes('clickhouse'))
+      return 'clickhouse'
+    if (lower.includes('mysql'))
+      return 'mysql'
+    return 'duckdb'
+  }
+
+  const inspectWorkupStage = useCallback((stage: WorkupStage) => {
+    if (inspectedStage?.id === stage.id) {
+      resetToFullWorkup()
+      return
+    }
+    setInspectedStage({
+      id: stage.id,
+      label: stage.label,
+      badge: stage.badge,
+      dialect: stage.dialect,
+      stepId: stage.stepId,
+    })
+    applySqlToEditor(stage.sql, dialectKeyFromLabel(stage.dialect), true)
+  }, [applySqlToEditor, inspectedStage?.id, resetToFullWorkup])
+
+  const inspectGraphNode = useCallback((node: LineageGraphNode | null) => {
+    if (!node || !node.sql) {
+      resetToFullWorkup()
+      return
+    }
+    setInspectedStage({
+      id: `graph:${node.id}`,
+      label: node.title,
+      badge: node.badge,
+      dialect: node.dialect,
+      stepId: node.stepId,
+      graphNodeId: node.id,
+    })
+    applySqlToEditor(node.sql, dialectKeyFromLabel(node.dialect), true)
+  }, [applySqlToEditor, resetToFullWorkup])
 
   const handleDetectWarehouses = useCallback(async () => {
     setDetectingWarehouses(true)
@@ -862,7 +964,7 @@ export function SqlPane({
     const items: TransformStep[] = []
     if (activeStep?.transforms?.length)
       items.push(...activeStep.transforms)
-    if (workup?.isComposed && workup.stepSql) {
+    if (workup?.isComposed && workup.stepSql && !workup.isLocalFileOnly && !workup.isInlineDataOnly) {
       items.push({
         label: 'Local DuckDB step',
         language: 'sql',
@@ -997,17 +1099,17 @@ export function SqlPane({
                       <div className="tp-mcp-segmented" role="group" aria-label="SQL scope">
                         <button
                           type="button"
-                          className={`tp-mcp-seg-btn ${sqlScope === 'full' ? 'active' : ''}`}
-                          title="Complete end-to-end CTE from raw source tables to the chart cut"
-                          onClick={() => setSqlScope('full')}
+                          className={`tp-mcp-seg-btn ${sqlScope === 'full' && !inspectedStage ? 'active' : ''}`}
+                          title="Complete end-to-end workup SQL from raw sources through DuckDB"
+                          onClick={resetToFullWorkup}
                         >
                           Full CTE
                         </button>
                         <button
                           type="button"
-                          className={`tp-mcp-seg-btn ${sqlScope === 'step' ? 'active' : ''}`}
+                          className={`tp-mcp-seg-btn ${sqlScope === 'step' && !inspectedStage ? 'active' : ''}`}
                           title="Only this local DuckDB step (editable & runnable locally)"
-                          onClick={() => setSqlScope('step')}
+                          onClick={() => { setInspectedStage(null); setSqlScope('step') }}
                         >
                           Step SQL
                         </button>
@@ -1339,6 +1441,96 @@ export function SqlPane({
             </>
           )}
           <div className="tp-ws-sql-editor-col">
+            {workup && workup.stages.length > 0 && (
+              <div className="tp-sql-lineage-bar" aria-label="Connected SQL lineage progression">
+                <div className="tp-sql-lineage-chain">
+                  {workup.stages.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        className={`tp-sql-lineage-pill is-full ${!inspectedStage && sqlScope === 'full' ? 'is-active' : ''}`}
+                        title="Show complete end-to-end workup SQL from source through DuckDB"
+                        onClick={resetToFullWorkup}
+                      >
+                        <span className="tp-sql-lineage-badge">ALL</span>
+                        <span className="tp-sql-lineage-name">Full workup</span>
+                      </button>
+                      <span className="tp-sql-lineage-sep" aria-hidden="true">·</span>
+                    </>
+                  )}
+                  {workup.stages.map((stage, idx) => {
+                    const isActive = inspectedStage?.id === stage.id
+                    return (
+                      <React.Fragment key={stage.id}>
+                        {idx > 0 && <span className="tp-sql-lineage-arrow" aria-hidden="true">→</span>}
+                        <button
+                          type="button"
+                          className={`tp-sql-lineage-pill ${isActive ? 'is-active' : ''}`}
+                          title={`${stage.badge} · ${stage.label}${stage.summary ? ` (${stage.summary})` : ''}${stage.dialect ? ` · ${stage.dialect}` : ''} — click to inspect this stage's SQL`}
+                          onClick={() => inspectWorkupStage(stage)}
+                        >
+                          <span className="tp-sql-lineage-badge">{stage.badge}</span>
+                          <span className="tp-sql-lineage-name">{stage.label}</span>
+                        </button>
+                      </React.Fragment>
+                    )
+                  })}
+                </div>
+                <div className="tp-sql-lineage-controls">
+                  {activeStep?.fingerprint && (
+                    <span
+                      className="tp-lg-proof-pill"
+                      title={`Deterministic SHA-256 over all ${activeStep.fingerprint.rows.toLocaleString('en-US')} rows`}
+                    >
+                      {`✓ #${activeStep.fingerprint.hash.slice(0, 8)}`}
+                    </span>
+                  )}
+                  {inspectedStage && (
+                    <button
+                      type="button"
+                      className="tp-run-link"
+                      title="Return editor to the complete end-to-end SQL"
+                      onClick={resetToFullWorkup}
+                    >
+                      Full SQL
+                    </button>
+                  )}
+                  {inspectedStage?.stepId && inspectedStage.stepId !== activeStep?.id && onOpenStepById && (
+                    <button
+                      type="button"
+                      className="tp-run-link"
+                      title="Open this upstream step's rows and visual"
+                      onClick={() => onOpenStepById(inspectedStage.stepId!)}
+                    >
+                      Open step ↗
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`tp-mcp-btn tp-sql-lineage-graph-btn ${connectedGraphOpen ? 'active' : ''}`}
+                    aria-expanded={connectedGraphOpen}
+                    title="Toggle interactive lineage graph connected live to the SQL editor below"
+                    onClick={() => setConnectedGraphOpen(o => !o)}
+                  >
+                    {connectedGraphOpen ? 'Graph ▴' : 'Graph ▾'}
+                  </button>
+                </div>
+              </div>
+            )}
+            {connectedGraphOpen && connectedLineage && (
+              <div className="tp-sql-lineage-graph-split" aria-label="Connected lineage diagram">
+                <LineageGraph
+                  graph={connectedLineage.graph}
+                  sqlFontSize={sqlFontSize}
+                  compact={true}
+                  activeNodeId={inspectedStage?.graphNodeId ?? null}
+                  onInspectNode={inspectGraphNode}
+                  onJumpToStep={onOpenStepById}
+                  onOpenSql={openLineageSql}
+                  notify={notify}
+                />
+              </div>
+            )}
             {isLocalFileMode && (
               <div className="tp-sql-file-note" role="note">
                 <div className="tp-sql-file-note-copy">

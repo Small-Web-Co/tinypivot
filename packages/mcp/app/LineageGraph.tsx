@@ -15,6 +15,9 @@ import { formatSql } from './sqlFormat'
 interface LineageGraphProps {
   graph: LineageGraphData
   sqlFontSize?: number
+  activeNodeId?: string | null
+  compact?: boolean
+  onInspectNode?: (node: LineageGraphNode | null) => void
   onJumpToStep?: (stepId: string) => void
   onOpenSql?: (sql?: string, dialect?: string) => void
   notify?: (message: string) => void
@@ -120,12 +123,22 @@ function edgePath(from: PlacedNode, to: PlacedNode): { d: string, midX: number, 
   }
 }
 
-export function LineageGraph({ graph, sqlFontSize = 13, onJumpToStep, onOpenSql, notify }: LineageGraphProps) {
+export function LineageGraph({
+  graph,
+  sqlFontSize = 13,
+  activeNodeId,
+  compact = false,
+  onInspectNode,
+  onJumpToStep,
+  onOpenSql,
+  notify,
+}: LineageGraphProps) {
   const [selectedCol, setSelectedCol] = useState<string | null>(null)
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const [internalSelectedNodeId, setInternalSelectedNodeId] = useState<string | null>(null)
   const [fluffSqlByKey, setFluffSqlByKey] = useState<Record<string, string>>({})
   const inspectRef = useRef<HTMLDivElement | null>(null)
+  const selectedNodeId = activeNodeId !== undefined ? activeNodeId : internalSelectedNodeId
 
   useEffect(() => {
     if (selectedNodeId)
@@ -140,7 +153,7 @@ export function LineageGraph({ graph, sqlFontSize = 13, onJumpToStep, onOpenSql,
       return null
     const matched = new Set<string>()
     for (const node of graph.nodes) {
-      if (node.columns.some(c => c.name.toLowerCase() === activeColLower))
+      if (node.columns.some(c => typeof c.name === 'string' && c.name.toLowerCase() === activeColLower))
         matched.add(node.id)
     }
     return matched
@@ -200,7 +213,7 @@ export function LineageGraph({ graph, sqlFontSize = 13, onJumpToStep, onOpenSql,
   }
 
   return (
-    <div className="tp-lg-wrap">
+    <div className={`tp-lg-wrap ${compact ? 'is-compact' : ''}`}>
       {selectedCol && (
         <div className="tp-lg-filter-bar">
           <span>
@@ -271,7 +284,13 @@ export function LineageGraph({ graph, sqlFontSize = 13, onJumpToStep, onOpenSql,
                 onMouseLeave={() => setHoveredNodeId(prev => (prev === node.id ? null : prev))}
                 onClick={() => {
                   if (node.sql) {
-                    setSelectedNodeId(prev => (prev === node.id ? null : node.id))
+                    const nextId = selectedNodeId === node.id ? null : node.id
+                    if (onInspectNode) {
+                      onInspectNode(nextId ? node : null)
+                    }
+                    else {
+                      setInternalSelectedNodeId(nextId)
+                    }
                     return
                   }
                   if (node.stepId && onJumpToStep)
@@ -305,20 +324,21 @@ export function LineageGraph({ graph, sqlFontSize = 13, onJumpToStep, onOpenSql,
                 {node.columns.length > 0 && (
                   <div className="tp-lg-cols" aria-label={`Columns for ${node.title}`}>
                     {node.columns.map((col, idx) => {
-                      const isColActive = activeColLower === col.name.toLowerCase()
+                      const colName = typeof col.name === 'string' ? col.name : String(col.name ?? '')
+                      const isColActive = activeColLower === colName.toLowerCase()
                       return (
                         <button
-                          key={`${col.name}-${col.role ?? idx}`}
+                          key={`${colName}-${col.role ?? idx}`}
                           type="button"
                           className={`tp-lg-col ${isColActive ? 'is-active' : ''} ${col.role ? 'has-role' : ''}`}
-                          title={`Click to trace column "${col.name}" across the graph`}
+                          title={`Click to trace column "${colName}" across the graph`}
                           onClick={(e) => {
                             e.stopPropagation()
-                            setSelectedCol(prev => (prev?.toLowerCase() === col.name.toLowerCase() ? null : col.name))
+                            setSelectedCol(prev => (prev?.toLowerCase() === colName.toLowerCase() ? null : colName))
                           }}
                         >
                           {col.role && <span className="tp-lg-col-role">{col.role}</span>}
-                          <span className="tp-lg-col-name">{col.name}</span>
+                          <span className="tp-lg-col-name">{colName}</span>
                         </button>
                       )
                     })}
@@ -338,7 +358,7 @@ export function LineageGraph({ graph, sqlFontSize = 13, onJumpToStep, onOpenSql,
         </div>
       </div>
 
-      {selectedNode?.sql && (
+      {!onInspectNode && selectedNode?.sql && (
         <div ref={inspectRef} className="tp-lg-sql-inspect">
           <div className="tp-lg-sql-inspect-head">
             <span className="tp-lg-sql-inspect-title">
@@ -365,7 +385,7 @@ export function LineageGraph({ graph, sqlFontSize = 13, onJumpToStep, onOpenSql,
                   View step rows ↗
                 </button>
               )}
-              <button type="button" className="tp-run-link" onClick={() => setSelectedNodeId(null)}>Close</button>
+              <button type="button" className="tp-run-link" onClick={() => setInternalSelectedNodeId(null)}>Close</button>
             </div>
           </div>
           <pre className="tp-ws-fyi-code" style={{ fontSize: `${sqlFontSize}px` }}><code>{displayedNodeSql}</code></pre>

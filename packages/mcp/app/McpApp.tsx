@@ -2,6 +2,7 @@ import type { ChartConfig, ChartSortOrder, ChartThemePreset, DataGridViewMode, D
 import type { NoteAttachment, StudioSnapshot } from '../src/studio-protocol'
 import type { SessionOutput, StudioStep } from './runs'
 import type { WorkbenchTable } from './SqlPane'
+import type { OuterAgentDock, WorkspacePaneId } from './workspaceLayout'
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps'
 import {
   CHART_THEME_PRESETS,
@@ -269,6 +270,8 @@ export function McpApp() {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => readSessionFromPath())
   const [studioOpen, setStudioOpen] = useState(true)
   const workspace = useWorkspaceLayout()
+  const [draggingPane, setDraggingPane] = useState<WorkspacePaneId | null>(null)
+  const [outerDropEdge, setOuterDropEdge] = useState<OuterAgentDock | null>(null)
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null)
   const [sqlOverride, setSqlOverride] = useState<{ sql: string, fromStepId?: string, nonce: number } | null>(null)
   const lastStepCountRef = useRef(0)
@@ -1865,14 +1868,39 @@ export function McpApp() {
             />
           )
         : (() => {
-            const isRight = studio && studioOpen && workspace.layout.agentSide === 'right'
+            const hasAgent = Boolean(studio && studioOpen)
+            const agentDock = workspace.layout.agentDock
+            const isInline = hasAgent && agentDock === 'inline'
+            const isOuterAgent = hasAgent && !isInline
+            const isRight = isOuterAgent && agentDock === 'right'
+            const isTop = isOuterAgent && agentDock === 'top'
+            const isBottom = isOuterAgent && agentDock === 'bottom'
             const layoutClass = [
               'tp-studio-layout',
-              !(studio && studioOpen) ? 'is-closed' : '',
+              !isOuterAgent ? 'is-closed' : '',
               isRight ? 'is-agent-right' : '',
+              isTop ? 'is-agent-top' : '',
+              isBottom ? 'is-agent-bottom' : '',
             ].filter(Boolean).join(' ')
 
-            const studioPanelNode = studio && studioOpen && (
+            const outerAgentDragProps: React.HTMLAttributes<HTMLElement> = {
+              draggable: true,
+              onDragStart: (e) => {
+                setDraggingPane('agent')
+                e.dataTransfer.effectAllowed = 'move'
+                e.dataTransfer.setData('text/plain', 'agent')
+              },
+              onDragEnd: () => {
+                setDraggingPane(null)
+                setOuterDropEdge(null)
+              },
+            }
+
+            const renderStudioPanel = (opts?: {
+              collapsed?: boolean
+              onToggleCollapse?: () => void
+              draggableHeaderProps?: React.HTMLAttributes<HTMLElement>
+            }) => studio && (
               <StudioPanel
                 snapshot={studio}
                 activeDatasetId={datasetId}
@@ -1889,21 +1917,61 @@ export function McpApp() {
                 onSelectSession={handleSelectSession}
                 onTogglePinSession={(sid, pinned) => void handleTogglePinSession(sid, pinned)}
                 agentSide={workspace.layout.agentSide}
+                agentDock={agentDock}
                 onToggleAgentSide={workspace.toggleAgentSide}
+                onDockAgentOuter={(side) => {
+                  workspace.dockAgentOuter(side)
+                  setDraggingPane(null)
+                  setOuterDropEdge(null)
+                }}
+                draggableHeaderProps={opts?.draggableHeaderProps ?? outerAgentDragProps}
+                collapsed={opts?.collapsed}
+                onToggleCollapse={opts?.onToggleCollapse}
               />
             )
 
-            const studioResizerNode = studio && studioOpen && (
+            const studioPanelNode = isOuterAgent && renderStudioPanel()
+
+            const studioResizerNode = isOuterAgent && (
               <StudioResizer
-                side={workspace.layout.agentSide}
+                side={agentDock as OuterAgentDock}
                 current={() => {
-                  const el = isRight
+                  const el = (isRight || isBottom)
                     ? layoutRef.current?.lastElementChild
                     : layoutRef.current?.firstElementChild
-                  return el?.getBoundingClientRect().width ?? 0
+                  const rect = el?.getBoundingClientRect()
+                  return (isTop || isBottom) ? (rect?.height ?? workspace.layout.agentHeight) : (rect?.width ?? 0)
                 }}
-                onResize={setStudioWidth}
+                containerRect={() => layoutRef.current?.getBoundingClientRect() ?? null}
+                onResize={(isTop || isBottom) ? workspace.setAgentHeight : setStudioWidth}
               />
+            )
+
+            const makeOuterDropRail = (side: OuterAgentDock) => (
+              <div
+                key={side}
+                className={`tp-agent-outer-drop is-${side} ${outerDropEdge === side ? 'is-active' : ''}`}
+                onDragOver={(e) => {
+                  if (draggingPane !== 'agent')
+                    return
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
+                  if (outerDropEdge !== side)
+                    setOuterDropEdge(side)
+                }}
+                onDragLeave={() => {
+                  if (outerDropEdge === side)
+                    setOuterDropEdge(null)
+                }}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  workspace.dockAgentOuter(side)
+                  setDraggingPane(null)
+                  setOuterDropEdge(null)
+                }}
+              >
+                <span className="tp-agent-outer-drop-label">{`Dock Agent ${side}`}</span>
+              </div>
             )
 
             const mainNode = (
@@ -1978,6 +2046,9 @@ export function McpApp() {
                         onCellClick={handleCellClick}
                         onDrillThrough={handleDrillThrough}
                         onCopyMarkdown={container => void copyMarkdownFrom(container)}
+                        externalDragPane={draggingPane}
+                        onDragPaneChange={setDraggingPane}
+                        renderAgentPane={isInline ? opts => renderStudioPanel(opts) : undefined}
                       />
                     )
                   : licenseReady && rows.length > 0
@@ -2029,13 +2100,26 @@ export function McpApp() {
               </main>
             )
 
+            const layoutStyle: React.CSSProperties = {
+              ...(studioWidth ? { '--tp-studio-width': `${studioWidth}px` } : {}),
+              '--tp-studio-height': `${workspace.layout.agentHeight}px`,
+            } as React.CSSProperties
+
             return (
               <div
                 ref={layoutRef}
                 className={layoutClass}
-                style={studioWidth ? { '--tp-studio-width': `${studioWidth}px` } as React.CSSProperties : undefined}
+                style={layoutStyle}
               >
-                {isRight
+                {draggingPane === 'agent' && (
+                  <>
+                    {makeOuterDropRail('left')}
+                    {makeOuterDropRail('right')}
+                    {makeOuterDropRail('top')}
+                    {makeOuterDropRail('bottom')}
+                  </>
+                )}
+                {isRight || isBottom
                   ? (
                       <>
                         {mainNode}

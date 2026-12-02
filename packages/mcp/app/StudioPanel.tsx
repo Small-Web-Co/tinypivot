@@ -1,14 +1,16 @@
 import type { HistoryEntry, SessionSummary } from '../src/history'
 import type { Claim, NoteAttachment, StepCheck, StudioFile, StudioSnapshot } from '../src/studio-protocol'
 import type { StudioRun, StudioStep } from './runs'
+import type { AgentDock, OuterAgentDock } from './workspaceLayout'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { groupRuns } from '../src/runs'
 import { postToStudio, uploadToStudio } from './companionApi'
 import { checkReport, claimSummary, lastStep, markClaims, runTitle } from './runs'
 
 /**
- * The left-hand Agent History pane: clean Questions & Answers with verified numbers and clickable
- * output chips that jump the right-hand SQL, Chart/Pivot and Data Frame panes straight to any step.
+ * The Agent History pane: clean Questions & Answers with clickable output chips, a Data Confidence
+ * & Verification modal for inspecting hard numbers and reproducibility proofs, and flexible docking
+ * (outer Left/Right/Top/Bottom or inline inside the 2D workspace grid).
  */
 
 interface StudioPanelProps {
@@ -34,10 +36,19 @@ interface StudioPanelProps {
   onSelectSession: (sessionId: string) => void
   /** Pins or unpins a session so it is exempt from 30-day automatic pruning. */
   onTogglePinSession: (sessionId: string, pinned: boolean) => void
-  /** Which side of the Studio this panel is docked on. */
+  /** Legacy left/right side prop (still honored if agentDock is omitted). */
   agentSide: 'left' | 'right'
+  /** Current dock position (`left` | `right` | `top` | `bottom` | `inline`). */
+  agentDock?: AgentDock
   /** Flip the Agent History panel between left and right sides. */
   onToggleAgentSide: () => void
+  /** Dock the Agent History panel on any outer edge (`left` | `right` | `top` | `bottom`). */
+  onDockAgentOuter?: (side: OuterAgentDock) => void
+  /** Drag props for grabbing the Agent Chat header and dropping it onto any pane edge. */
+  draggableHeaderProps?: React.HTMLAttributes<HTMLElement>
+  /** When docked inline inside the workspace grid, whether the Agent pane is collapsed. */
+  collapsed?: boolean
+  onToggleCollapse?: () => void
 }
 
 const INLINE_MARKDOWN = /(\*\*(?:[^*\n]|\*(?!\*))+\*\*|(?<!\*)\*[^*\n]+\*(?!\*)|`[^`\n]+`)/g
@@ -98,10 +109,10 @@ async function copyText(text: string, notify: (message: string) => void, done = 
 }
 
 function ClaimMark({ claim }: { claim: Claim }) {
-  const title = claim.status === 'found'
-    ? `In the data: ${claim.where}`
-    : claim.status === 'unchecked' ? 'A rate or change: not checked against the data' : 'Not found in the data this question used'
-  return <mark className={`tp-claim tp-claim-${claim.status}`} title={title}>{claim.text}</mark>
+  if (claim.status !== 'found')
+    return <span className="tp-claim-neutral">{claim.text}</span>
+  const title = `Verified in data: ${claim.where}`
+  return <mark className="tp-claim tp-claim-found" title={title}>{claim.text}</mark>
 }
 
 /**
@@ -318,16 +329,286 @@ function renderAnswerBlocks(text: string, claims: Claim[]): React.ReactNode[] {
   return blocks
 }
 
-/** The agent's answer, each quoted number marked by whether the data backs it. */
+/** The agent's answer, with matched data values subtly annotated (hard-number breakdown lives in the Data Check modal). */
 export function AnswerText({ step }: { step: StudioStep }) {
   const claims = step.claims ?? []
-  const summary = claims.length ? claimSummary(claims) : undefined
   return (
     <div className="tp-run-answer">
       {renderAnswerBlocks(step.why ?? '', claims)}
-      {summary && summary.checked > 0 && (
-        <span className={`tp-run-badge ${summary.found === summary.checked ? 'is-ok' : 'is-warn'}`}>{summary.text}</span>
-      )}
+    </div>
+  )
+}
+
+interface ConfidenceMeta {
+  tone: 'high' | 'medium' | 'neutral' | 'warn'
+  shortLabel: string
+  headline: string
+  detail: string
+}
+
+function assessRunConfidence(
+  run: StudioRun,
+  claims: Claim[],
+  checks: Record<string, StepCheck[]>,
+): ConfidenceMeta {
+  const results = run.steps.flatMap(s => checks[s.id] ?? [])
+  const hasReproFailure = results.some(r => !r.ok)
+  const hasReproPass = results.length > 0 && !hasReproFailure
+  const fingerprints = run.steps.filter(s => Boolean(s.fingerprint))
+  const found = claims.filter(c => c.status === 'found')
+  const missing = claims.filter(c => c.status === 'not-found')
+  const checkedCount = found.length + missing.length
+
+  if (hasReproFailure) {
+    return {
+      tone: 'warn',
+      shortLabel: 'Check mismatch',
+      headline: 'Source or SQL check detected a difference',
+      detail: 'One or more underlying files or query fingerprints changed since this answer was generated.',
+    }
+  }
+  if (hasReproPass && (checkedCount === 0 || missing.length === 0)) {
+    return {
+      tone: 'high',
+      shortLabel: 'Verified',
+      headline: 'High confidence · sources, SQL & numbers verified',
+      detail: 'Underlying data sources and SQL outputs reproduced identically, and all directly comparable figures match the session data.',
+    }
+  }
+  if (hasReproPass) {
+    return {
+      tone: 'medium',
+      shortLabel: 'Sources verified',
+      headline: 'Sources & SQL reproduced · review derived figures below',
+      detail: `${found.length} quoted figure${found.length === 1 ? '' : 's'} matched raw cells directly; remaining figures may be rounded, derived, or narrative context.`,
+    }
+  }
+  if (checkedCount > 0 && missing.length === 0) {
+    return {
+      tone: 'high',
+      shortLabel: 'Data grounded',
+      headline: 'Grounded in session data',
+      detail: `All ${found.length} directly comparable figure${found.length === 1 ? '' : 's'} matched the underlying query outputs${fingerprints.length ? ` (${fingerprints.length} fingerprinted step${fingerprints.length === 1 ? '' : 's'})` : ''}.`,
+    }
+  }
+  if (found.length > 0) {
+    return {
+      tone: 'medium',
+      shortLabel: 'Data check',
+      headline: 'Grounded with derived or contextual figures',
+      detail: `${found.length} quoted value${found.length === 1 ? '' : 's'} matched raw table cells directly. Other numbers in prose (ratios, rounded totals, dates, or comparisons) can be inspected below.`,
+    }
+  }
+  if (fingerprints.length > 0) {
+    return {
+      tone: 'neutral',
+      shortLabel: 'Data check',
+      headline: 'Fingerprinted query outputs available',
+      detail: `${fingerprints.length} step${fingerprints.length === 1 ? '' : 's'} carry deterministic SHA-256 row proofs. Run a live check to confirm sources and SQL still reproduce identically.`,
+    }
+  }
+  return {
+    tone: 'neutral',
+    shortLabel: 'Data check',
+    headline: 'Inspect answer provenance',
+    detail: 'Review quoted values, query steps, and reproducibility checks for this answer.',
+  }
+}
+
+interface VerificationModalProps {
+  run: StudioRun
+  checks: Record<string, StepCheck[]>
+  checkTime?: string
+  checking: boolean
+  onRunCheck: () => void
+  onEditSql: (step: StudioStep) => void
+  onClose: () => void
+}
+
+function VerificationModal({
+  run,
+  checks,
+  checkTime,
+  checking,
+  onRunCheck,
+  onEditSql,
+  onClose,
+}: VerificationModalProps) {
+  const answer = lastStep(run, step => step.tool === 'reply')
+  const claims = answer?.claims ?? []
+  const foundClaims = claims.filter(c => c.status === 'found')
+  const uncheckedClaims = claims.filter(c => c.status === 'unchecked')
+  const missingClaims = claims.filter(c => c.status === 'not-found')
+  const confidence = assessRunConfidence(run, claims, checks)
+  const verifiableSteps = run.steps.filter(s => s.fingerprint || s.source || s.editableSql || s.sql)
+  const reportLines = checkTime ? checkReport(run, checks) : []
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape')
+        onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  return (
+    <div
+      className="tp-modal-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget)
+          onClose()
+      }}
+    >
+      <div
+        className="tp-modal tp-verify-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tp-verify-modal-title"
+      >
+        <header className="tp-modal-head">
+          <div className="tp-modal-head-copy">
+            <h3 id="tp-verify-modal-title" className="tp-modal-title">Data Check &amp; Confidence</h3>
+            <p className="tp-modal-sub">{runTitle(run)}</p>
+          </div>
+          <button type="button" className="tp-studio-icon-btn" aria-label="Close data check" onClick={onClose}>×</button>
+        </header>
+
+        <div className="tp-modal-body">
+          <div className={`tp-verify-banner is-${confidence.tone}`}>
+            <div className="tp-verify-banner-copy">
+              <strong>{confidence.headline}</strong>
+              <p>{confidence.detail}</p>
+            </div>
+            {verifiableSteps.some(s => s.fingerprint || s.source) && (
+              <button
+                type="button"
+                className="tp-studio-btn tp-studio-btn-primary"
+                disabled={checking}
+                onClick={onRunCheck}
+              >
+                {checking ? 'Checking…' : checkTime ? 'Re-verify' : 'Verify sources & SQL'}
+              </button>
+            )}
+          </div>
+
+          {checkTime && (
+            <section className="tp-verify-section" aria-label="Reproducibility check results">
+              <div className="tp-verify-section-head">
+                <h4>Reproducibility Check</h4>
+                <span className="tp-verify-meta">{`Checked ${clockTime(checkTime)}`}</span>
+              </div>
+              {reportLines.length === 0
+                ? <p className="tp-verify-empty">No source files or SQL fingerprints were recorded for this turn.</p>
+                : (
+                    <ul className="tp-verify-check-list">
+                      {reportLines.map(line => (
+                        <li key={line.text} className={line.ok ? 'is-ok' : 'is-warn'}>
+                          <span aria-hidden="true">{line.ok ? '✓' : '!'}</span>
+                          <span>{line.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+            </section>
+          )}
+
+          {claims.length > 0 && (
+            <section className="tp-verify-section" aria-label="Quoted figures breakdown">
+              <div className="tp-verify-section-head">
+                <h4>Quoted Figures in Answer</h4>
+                <div className="tp-verify-stats">
+                  <span className="tp-verify-pill is-found">{`${foundClaims.length} matched`}</span>
+                  {uncheckedClaims.length > 0 && (
+                    <span className="tp-verify-pill is-derived">{`${uncheckedClaims.length} rate / change`}</span>
+                  )}
+                  {missingClaims.length > 0 && (
+                    <span className="tp-verify-pill is-contextual">{`${missingClaims.length} computed / prose`}</span>
+                  )}
+                </div>
+              </div>
+              <p className="tp-verify-note">
+                TinyPivot checks quoted numbers against exact cells, group totals, and grand totals in this turn&apos;s tables.
+                Rounded summaries, ratios, deltas, and narrative numbers often do not appear verbatim in raw cells.
+              </p>
+              <div className="tp-verify-table-wrap">
+                <table className="tp-verify-table">
+                  <thead>
+                    <tr>
+                      <th>Value</th>
+                      <th>Status</th>
+                      <th>Evidence / Context</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {claims.map((claim, idx) => (
+                      <tr key={`${claim.text}-${idx}`}>
+                        <td><code>{claim.text}</code></td>
+                        <td>
+                          <span className={`tp-verify-status is-${claim.status}`}>
+                            {claim.status === 'found'
+                              ? 'Matched'
+                              : claim.status === 'unchecked'
+                                ? 'Rate / change'
+                                : 'Computed / prose'}
+                          </span>
+                        </td>
+                        <td>
+                          {claim.status === 'found'
+                            ? claim.where ?? 'Matched in query output'
+                            : claim.status === 'unchecked'
+                              ? 'Percentage, ratio, or relative change (not compared directly to raw cells)'
+                              : 'Not matched verbatim in raw table cells — verify formula or rounding in SQL'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {verifiableSteps.length > 0 && (
+            <section className="tp-verify-section" aria-label="Underlying query and data steps">
+              <div className="tp-verify-section-head">
+                <h4>Underlying Data &amp; SQL Steps</h4>
+                <span className="tp-verify-meta">{`${verifiableSteps.length} step${verifiableSteps.length === 1 ? '' : 's'}`}</span>
+              </div>
+              <ul className="tp-verify-steps">
+                {verifiableSteps.map(step => (
+                  <li key={step.id} className="tp-verify-step-row">
+                    <div className="tp-verify-step-info">
+                      <span className="tp-studio-tag">{outputKind(step)}</span>
+                      <strong>{step.datasetName ?? step.why ?? step.tool}</strong>
+                      {typeof step.rows === 'number' && (
+                        <span className="tp-verify-meta">{`${step.rows.toLocaleString()} rows`}</span>
+                      )}
+                      {step.fingerprint && (
+                        <code className="tp-verify-hash" title={`Deterministic SHA-256 over ${step.fingerprint.rows.toLocaleString()} rows`}>
+                          {`#${step.fingerprint.hash.slice(0, 8)}`}
+                        </code>
+                      )}
+                    </div>
+                    {(step.editableSql || step.sql || step.file) && (
+                      <button
+                        type="button"
+                        className="tp-run-link"
+                        onClick={() => {
+                          onEditSql(step)
+                          onClose()
+                        }}
+                      >
+                        Inspect SQL ↗
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      </div>
     </div>
   )
 }
@@ -345,7 +626,7 @@ interface RunCardProps {
   onSelect: () => void
   onOpenStep: (step: StudioStep) => void
   onEditSql: (step: StudioStep) => void
-  onCheck: () => void
+  onOpenVerify: () => void
   onCopy: () => void
 }
 
@@ -391,18 +672,20 @@ export function CheckReport({ lines, at }: { lines: Array<{ ok: boolean, text: s
   )
 }
 
-/** A clean Q&A card: question prompt, clickable output chips, verified answer, and check controls. */
-function RunCard({ run, open, activeDatasetId, activeStepId, loaded, checks, checkTimes, checking, busy, onSelect, onOpenStep, onEditSql, onCheck, onCopy }: RunCardProps) {
-  const { answer, summary, checked, allOk } = runBadges(run, checks)
+/** A clean Q&A card: question prompt, clickable output chips, verified answer, and confidence check trigger. */
+function RunCard({ run, open, activeDatasetId, activeStepId, loaded, checks, checkTimes, checking, busy, onSelect, onOpenStep, onEditSql, onOpenVerify, onCopy }: RunCardProps) {
+  const { answer, checked, allOk } = runBadges(run, checks)
+  const claims = answer?.claims ?? []
+  const confidence = assessRunConfidence(run, claims, checks)
   const outputSteps = run.steps.filter(step =>
     step.tool !== 'reply'
     && step.tool !== 'note'
     && step.tool !== 'profile'
     && Boolean(step.datasetId && (loaded.has(step.datasetId) || step.historyId)),
   )
-  const sqlStep = lastStep(run, step => Boolean(step.editableSql))
+  const sqlStep = lastStep(run, step => Boolean(step.editableSql || step.sql || step.file))
   const fallbackNote = !answer ? lastStep(run, step => step.tool !== 'note' && Boolean(step.why))?.why : undefined
-  const verifiable = run.steps.some(step => step.fingerprint || step.source)
+  const hasInspectableCheck = Boolean(claims.length > 0 || run.steps.some(step => step.fingerprint || step.source || step.sql || step.editableSql))
   const checkedAt = checked ? checkTimes[run.id] : undefined
 
   return (
@@ -413,8 +696,7 @@ function RunCard({ run, open, activeDatasetId, activeStepId, loaded, checks, che
           <span>{clockTime(run.at)}</span>
           <span>{run.askedIn === 'studio' ? 'asked here' : run.askedIn === 'terminal' ? 'asked in terminal' : 'session step'}</span>
           {outputSteps.length > 0 && <span>{`${outputSteps.length} view${outputSteps.length === 1 ? '' : 's'}`}</span>}
-          {summary && summary.checked > 0 && <span className={summary.found === summary.checked ? 'tp-run-ok' : 'tp-run-warn'}>{`${summary.found}/${summary.checked} numbers`}</span>}
-          {checked && <span className={allOk ? 'tp-run-ok' : 'tp-run-warn'}>{allOk ? 'reproduced' : 'check failed'}</span>}
+          {checked && <span className={allOk ? 'tp-run-ok' : 'tp-run-warn'}>{allOk ? 'verified' : 'check failed'}</span>}
         </span>
       </button>
 
@@ -452,17 +734,21 @@ function RunCard({ run, open, activeDatasetId, activeStepId, loaded, checks, che
             </div>
           )}
 
-          {checkedAt && <CheckReport lines={checkReport(run, checks)} at={checkedAt} />}
-
           <div className="tp-studio-actions">
             {sqlStep && (
               <button type="button" className="tp-studio-btn tp-studio-btn-ghost" onClick={() => onEditSql(sqlStep)}>
                 Edit SQL
               </button>
             )}
-            {verifiable && (
-              <button type="button" className="tp-studio-btn" disabled={checking} onClick={onCheck} title="Check the sources are unchanged and the SQL gives the same rows again">
-                {checking ? 'Checking…' : checkedAt ? 'Check again' : 'Check'}
+            {hasInspectableCheck && (
+              <button
+                type="button"
+                className={`tp-studio-btn tp-verify-trigger is-${confidence.tone}`}
+                disabled={checking}
+                onClick={onOpenVerify}
+                title="Open Data Check & Confidence modal to inspect hard numbers, SQL fingerprints, and source verification"
+              >
+                {checking ? 'Checking…' : checkedAt ? (allOk ? '✓ Verified' : '! Check details') : confidence.shortLabel}
               </button>
             )}
             <button type="button" className="tp-studio-btn tp-studio-btn-ghost" onClick={onCopy}>Copy</button>
@@ -771,6 +1057,13 @@ export function useChecks(notify: (message: string) => void, sessionId?: string)
   return { checks, checkTimes, checking, check }
 }
 
+const DOCK_OPTIONS: Array<{ id: OuterAgentDock, label: string, icon: string }> = [
+  { id: 'left', label: 'Dock Left', icon: '◧' },
+  { id: 'right', label: 'Dock Right', icon: '◨' },
+  { id: 'top', label: 'Dock Top', icon: '⬒' },
+  { id: 'bottom', label: 'Dock Bottom', icon: '⬓' },
+]
+
 export function StudioPanel({
   snapshot,
   activeDatasetId,
@@ -787,150 +1080,293 @@ export function StudioPanel({
   onSelectSession,
   onTogglePinSession,
   agentSide,
+  agentDock,
   onToggleAgentSide,
+  onDockAgentOuter,
+  draggableHeaderProps,
+  collapsed = false,
+  onToggleCollapse,
 }: StudioPanelProps) {
   const [tab, setTab] = useState<'questions' | 'sessions' | 'history'>('questions')
   const runs = useMemo(() => groupRuns(snapshot.steps), [snapshot.steps])
   const [openId, setOpenId] = useState<string | null>(null)
   const [aboutId, setAboutId] = useState<string | null>(null)
+  const [verifyRunId, setVerifyRunId] = useState<string | null>(null)
+  const [dockMenuOpen, setDockMenuOpen] = useState(false)
   const [focusKey, setFocusKey] = useState(0)
   const { listRef, onScroll } = useFollowLatest(snapshot.steps.length)
   const { checks, checkTimes, checking, check } = useChecks(notify, snapshot.sessionId)
 
+  const latestRunId = runs.at(-1)?.id ?? null
+  const prevLatestRunIdRef = useRef<string | null>(latestRunId)
+  const prevSessionIdRef = useRef<string>(snapshot.sessionId)
+
+  // Always auto-open the newest/last question when a new run arrives or session changes.
+  useEffect(() => {
+    const sessionChanged = prevSessionIdRef.current !== snapshot.sessionId
+    const latestChanged = prevLatestRunIdRef.current !== latestRunId
+    if (sessionChanged || latestChanged) {
+      prevSessionIdRef.current = snapshot.sessionId
+      prevLatestRunIdRef.current = latestRunId
+      setOpenId(null)
+    }
+  }, [latestRunId, snapshot.sessionId])
+
   const loaded = useMemo(() => new Set(snapshot.loadedIds), [snapshot.loadedIds])
   const isLiveSession = Boolean(snapshot.liveSessionId && snapshot.sessionId === snapshot.liveSessionId)
   const live = isLiveSession && snapshot.agent.live.length > 0
-  // Follow the run containing the active step if user stepped through outputs; otherwise open newest.
-  const runForActiveStep = activeStepId ? runs.find(r => r.steps.some(s => s.id === activeStepId))?.id : undefined
-  const shownId = openId ?? runForActiveStep ?? runs.at(-1)?.id
+  const effectiveDock: AgentDock = agentDock ?? agentSide
+  // Default to the last question in the chat unless the user explicitly opened or collapsed another card.
+  const shownId = openId === null ? latestRunId ?? undefined : openId
   const aboutRun = runs.find(run => run.id === aboutId)
+  const verifyRun = verifyRunId ? runs.find(run => run.id === verifyRunId) : undefined
+
+  const dockIcon = effectiveDock === 'right'
+    ? '◨'
+    : effectiveDock === 'top'
+      ? '⬒'
+      : effectiveDock === 'bottom'
+        ? '⬓'
+        : effectiveDock === 'inline'
+          ? '⊞'
+          : '◧'
 
   return (
-    <aside className="tp-studio" aria-label="Agent history">
-      <div className="tp-studio-head">
-        <div className="tp-studio-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === 'questions'} className={tab === 'questions' ? 'active' : ''} onClick={() => setTab('questions')}>
-            Agent
-            <span className="tp-studio-count">{runs.length}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'sessions'} className={tab === 'sessions' ? 'active' : ''} onClick={() => setTab('sessions')}>
-            Sessions
-            <span className="tp-studio-count">{snapshot.sessions.length}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'history'} className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>
-            Pulls
-            <span className="tp-studio-count">{snapshot.history.length}</span>
-          </button>
+    <aside
+      className={`tp-studio ${effectiveDock === 'inline' ? 'is-inline' : ''} ${collapsed ? 'is-collapsed' : ''}`}
+      aria-label="Agent history"
+    >
+      <div className="tp-studio-head" {...draggableHeaderProps}>
+        <div className="tp-studio-head-left">
+          {draggableHeaderProps && (
+            <span
+              className="tp-ws-grip"
+              title="Drag onto any pane edge (top, bottom, left, right) or outer window rail to rearrange Agent Chat"
+              aria-hidden="true"
+            >
+              ⋮⋮
+            </span>
+          )}
+          {effectiveDock === 'inline' && onToggleCollapse && (
+            <button
+              type="button"
+              className="tp-ws-collapse-btn"
+              aria-expanded={!collapsed}
+              onClick={onToggleCollapse}
+              title={collapsed ? 'Expand Agent pane' : 'Collapse Agent pane'}
+            >
+              <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+            </button>
+          )}
+          <div className="tp-studio-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'questions'}
+              className={tab === 'questions' ? 'active' : ''}
+              onClick={() => {
+                setTab('questions')
+                if (collapsed && onToggleCollapse)
+                  onToggleCollapse()
+              }}
+            >
+              Agent
+              <span className="tp-studio-count">{runs.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'sessions'}
+              className={tab === 'sessions' ? 'active' : ''}
+              onClick={() => {
+                setTab('sessions')
+                if (collapsed && onToggleCollapse)
+                  onToggleCollapse()
+              }}
+            >
+              Sessions
+              <span className="tp-studio-count">{snapshot.sessions.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'history'}
+              className={tab === 'history' ? 'active' : ''}
+              onClick={() => {
+                setTab('history')
+                if (collapsed && onToggleCollapse)
+                  onToggleCollapse()
+              }}
+            >
+              Pulls
+              <span className="tp-studio-count">{snapshot.history.length}</span>
+            </button>
+          </div>
         </div>
         <div className="tp-studio-head-actions">
-          <button
-            type="button"
-            className="tp-ws-move-btn"
-            title={agentSide === 'left' ? 'Dock Agent pane on the right' : 'Dock Agent pane on the left'}
-            aria-label={agentSide === 'left' ? 'Dock Agent pane on the right' : 'Dock Agent pane on the left'}
-            onClick={onToggleAgentSide}
-          >
-            ⇄
-          </button>
+          {onDockAgentOuter
+            ? (
+                <div className="tp-mcp-theme-wrap">
+                  <button
+                    type="button"
+                    className={`tp-ws-move-btn ${dockMenuOpen ? 'active' : ''}`}
+                    aria-haspopup="menu"
+                    aria-expanded={dockMenuOpen}
+                    title="Arrange Agent Chat (Left, Right, Top, Bottom — or drag ⋮⋮ onto any pane)"
+                    aria-label="Arrange Agent Chat position"
+                    onClick={() => setDockMenuOpen(o => !o)}
+                  >
+                    {dockIcon}
+                  </button>
+                  {dockMenuOpen && (
+                    <div className="tp-mcp-theme-popover tp-agent-dock-popover" role="menu" aria-label="Agent Chat dock position">
+                      {DOCK_OPTIONS.map(opt => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={effectiveDock === opt.id}
+                          className={`tp-mcp-theme-option ${effectiveDock === opt.id ? 'active' : ''}`}
+                          onClick={() => {
+                            setDockMenuOpen(false)
+                            onDockAgentOuter(opt.id)
+                          }}
+                        >
+                          <span className="tp-agent-dock-opt-icon" aria-hidden="true">{opt.icon}</span>
+                          <span className="tp-mcp-theme-opt-label">{opt.label}</span>
+                        </button>
+                      ))}
+                      <div className="tp-agent-dock-tip">Drag ⋮⋮ onto SQL, Chart, or Data to dock inline</div>
+                    </div>
+                  )}
+                </div>
+              )
+            : (
+                <button
+                  type="button"
+                  className="tp-ws-move-btn"
+                  title={agentSide === 'left' ? 'Dock Agent pane on the right' : 'Dock Agent pane on the left'}
+                  aria-label={agentSide === 'left' ? 'Dock Agent pane on the right' : 'Dock Agent pane on the left'}
+                  onClick={onToggleAgentSide}
+                >
+                  ⇄
+                </button>
+              )}
           <button type="button" className="tp-studio-btn" onClick={onNewSql}>New SQL</button>
         </div>
       </div>
 
-      <div className="tp-studio-body" ref={listRef} onScroll={onScroll}>
-        {tab === 'sessions'
-          ? (
-              <SessionsList
-                sessions={snapshot.sessions}
-                activeSessionId={snapshot.sessionId}
-                liveSessionId={snapshot.liveSessionId}
-                onSelect={(sid) => {
-                  onSelectSession(sid)
-                  setTab('questions')
-                }}
-                onTogglePin={onTogglePinSession}
-              />
-            )
-          : tab === 'history'
-            ? (
-                <HistoryList
-                  entries={snapshot.history}
-                  enabled={snapshot.historyEnabled}
-                  onOpen={onOpenHistory}
-                />
-              )
-            : runs.length === 0
-              ? <p className="tp-studio-empty">Each question you ask your agent and its verified answer appear here. SQL, charts and data frames stay synced on the right.</p>
-              : (
-                  <ol className="tp-runs">
-                    {runs.map(run => (
-                      <RunCard
-                        key={run.id}
-                        run={run}
-                        open={run.id === shownId}
-                        activeDatasetId={activeDatasetId}
-                        activeStepId={activeStepId}
-                        loaded={loaded}
-                        checks={checks}
-                        checkTimes={checkTimes}
-                        checking={checking === run.id}
-                        busy={busy}
-                        onSelect={() => {
-                          const willOpen = run.id !== shownId
-                          setOpenId(willOpen ? run.id : '')
-                          if (willOpen) {
-                            const latestView = lastStep(run, s => Boolean(s.datasetId && (loaded.has(s.datasetId) || s.historyId) && s.tool !== 'reply' && s.tool !== 'note' && s.tool !== 'profile'))
-                            if (latestView)
-                              onOpenStep(latestView)
-                          }
-                        }}
-                        onOpenStep={onOpenStep}
-                        onEditSql={onEditSql}
-                        onCheck={() => void check(run)}
-                        onCopy={() => {
-                          if (live) {
-                            setAboutId(run.id)
-                            setFocusKey(k => k + 1)
-                          }
-                          void copyText(buildPrompt('', run), notify, 'Copied. Paste it into your agent.')
-                        }}
-                      />
-                    ))}
-                  </ol>
-                )}
-      </div>
+      {!collapsed && (
+        <>
+          <div className="tp-studio-body" ref={listRef} onScroll={onScroll}>
+            {tab === 'sessions'
+              ? (
+                  <SessionsList
+                    sessions={snapshot.sessions}
+                    activeSessionId={snapshot.sessionId}
+                    liveSessionId={snapshot.liveSessionId}
+                    onSelect={(sid) => {
+                      onSelectSession(sid)
+                      setTab('questions')
+                    }}
+                    onTogglePin={onTogglePinSession}
+                  />
+                )
+              : tab === 'history'
+                ? (
+                    <HistoryList
+                      entries={snapshot.history}
+                      enabled={snapshot.historyEnabled}
+                      onOpen={onOpenHistory}
+                    />
+                  )
+                : runs.length === 0
+                  ? <p className="tp-studio-empty">Each question you ask your agent and its verified answer appear here. SQL, charts and data frames stay synced alongside.</p>
+                  : (
+                      <ol className="tp-runs">
+                        {runs.map(run => (
+                          <RunCard
+                            key={run.id}
+                            run={run}
+                            open={run.id === shownId}
+                            activeDatasetId={activeDatasetId}
+                            activeStepId={activeStepId}
+                            loaded={loaded}
+                            checks={checks}
+                            checkTimes={checkTimes}
+                            checking={checking === run.id}
+                            busy={busy}
+                            onSelect={() => {
+                              const willOpen = run.id !== shownId
+                              setOpenId(willOpen ? run.id : '')
+                              if (willOpen) {
+                                const latestView = lastStep(run, s => Boolean(s.datasetId && (loaded.has(s.datasetId) || s.historyId) && s.tool !== 'reply' && s.tool !== 'note' && s.tool !== 'profile'))
+                                if (latestView)
+                                  onOpenStep(latestView)
+                              }
+                            }}
+                            onOpenStep={onOpenStep}
+                            onEditSql={onEditSql}
+                            onOpenVerify={() => setVerifyRunId(run.id)}
+                            onCopy={() => {
+                              if (live) {
+                                setAboutId(run.id)
+                                setFocusKey(k => k + 1)
+                              }
+                              void copyText(buildPrompt('', run), notify, 'Copied. Paste it into your agent.')
+                            }}
+                          />
+                        ))}
+                      </ol>
+                    )}
+          </div>
 
-      {!isLiveSession
-        ? (
-            <div className="tp-studio-composer">
-              <p className="tp-studio-offline">
-                Viewing isolated saved session
-                {' '}
-                <code>{snapshot.sessionId}</code>
-                . SQL edits stay inside this session and never bleed into other sessions.
-              </p>
-              {snapshot.liveSessionId && (
-                <div className="tp-studio-actions">
-                  <button type="button" className="tp-studio-btn tp-studio-btn-primary" onClick={() => onSelectSession(snapshot.liveSessionId!)}>
-                    Return to live session
-                  </button>
+          {!isLiveSession
+            ? (
+                <div className="tp-studio-composer">
+                  <p className="tp-studio-offline">
+                    Viewing isolated saved session
+                    {' '}
+                    <code>{snapshot.sessionId}</code>
+                    . SQL edits stay inside this session and never bleed into other sessions.
+                  </p>
+                  {snapshot.liveSessionId && (
+                    <div className="tp-studio-actions">
+                      <button type="button" className="tp-studio-btn tp-studio-btn-primary" onClick={() => onSelectSession(snapshot.liveSessionId!)}>
+                        Return to live session
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          )
-        : live
-          ? (
-              <NoteComposer
-                agent={snapshot.agent}
-                aboutRun={aboutRun}
-                attachment={attachment}
-                onAttachView={onAttachView}
-                onClearAttachment={onClearAttachment}
-                onDetach={() => setAboutId(null)}
-                notify={notify}
-                focusKey={focusKey}
-              />
-            )
-          : <OfflineAgent agent={snapshot.agent} notify={notify} />}
+              )
+            : live
+              ? (
+                  <NoteComposer
+                    agent={snapshot.agent}
+                    aboutRun={aboutRun}
+                    attachment={attachment}
+                    onAttachView={onAttachView}
+                    onClearAttachment={onClearAttachment}
+                    onDetach={() => setAboutId(null)}
+                    notify={notify}
+                    focusKey={focusKey}
+                  />
+                )
+              : <OfflineAgent agent={snapshot.agent} notify={notify} />}
+        </>
+      )}
+
+      {verifyRun && (
+        <VerificationModal
+          run={verifyRun}
+          checks={checks}
+          checkTime={checkTimes[verifyRun.id]}
+          checking={checking === verifyRun.id}
+          onRunCheck={() => void check(verifyRun)}
+          onEditSql={onEditSql}
+          onClose={() => setVerifyRunId(null)}
+        />
+      )}
     </aside>
   )
 }

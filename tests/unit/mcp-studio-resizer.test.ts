@@ -1,13 +1,18 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { clampStudioWidth, MIN_STUDIO_WIDTH } from '../../packages/mcp/app/StudioResizer'
+import { clampStudioHeight, clampStudioWidth, MIN_STUDIO_WIDTH } from '../../packages/mcp/app/StudioResizer'
 import {
+  clampAgentHeight,
   clampTablesWidth,
   cloneDefaultLayout,
+  DEFAULT_AGENT_HEIGHT_PX,
   DEFAULT_WORKSPACE_LAYOUT,
+  dockAgentOuter,
   dockPane,
   isDefaultWorkspaceLayout,
   loadWorkspaceLayout,
+  MAX_AGENT_HEIGHT_PX,
   MAX_TABLES_WIDTH_PX,
+  MIN_AGENT_HEIGHT_PX,
   MIN_TABLES_WIDTH_PX,
   resizeAdjacentColumns,
   resizeAdjacentRows,
@@ -47,8 +52,10 @@ describe('flexible 2D workspace layout (height & width persistence)', () => {
   it('defaults to SQL collapsed on top, Chart/Pivot middle, Data Frame bottom, Agent on left', () => {
     const layout = loadWorkspaceLayout(storage)
     expect(layout.rows).toEqual([['sql'], ['visual'], ['data']])
-    expect(layout.collapsed).toEqual({ sql: true, visual: false, data: false })
+    expect(layout.collapsed).toEqual({ sql: true, visual: false, data: false, agent: false })
     expect(layout.agentSide).toBe('left')
+    expect(layout.agentDock).toBe('left')
+    expect(layout.agentHeight).toBe(DEFAULT_AGENT_HEIGHT_PX)
     expect(layout.tablesWidth).toBe(220)
     expect(isDefaultWorkspaceLayout(layout)).toBe(true)
   })
@@ -104,7 +111,7 @@ describe('flexible 2D workspace layout (height & width persistence)', () => {
 
     layout = setPaneOpen(layout, 'sql', false)
     layout = setPaneOpen(layout, 'data', false)
-    expect(layout.collapsed).toEqual({ sql: true, visual: false, data: true })
+    expect(layout.collapsed).toEqual({ sql: true, visual: false, data: true, agent: false })
 
     // Trying to collapse the last remaining open pane is ignored.
     const unchanged = togglePaneCollapsed(layout, 'visual')
@@ -165,8 +172,49 @@ describe('flexible 2D workspace layout (height & width persistence)', () => {
       tablesWidth: 9999,
     })).toEqual({
       ...DEFAULT_WORKSPACE_LAYOUT,
-      collapsed: { sql: true, visual: false, data: true },
+      collapsed: { sql: true, visual: false, data: true, agent: false },
       tablesWidth: MAX_TABLES_WIDTH_PX,
     })
+  })
+
+  it('dynamically arranges Agent Chat across outer edges (left/right/top/bottom) and inline inside the 2D grid', () => {
+    let layout = cloneDefaultLayout()
+
+    // Dock Agent Chat full-width on top and bottom, clamping height bounds
+    layout = dockAgentOuter(layout, 'top')
+    expect(layout.agentDock).toBe('top')
+    expect(layout.rows).toEqual([['sql'], ['visual'], ['data']])
+    expect(clampAgentHeight(40)).toBe(MIN_AGENT_HEIGHT_PX)
+    expect(clampAgentHeight(1200)).toBe(MAX_AGENT_HEIGHT_PX)
+    expect(clampStudioHeight(320, 900)).toBe(320)
+
+    layout = dockAgentOuter(layout, 'bottom')
+    expect(layout.agentDock).toBe('bottom')
+
+    // Drag Agent Chat inline right beside Visual inside the 2D workspace grid
+    layout = dockPane(layout, 'agent', 'visual', 'right')
+    expect(layout.agentDock).toBe('inline')
+    expect(layout.rows).toEqual([['sql'], ['visual', 'agent'], ['data']])
+
+    // Persist and reload inline Agent Chat arrangement cleanly
+    saveWorkspaceLayout(layout, storage)
+    expect(loadWorkspaceLayout(storage)).toEqual(layout)
+
+    // Dock Agent Chat back to outer right rail — removes 'agent' from grid rows
+    layout = dockAgentOuter(layout, 'right')
+    expect(layout.agentDock).toBe('right')
+    expect(layout.agentSide).toBe('right')
+    expect(layout.rows).toEqual([['sql'], ['visual'], ['data']])
+
+    // Migrates legacy v2 stored layout without agentDock / agentHeight cleanly
+    const migrated = sanitizeWorkspaceLayout({
+      rows: [['sql'], ['visual'], ['data']],
+      collapsed: { sql: false, visual: false, data: false },
+      agentSide: 'right',
+    })
+    expect(migrated.agentDock).toBe('right')
+    expect(migrated.agentSide).toBe('right')
+    expect(migrated.agentHeight).toBe(DEFAULT_AGENT_HEIGHT_PX)
+    expect(migrated.collapsed.agent).toBe(false)
   })
 })

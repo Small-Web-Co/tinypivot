@@ -5,7 +5,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildStandaloneHtmlReport } from '../../packages/mcp/src/export-html'
 import { HistoryStore } from '../../packages/mcp/src/history'
-import { buildStepLineage, composeFullWorkupSql, extractSqlLineage } from '../../packages/mcp/src/lineage'
+import { buildDuckDbFileReadSql, buildStepLineage, composeFullWorkupSql, extractSqlLineage } from '../../packages/mcp/src/lineage'
 import { DatasetStore } from '../../packages/mcp/src/store'
 import { Studio } from '../../packages/mcp/src/studio'
 
@@ -319,5 +319,79 @@ describe('proof-of-work lineage & aggregation tracing', () => {
     expect(provWorkup.dialectId).toBe('snowflake')
     expect(provWorkup.dialectLabel).toBe('Snowflake SQL')
     expect(provWorkup.fullSql).toContain('DA_US_PHARMA_GTN_PROD.GTN_PROD_MA_SBOX.GTN_BRAND_MARKET_SHARE')
+  })
+
+  it('shows DuckDB file-reader source and visual rollup progression instead of bare SELECT * for local files', () => {
+    expect(buildDuckDbFileReadSql('/data/revenue.csv')).toBe(`SELECT *\nFROM read_csv_auto('/data/revenue.csv')`)
+    expect(buildDuckDbFileReadSql('/data/events.parquet')).toBe(`SELECT *\nFROM read_parquet('/data/events.parquet')`)
+    expect(buildDuckDbFileReadSql('/data/logs.jsonl')).toBe(`SELECT *\nFROM read_json_auto('/data/logs.jsonl')`)
+
+    const fileStep = {
+      id: 'step-csv',
+      at: '2026-12-02T12:00:00Z',
+      actor: 'agent' as const,
+      tool: 'load_file',
+      datasetId: 'sales_csv',
+      datasetName: 'Sales CSV',
+      rows: 250,
+      columns: ['region', 'revenue'],
+      file: '/Users/alice/reports/quarterly_sales_performance_export_2026.csv',
+      editableSql: 'SELECT * FROM sales_csv',
+    }
+
+    const chartWorkup = composeFullWorkupSql(fileStep, [fileStep], {
+      viewMode: 'chart',
+      chartConfig: {
+        type: 'bar',
+        xAxis: { field: 'region' },
+        yAxis: { field: 'revenue', aggregation: 'sum' },
+      },
+    })
+    expect(chartWorkup.isComposed).toBe(true)
+    expect(chartWorkup.isLocalFileOnly).toBe(true)
+    expect(chartWorkup.fullSql).toContain(`read_csv_auto('/Users/alice/reports/quarterly_sales_performance_export_2026.csv')`)
+    expect(chartWorkup.fullSql).toContain('SUM(revenue) AS revenue')
+    expect(chartWorkup.fullSql).toContain('GROUP BY region')
+    expect(chartWorkup.stages.map(s => s.badge)).toEqual(['FILE → DUCKDB', 'BAR CHART'])
+
+    // Chaining a DuckDB SQL step on top of a file step preserves the upstream DuckDB read_csv_auto CTE
+    const duckStep = {
+      id: 'step-duck',
+      at: '2026-12-02T12:01:00Z',
+      actor: 'agent' as const,
+      tool: 'query',
+      datasetId: 'top_regions',
+      datasetName: 'Top Regions',
+      rows: 4,
+      columns: ['region', 'total_rev'],
+      sql: 'SELECT region, SUM(revenue) AS total_rev FROM sales_csv GROUP BY region ORDER BY total_rev DESC',
+    }
+    const chainedWorkup = composeFullWorkupSql(duckStep, [fileStep, duckStep], {
+      viewMode: 'pivot',
+      pivotConfig: {
+        rowFields: ['region'],
+        columnFields: [],
+        valueFields: [{ field: 'total_rev', aggregation: 'sum' }],
+      },
+    })
+    expect(chainedWorkup.isComposed).toBe(true)
+    expect(chainedWorkup.fullSql).toContain(`WITH sales_csv AS (`)
+    expect(chainedWorkup.fullSql).toContain(`read_csv_auto('/Users/alice/reports/quarterly_sales_performance_export_2026.csv')`)
+    expect(chainedWorkup.fullSql).toContain('FROM sales_csv')
+    expect(chainedWorkup.stages.map(s => s.badge)).toEqual(['FILE → DUCKDB', 'DUCKDB', 'PIVOT'])
+
+    // Lineage graph attaches inspectable SQL to both FILE source and visual rollup nodes
+    const lineage = buildStepLineage(fileStep, [fileStep], {
+      viewMode: 'chart',
+      chartConfig: {
+        type: 'bar',
+        xAxis: { field: 'region' },
+        yAxis: { field: 'revenue', aggregation: 'sum' },
+      },
+    })
+    const srcNode = lineage.graph.nodes.find(n => n.kind === 'source')
+    const visNode = lineage.graph.nodes.find(n => n.kind === 'visual')
+    expect(srcNode?.sql).toContain('read_csv_auto')
+    expect(visNode?.sql).toContain('SUM(revenue)')
   })
 })
