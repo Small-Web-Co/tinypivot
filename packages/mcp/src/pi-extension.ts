@@ -196,7 +196,10 @@ function colorizeCardLine(line: string, pal: Palette): string {
       return fg(pal.muted, label);
     });
   }
-  if (!line.startsWith("│") || !line.endsWith("│")) {
+  if (line.length < 2 || !line.startsWith("│") || !line.endsWith("│")) {
+    if (line.startsWith("│")) {
+      return \`\${fg(pal.border, "│")}\${colorizeSegments(line.slice(1), pal)}\`;
+    }
     return fg(pal.text, line);
   }
 

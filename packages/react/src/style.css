@@ -3208,6 +3208,15 @@
   border-color: var(--vpg-accent);
   background: var(--vpg-accent-soft-bg);
   justify-content: space-between;
+  cursor: grab;
+}
+
+.vpg-chart-drop-zone.has-field:active {
+  cursor: grabbing;
+}
+
+.vpg-chart-drop-zone.is-dragging {
+  opacity: 0.45;
 }
 
 .vpg-zone-placeholder {

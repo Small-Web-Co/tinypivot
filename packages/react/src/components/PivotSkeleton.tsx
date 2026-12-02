@@ -93,8 +93,13 @@ export function PivotSkeleton({
   // Drag state
   const [dragOverArea, setDragOverArea] = useState<'row' | 'column' | 'value' | null>(null)
 
-  // Reorder drag state
-  const [reorderDragSource, setReorderDragSource] = useState<{ zone: 'row' | 'column', index: number } | null>(null)
+  // Reorder & cross-shelf chip drag state
+  const [reorderDragSource, setReorderDragSource] = useState<{
+    zone: 'row' | 'column' | 'value'
+    index: number
+    field: string
+    aggregation?: AggregationFunction
+  } | null>(null)
   const [reorderDropTarget, setReorderDropTarget] = useState<{ zone: 'row' | 'column', index: number } | null>(null)
 
   // Sorting
@@ -401,20 +406,30 @@ export function PivotSkeleton({
   const handleDrop = useCallback(
     (area: 'row' | 'column' | 'value', event: React.DragEvent) => {
       event.preventDefault()
-      const field = event.dataTransfer?.getData('text/plain')
+      const source = reorderDragSource
+      const field = source?.field ?? event.dataTransfer?.getData('text/plain')
 
-      if (!field || field.startsWith('reorder:')) {
-        setDragOverArea(null)
+      setDragOverArea(null)
+      setReorderDragSource(null)
+      setReorderDropTarget(null)
+
+      if (!field)
         return
-      }
+      if (source && source.zone === area)
+        return
 
-      if (rowFields.includes(field))
-        onRemoveRowField(field)
-      if (columnFields.includes(field))
-        onRemoveColumnField(field)
-      const existingValue = valueFields.find(v => v.field === field)
-      if (existingValue)
-        onRemoveValueField(field, existingValue.aggregation)
+      if (source?.zone === 'value' && source.aggregation) {
+        onRemoveValueField(field, source.aggregation)
+      }
+      else {
+        if (rowFields.includes(field))
+          onRemoveRowField(field)
+        if (columnFields.includes(field))
+          onRemoveColumnField(field)
+        const existingValue = valueFields.find(v => v.field === field)
+        if (existingValue)
+          onRemoveValueField(field, existingValue.aggregation)
+      }
 
       switch (area) {
         case 'row':
@@ -424,21 +439,20 @@ export function PivotSkeleton({
           onAddColumnField(field)
           break
         case 'value':
-          onAddValueField(field, 'sum')
+          onAddValueField(field, source?.aggregation ?? 'sum')
           break
       }
-      setDragOverArea(null)
     },
-    [rowFields, columnFields, valueFields, onAddRowField, onRemoveRowField, onAddColumnField, onRemoveColumnField, onAddValueField, onRemoveValueField],
+    [reorderDragSource, rowFields, columnFields, valueFields, onAddRowField, onRemoveRowField, onAddColumnField, onRemoveColumnField, onAddValueField, onRemoveValueField],
   )
 
-  // Reorder handlers for chips within zones
+  // Drag handlers for chips on shelves (supports same-shelf reorder and cross-shelf moves)
   const handleChipDragStart = useCallback(
-    (zone: 'row' | 'column', index: number, event: React.DragEvent) => {
-      setReorderDragSource({ zone, index })
+    (zone: 'row' | 'column' | 'value', index: number, field: string, event: React.DragEvent, aggregation?: AggregationFunction) => {
+      setReorderDragSource({ zone, index, field, aggregation })
       event.dataTransfer!.effectAllowed = 'move'
-      event.dataTransfer!.setData('text/plain', `reorder:${zone}:${index}`)
-      // Clear any zone drag-over state
+      event.dataTransfer!.setData('text/plain', field)
+      // Clear any stale zone drag-over state
       requestAnimationFrame(() => {
         setDragOverArea(null)
       })
@@ -449,12 +463,13 @@ export function PivotSkeleton({
   const handleChipDragEnd = useCallback(() => {
     setReorderDragSource(null)
     setReorderDropTarget(null)
+    setDragOverArea(null)
   }, [])
 
   const handleChipDragOver = useCallback(
     (zone: 'row' | 'column', index: number, event: React.DragEvent) => {
       event.preventDefault()
-      // Only handle reorder within same zone
+      // Same-shelf reorder highlights the target chip; cross-shelf drags bubble to the shelf
       if (reorderDragSource && reorderDragSource.zone === zone) {
         event.dataTransfer!.dropEffect = 'move'
         setReorderDropTarget({ zone, index })
@@ -469,12 +484,13 @@ export function PivotSkeleton({
 
   const handleChipDrop = useCallback(
     (zone: 'row' | 'column', targetIndex: number, event: React.DragEvent) => {
-      event.preventDefault()
-      event.stopPropagation()
-
+      // Let cross-shelf chip drags and sidebar field drops bubble up to the shelf's handleDrop
       if (!reorderDragSource || reorderDragSource.zone !== zone) {
         return
       }
+
+      event.preventDefault()
+      event.stopPropagation()
 
       const sourceIndex = reorderDragSource.index
       if (sourceIndex === targetIndex) {
@@ -503,7 +519,7 @@ export function PivotSkeleton({
   )
 
   const isChipDragSource = useCallback(
-    (zone: 'row' | 'column', index: number): boolean => {
+    (zone: 'row' | 'column' | 'value', index: number): boolean => {
       return reorderDragSource?.zone === zone && reorderDragSource?.index === index
     },
     [reorderDragSource],
@@ -781,7 +797,7 @@ export function PivotSkeleton({
                     key={field}
                     className={`vpg-mini-chip vpg-row-chip ${isChipDragSource('row', idx) ? 'vpg-chip-dragging' : ''} ${isChipDropTarget('row', idx) ? 'vpg-chip-drop-target' : ''}`}
                     draggable
-                    onDragStart={e => handleChipDragStart('row', idx, e)}
+                    onDragStart={e => handleChipDragStart('row', idx, field, e)}
                     onDragEnd={handleChipDragEnd}
                     onDragOver={e => handleChipDragOver('row', idx, e)}
                     onDragLeave={handleChipDragLeave}
@@ -818,7 +834,7 @@ export function PivotSkeleton({
                     key={field}
                     className={`vpg-mini-chip vpg-column-chip ${isChipDragSource('column', idx) ? 'vpg-chip-dragging' : ''} ${isChipDropTarget('column', idx) ? 'vpg-chip-drop-target' : ''}`}
                     draggable
-                    onDragStart={e => handleChipDragStart('column', idx, e)}
+                    onDragStart={e => handleChipDragStart('column', idx, field, e)}
                     onDragEnd={handleChipDragEnd}
                     onDragOver={e => handleChipDragOver('column', idx, e)}
                     onDragLeave={handleChipDragLeave}
@@ -850,16 +866,20 @@ export function PivotSkeleton({
                 <span className="vpg-zone-label">Values</span>
               </div>
               <div className="vpg-zone-chips">
-                {valueFields.map(vf => (
+                {valueFields.map((vf, idx) => (
                   <div
                     key={`${vf.field}-${vf.aggregation}`}
-                    className={`vpg-mini-chip vpg-value-chip${isCalculatedField(vf.field) ? ' vpg-calc-chip' : ''}`}
+                    className={`vpg-mini-chip vpg-value-chip${isCalculatedField(vf.field) ? ' vpg-calc-chip' : ''} ${isChipDragSource('value', idx) ? 'vpg-chip-dragging' : ''}`}
+                    draggable
+                    onDragStart={e => handleChipDragStart('value', idx, vf.field, e, vf.aggregation)}
+                    onDragEnd={handleChipDragEnd}
                   >
+                    <span className="vpg-drag-handle">⋮⋮</span>
                     <span className="vpg-agg-symbol">{isCalculatedField(vf.field) ? 'ƒ' : getAggregationSymbol(vf.aggregation)}</span>
                     <span className="vpg-mini-name">{getValueFieldDisplayName(vf.field)}</span>
                     <button
                       className="vpg-mini-remove"
-                      onClick={() => onRemoveValueField(vf.field, vf.aggregation)}
+                      onClick={(e) => { e.stopPropagation(); onRemoveValueField(vf.field, vf.aggregation) }}
                     >
                       ×
                     </button>

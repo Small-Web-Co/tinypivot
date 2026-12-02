@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { renderSpacedBar, visualWidth } from '../../packages/mcp/src/card'
 import { DatasetStore } from '../../packages/mcp/src/store'
+import { formatPivotColumnHeader, formatPivotSummary } from '../../packages/mcp/src/summary'
 import { formatTerminalChart } from '../../packages/mcp/src/terminal-chart'
 
 const rows = ['Starter', 'Team', 'Business', 'Enterprise'].flatMap((plan, p) =>
@@ -115,5 +116,60 @@ describe('terminal chart kinds', () => {
     expect(card).toContain('$4.24B')
     expect(card).toContain('$7.36B')
     expectSquare(card)
+  })
+
+  it('keeps multi-level pivot column headers distinct when prefixes match and renders Markdown tables in chat', () => {
+    expect(formatPivotColumnHeader(['pi-adapted', 'wall_s'], 12)).not.toBe(formatPivotColumnHeader(['pi-adapted', 'tokens'], 12))
+    expect(formatPivotColumnHeader(['pi-adapted', 'wall_s'], 12)).toContain('wall_s')
+    expect(formatPivotColumnHeader(['pi-adapted', 'tokens'], 12)).toContain('tokens')
+
+    const bench = new DatasetStore().register({
+      name: 'Inkling 2 Mini Pi Bench',
+      source: 'test',
+      rows: [
+        { task: 'csv_query_cli', variant: 'pi-adapted', wall_s: 115.94, tokens: 4233 },
+        { task: 'csv_query_cli', variant: 'stock', wall_s: 142.9, tokens: 5771 },
+        { task: 'wal_kv_store', variant: 'pi-adapted', wall_s: 123.3, tokens: 4566 },
+        { task: 'wal_kv_store', variant: 'stock', wall_s: 193.27, tokens: 7901 },
+      ],
+    })
+    const pivotCfg = {
+      rowFields: ['task'],
+      columnFields: ['variant'],
+      valueFields: [
+        { field: 'wall_s', aggregation: 'sum' as const },
+        { field: 'tokens', aggregation: 'sum' as const },
+      ],
+      showRowTotals: true,
+      showColumnTotals: true,
+    }
+
+    const chatPivot = formatPivotSummary(bench, pivotCfg, 'http://127.0.0.1:47317/s/bench')
+    expect(chatPivot).not.toContain('```text')
+    expect(chatPivot).toContain('| task |')
+    expect(chatPivot).toContain('pi-adapted · wall_s')
+    expect(chatPivot).toContain('pi-adapted · tokens')
+    expect(chatPivot).toContain('Studio: http://127.0.0.1:47317/s/bench')
+
+    const piPivot = formatPivotSummary(bench, pivotCfg, 'http://127.0.0.1:47317/s/bench', { shownBy: 'pi' })
+    expect(piPivot).toContain('```text')
+    expect(piPivot).toContain('╭─')
+    expect(piPivot).toContain('wall_s')
+    expect(piPivot).toContain('tokens')
+  })
+
+  it('draws open-right compact chart cards in chat mode without trailing right borders', () => {
+    const card = formatTerminalChart(ds, { type: 'bar', xAxis: plan, yAxis: mrr }, { companionUrl: 'http://127.0.0.1:47317/s/demo', showBranding: false })
+    expect(card).toContain('```text\n╭─')
+    expect(card).not.toContain('─╮')
+    expect(card).not.toContain('─╯')
+    expect(card).toContain('\nStudio: http://127.0.0.1:47317/s/demo')
+    const fenced = card.match(/```text\n([\s\S]*?)\n```/)?.[1] ?? ''
+    const lines = fenced.split('\n')
+    const dividerIdx = lines.findIndex(l => l.startsWith('├'))
+    expect(dividerIdx).toBeGreaterThan(1)
+    for (const line of lines.slice(1, dividerIdx)) {
+      expect(visualWidth(line)).toBeLessThanOrEqual(58)
+    }
   })
 })

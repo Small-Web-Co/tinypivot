@@ -121,7 +121,7 @@ describe('the card a load answers with', () => {
       },
     })
 
-    expect(textOf(result)).toContain('│ region')
+    expect(textOf(result)).toContain('| region |')
     expect(textOf(result)).toContain('Trend')
     expect(textOf(result)).toContain('Columns:')
   })

@@ -218,6 +218,7 @@ export function ChartBuilder({
 
   // Drag state
   const [draggingField, setDraggingField] = useState<ChartFieldInfo | null>(null)
+  const [draggingSourceZone, setDraggingSourceZone] = useState<ZoneKey | null>(null)
   const [dragOverZone, setDragOverZone] = useState<ZoneKey | null>(null)
 
   // Field analysis (applies consumer overrides when provided)
@@ -274,18 +275,45 @@ export function ChartBuilder({
   // Drag handlers
   const handleDragStart = useCallback((field: ChartFieldInfo, event: React.DragEvent) => {
     setDraggingField(field)
-    event.dataTransfer?.setData('text/plain', field.field)
+    setDraggingSourceZone(null)
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'copyMove'
+      event.dataTransfer.setData('text/plain', field.field)
+    }
   }, [])
+
+  const handleZoneDragStart = useCallback((zone: ZoneKey, event: React.DragEvent) => {
+    const placed = chartConfig[zone]
+    if (!placed)
+      return
+    const info: ChartFieldInfo = fieldInfos.find(f => f.field === placed.field) ?? {
+      field: placed.field,
+      label: placed.label || placed.field,
+      role: placed.role,
+      dataType: placed.role === 'measure' ? 'number' : placed.role === 'temporal' ? 'date' : 'string',
+      uniqueCount: 0,
+      sampleValues: [],
+    }
+    setDraggingField(info)
+    setDraggingSourceZone(zone)
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move'
+      event.dataTransfer.setData('text/plain', placed.field)
+    }
+  }, [chartConfig, fieldInfos])
 
   const handleDragEnd = useCallback(() => {
     setDraggingField(null)
+    setDraggingSourceZone(null)
     setDragOverZone(null)
   }, [])
 
   const handleDragOver = useCallback((zone: ZoneKey, event: React.DragEvent) => {
     event.preventDefault()
+    if (event.dataTransfer)
+      event.dataTransfer.dropEffect = draggingSourceZone ? 'move' : 'copy'
     setDragOverZone(zone)
-  }, [])
+  }, [draggingSourceZone])
 
   const handleDragLeave = useCallback(() => {
     setDragOverZone(null)
@@ -295,10 +323,37 @@ export function ChartBuilder({
     event.preventDefault()
     setDragOverZone(null)
 
-    if (!draggingField)
+    const sourceZone = draggingSourceZone
+    const fallbackName = event.dataTransfer?.getData('text/plain')
+    const field = draggingField ?? (fallbackName ? fieldInfos.find(f => f.field === fallbackName) ?? null : null)
+
+    setDraggingField(null)
+    setDraggingSourceZone(null)
+
+    if (!field)
+      return
+    if (sourceZone === zone)
       return
 
-    const field = draggingField
+    if (sourceZone) {
+      const sourcePlaced = chartConfig[sourceZone]
+      if (!sourcePlaced)
+        return
+      const targetPlaced = chartConfig[zone]
+      const movedField: ChartField = {
+        ...sourcePlaced,
+        aggregation: sourcePlaced.role === 'measure' ? (sourcePlaced.aggregation ?? 'sum') : undefined,
+      }
+      const newConfig: ChartConfig = {
+        ...chartConfig,
+        [zone]: movedField,
+        [sourceZone]: targetPlaced,
+      }
+      setChartConfig(newConfig)
+      onConfigChange?.(newConfig)
+      return
+    }
+
     const chartField: ChartField = {
       field: field.field,
       label: field.label,
@@ -308,7 +363,27 @@ export function ChartBuilder({
     const newConfig: ChartConfig = { ...chartConfig, [zone]: chartField }
     setChartConfig(newConfig)
     onConfigChange?.(newConfig)
-  }, [chartConfig, draggingField, onConfigChange])
+  }, [chartConfig, draggingField, draggingSourceZone, fieldInfos, onConfigChange])
+
+  const handleFieldsPanelDragOver = useCallback((event: React.DragEvent) => {
+    if (!draggingSourceZone)
+      return
+    event.preventDefault()
+    if (event.dataTransfer)
+      event.dataTransfer.dropEffect = 'move'
+  }, [draggingSourceZone])
+
+  const handleFieldsPanelDrop = useCallback((event: React.DragEvent) => {
+    if (!draggingSourceZone)
+      return
+    event.preventDefault()
+    const newConfig: ChartConfig = { ...chartConfig, [draggingSourceZone]: undefined }
+    setChartConfig(newConfig)
+    onConfigChange?.(newConfig)
+    setDraggingField(null)
+    setDraggingSourceZone(null)
+    setDragOverZone(null)
+  }, [chartConfig, draggingSourceZone, onConfigChange])
 
   const removeField = useCallback((zone: ZoneKey) => {
     const newConfig: ChartConfig = { ...chartConfig, [zone]: undefined }
@@ -857,7 +932,11 @@ export function ChartBuilder({
 
       <div className="vpg-chart-builder-content">
         {/* Field Lists */}
-        <div className="vpg-chart-fields-panel">
+        <div
+          className="vpg-chart-fields-panel"
+          onDragOver={handleFieldsPanelDragOver}
+          onDrop={handleFieldsPanelDrop}
+        >
           <div className="vpg-chart-fields-section">
             <h4 className="vpg-chart-fields-title">
               <svg className="vpg-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -923,7 +1002,10 @@ export function ChartBuilder({
             <div key={zone.key} className="vpg-chart-drop-zone-wrapper">
               <label className="vpg-chart-zone-label">{zone.label}</label>
               <div
-                className={`vpg-chart-drop-zone ${zone.optional ? 'vpg-zone-optional' : ''} ${dragOverZone === zone.key ? 'drag-over' : ''} ${chartConfig[zone.key] ? 'has-field' : ''}`}
+                className={`vpg-chart-drop-zone ${zone.optional ? 'vpg-zone-optional' : ''} ${dragOverZone === zone.key ? 'drag-over' : ''} ${chartConfig[zone.key] ? 'has-field' : ''} ${draggingSourceZone === zone.key ? 'is-dragging' : ''}`}
+                draggable={Boolean(chartConfig[zone.key])}
+                onDragStart={e => handleZoneDragStart(zone.key, e)}
+                onDragEnd={handleDragEnd}
                 onDragOver={e => handleDragOver(zone.key, e)}
                 onDragLeave={handleDragLeave}
                 onDrop={e => handleDrop(zone.key, e)}
@@ -931,11 +1013,13 @@ export function ChartBuilder({
                 {chartConfig[zone.key]
                   ? (
                       <>
+                        <span className="vpg-drag-handle" aria-hidden="true">⋮⋮</span>
                         <span className="vpg-zone-field-name">{zoneFieldLabel(chartConfig[zone.key])}</span>
                         {zone.showAggregation && chartConfig[zone.key]?.role === 'measure' && (
                           <select
                             className="vpg-zone-aggregation"
                             value={chartConfig[zone.key]?.aggregation || 'sum'}
+                            onMouseDown={e => e.stopPropagation()}
                             onChange={e => updateAggregation(zone.key, e.target.value as ChartAggregation)}
                           >
                             {CHART_AGGREGATIONS.map(agg => (
@@ -945,7 +1029,12 @@ export function ChartBuilder({
                             ))}
                           </select>
                         )}
-                        <button className="vpg-zone-remove-btn" aria-label={`Remove ${zone.label}`} onClick={() => removeField(zone.key)}>
+                        <button
+                          className="vpg-zone-remove-btn"
+                          aria-label={`Remove ${zone.label}`}
+                          onMouseDown={e => e.stopPropagation()}
+                          onClick={() => removeField(zone.key)}
+                        >
                           <svg className="vpg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <path d="M6 18L18 6M6 6l12 12" />
                           </svg>

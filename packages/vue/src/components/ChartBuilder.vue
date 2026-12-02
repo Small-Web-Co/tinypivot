@@ -148,6 +148,7 @@ const measures = computed(() => fieldInfos.value.filter(f => f.role === 'measure
 
 // Drag state
 const draggingField = ref<ChartFieldInfo | null>(null)
+const draggingSourceZone = ref<ZoneKey | null>(null)
 const dragOverZone = ref<ZoneKey | null>(null)
 
 // UI state
@@ -186,16 +187,43 @@ const dropZones = computed(() => {
 // Drag handlers
 function handleDragStart(field: ChartFieldInfo, event: DragEvent) {
   draggingField.value = field
-  event.dataTransfer?.setData('text/plain', field.field)
+  draggingSourceZone.value = null
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'copyMove'
+    event.dataTransfer.setData('text/plain', field.field)
+  }
+}
+
+function handleZoneDragStart(zone: ZoneKey, event: DragEvent) {
+  const placed = chartConfig.value[zone]
+  if (!placed)
+    return
+  const info: ChartFieldInfo = fieldInfos.value.find(f => f.field === placed.field) ?? {
+    field: placed.field,
+    label: placed.label || placed.field,
+    role: placed.role,
+    dataType: placed.role === 'measure' ? 'number' : placed.role === 'temporal' ? 'date' : 'string',
+    uniqueCount: 0,
+    sampleValues: [],
+  }
+  draggingField.value = info
+  draggingSourceZone.value = zone
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', placed.field)
+  }
 }
 
 function handleDragEnd() {
   draggingField.value = null
+  draggingSourceZone.value = null
   dragOverZone.value = null
 }
 
 function handleDragOver(zone: ZoneKey, event: DragEvent) {
   event.preventDefault()
+  if (event.dataTransfer)
+    event.dataTransfer.dropEffect = draggingSourceZone.value ? 'move' : 'copy'
   dragOverZone.value = zone
 }
 
@@ -207,10 +235,36 @@ function handleDrop(zone: ZoneKey, event: DragEvent) {
   event.preventDefault()
   dragOverZone.value = null
 
-  if (!draggingField.value)
+  const sourceZone = draggingSourceZone.value
+  const fallbackName = event.dataTransfer?.getData('text/plain')
+  const field = draggingField.value ?? (fallbackName ? fieldInfos.value.find(f => f.field === fallbackName) ?? null : null)
+
+  draggingField.value = null
+  draggingSourceZone.value = null
+
+  if (!field)
+    return
+  if (sourceZone === zone)
     return
 
-  const field = draggingField.value
+  if (sourceZone) {
+    const sourcePlaced = chartConfig.value[sourceZone]
+    if (!sourcePlaced)
+      return
+    const targetPlaced = chartConfig.value[zone]
+    const movedField: ChartField = {
+      ...sourcePlaced,
+      aggregation: sourcePlaced.role === 'measure' ? (sourcePlaced.aggregation ?? 'sum') : undefined,
+    }
+    chartConfig.value = {
+      ...chartConfig.value,
+      [zone]: movedField,
+      [sourceZone]: targetPlaced,
+    }
+    emit('configChange', chartConfig.value)
+    return
+  }
+
   const chartField: ChartField = {
     field: field.field,
     label: field.label,
@@ -219,6 +273,25 @@ function handleDrop(zone: ZoneKey, event: DragEvent) {
   }
   chartConfig.value = { ...chartConfig.value, [zone]: chartField }
   emit('configChange', chartConfig.value)
+}
+
+function handleFieldsPanelDragOver(event: DragEvent) {
+  if (!draggingSourceZone.value)
+    return
+  event.preventDefault()
+  if (event.dataTransfer)
+    event.dataTransfer.dropEffect = 'move'
+}
+
+function handleFieldsPanelDrop(event: DragEvent) {
+  if (!draggingSourceZone.value)
+    return
+  event.preventDefault()
+  chartConfig.value = { ...chartConfig.value, [draggingSourceZone.value]: undefined }
+  emit('configChange', chartConfig.value)
+  draggingField.value = null
+  draggingSourceZone.value = null
+  dragOverZone.value = null
 }
 
 function removeField(zone: ZoneKey) {
@@ -752,7 +825,11 @@ onMounted(() => {
 
     <div class="vpg-chart-builder-content">
       <!-- Field Lists -->
-      <div class="vpg-chart-fields-panel">
+      <div
+        class="vpg-chart-fields-panel"
+        @dragover="handleFieldsPanelDragOver"
+        @drop="handleFieldsPanelDrop"
+      >
         <div class="vpg-chart-fields-section">
           <h4 class="vpg-chart-fields-title">
             <svg class="vpg-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -812,24 +889,34 @@ onMounted(() => {
           <label class="vpg-chart-zone-label">{{ zone.label }}</label>
           <div
             class="vpg-chart-drop-zone"
-            :class="{ 'vpg-zone-optional': zone.optional, 'drag-over': dragOverZone === zone.key, 'has-field': chartConfig[zone.key] }"
+            :class="{
+              'vpg-zone-optional': zone.optional,
+              'drag-over': dragOverZone === zone.key,
+              'has-field': chartConfig[zone.key],
+              'is-dragging': draggingSourceZone === zone.key,
+            }"
+            :draggable="Boolean(chartConfig[zone.key])"
+            @dragstart="handleZoneDragStart(zone.key, $event)"
+            @dragend="handleDragEnd"
             @dragover="handleDragOver(zone.key, $event)"
             @dragleave="handleDragLeave"
             @drop="handleDrop(zone.key, $event)"
           >
             <template v-if="chartConfig[zone.key]">
+              <span class="vpg-drag-handle" aria-hidden="true">⋮⋮</span>
               <span class="vpg-zone-field-name">{{ zoneFieldLabel(chartConfig[zone.key]) }}</span>
               <select
                 v-if="zone.showAggregation && chartConfig[zone.key]?.role === 'measure'"
                 class="vpg-zone-aggregation"
                 :value="chartConfig[zone.key]?.aggregation || 'sum'"
+                @mousedown.stop
                 @change="updateAggregation(zone.key, ($event.target as HTMLSelectElement).value as ChartAggregation)"
               >
                 <option v-for="agg in CHART_AGGREGATIONS" :key="agg.value" :value="agg.value">
                   {{ agg.symbol }}
                 </option>
               </select>
-              <button class="vpg-zone-remove-btn" :aria-label="`Remove ${zone.label}`" @click="removeField(zone.key)">
+              <button class="vpg-zone-remove-btn" :aria-label="`Remove ${zone.label}`" @mousedown.stop @click="removeField(zone.key)">
                 <svg class="vpg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M6 18L18 6M6 6l12 12" />
                 </svg>

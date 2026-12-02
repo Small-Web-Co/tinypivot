@@ -69,8 +69,13 @@ const { showWatermark, canUsePivot, isDemo } = useLicense()
 // Drag state
 const dragOverArea = ref<'row' | 'column' | 'value' | null>(null)
 
-// Reorder drag state
-const reorderDragSource = ref<{ zone: 'row' | 'column', index: number } | null>(null)
+// Reorder & cross-shelf chip drag state
+const reorderDragSource = ref<{
+  zone: 'row' | 'column' | 'value'
+  index: number
+  field: string
+  aggregation?: AggregationFunction
+} | null>(null)
 const reorderDropTarget = ref<{ zone: 'row' | 'column', index: number } | null>(null)
 
 // Use getAggregationLabel and getAggregationSymbol from core
@@ -378,21 +383,30 @@ function handleDragLeave() {
 
 function handleDrop(area: 'row' | 'column' | 'value', event: DragEvent) {
   event.preventDefault()
-  const field = event.dataTransfer?.getData('text/plain')
+  const source = reorderDragSource.value
+  const field = source?.field ?? event.dataTransfer?.getData('text/plain')
 
-  // Skip if this is a reorder operation (handled by chip drop)
-  if (!field || field.startsWith('reorder:')) {
-    dragOverArea.value = null
+  dragOverArea.value = null
+  reorderDragSource.value = null
+  reorderDropTarget.value = null
+
+  if (!field)
     return
-  }
+  if (source && source.zone === area)
+    return
 
-  if (props.rowFields.includes(field))
-    emit('removeRowField', field)
-  if (props.columnFields.includes(field))
-    emit('removeColumnField', field)
-  const existingValue = props.valueFields.find(v => v.field === field)
-  if (existingValue)
-    emit('removeValueField', field, existingValue.aggregation)
+  if (source?.zone === 'value' && source.aggregation) {
+    emit('removeValueField', field, source.aggregation)
+  }
+  else {
+    if (props.rowFields.includes(field))
+      emit('removeRowField', field)
+    if (props.columnFields.includes(field))
+      emit('removeColumnField', field)
+    const existingValue = props.valueFields.find(v => v.field === field)
+    if (existingValue)
+      emit('removeValueField', field, existingValue.aggregation)
+  }
 
   switch (area) {
     case 'row':
@@ -402,18 +416,17 @@ function handleDrop(area: 'row' | 'column' | 'value', event: DragEvent) {
       emit('addColumnField', field)
       break
     case 'value':
-      emit('addValueField', field, 'sum')
+      emit('addValueField', field, source?.aggregation ?? 'sum')
       break
   }
-  dragOverArea.value = null
 }
 
-// Reorder handlers for chips within zones
-function handleChipDragStart(zone: 'row' | 'column', index: number, event: DragEvent) {
-  reorderDragSource.value = { zone, index }
+// Drag handlers for chips on shelves (supports same-shelf reorder and cross-shelf moves)
+function handleChipDragStart(zone: 'row' | 'column' | 'value', index: number, field: string, event: DragEvent, aggregation?: AggregationFunction) {
+  reorderDragSource.value = { zone, index, field, aggregation }
   event.dataTransfer!.effectAllowed = 'move'
-  event.dataTransfer!.setData('text/plain', `reorder:${zone}:${index}`)
-  // Add a slight delay to ensure visual feedback
+  event.dataTransfer!.setData('text/plain', field)
+  // Clear any stale zone drag-over state
   requestAnimationFrame(() => {
     dragOverArea.value = null
   })
@@ -422,11 +435,12 @@ function handleChipDragStart(zone: 'row' | 'column', index: number, event: DragE
 function handleChipDragEnd() {
   reorderDragSource.value = null
   reorderDropTarget.value = null
+  dragOverArea.value = null
 }
 
 function handleChipDragOver(zone: 'row' | 'column', index: number, event: DragEvent) {
   event.preventDefault()
-  // Only handle reorder within same zone
+  // Same-shelf reorder highlights the target chip; cross-shelf drags bubble to the shelf
   if (reorderDragSource.value && reorderDragSource.value.zone === zone) {
     event.dataTransfer!.dropEffect = 'move'
     reorderDropTarget.value = { zone, index }
@@ -438,12 +452,13 @@ function handleChipDragLeave() {
 }
 
 function handleChipDrop(zone: 'row' | 'column', targetIndex: number, event: DragEvent) {
-  event.preventDefault()
-  event.stopPropagation()
-
+  // Let cross-shelf chip drags and sidebar field drops bubble up to the shelf's handleDrop
   if (!reorderDragSource.value || reorderDragSource.value.zone !== zone) {
     return
   }
+
+  event.preventDefault()
+  event.stopPropagation()
 
   const sourceIndex = reorderDragSource.value.index
   if (sourceIndex === targetIndex) {
@@ -469,7 +484,7 @@ function handleChipDrop(zone: 'row' | 'column', targetIndex: number, event: Drag
   reorderDropTarget.value = null
 }
 
-function isChipDragSource(zone: 'row' | 'column', index: number): boolean {
+function isChipDragSource(zone: 'row' | 'column' | 'value', index: number): boolean {
   return reorderDragSource.value?.zone === zone && reorderDragSource.value?.index === index
 }
 
@@ -700,7 +715,7 @@ function onDrillThroughGrandTotal() {
                 'vpg-chip-drop-target': isChipDropTarget('row', idx),
               }"
               draggable="true"
-              @dragstart="handleChipDragStart('row', idx, $event)"
+              @dragstart="handleChipDragStart('row', idx, field, $event)"
               @dragend="handleChipDragEnd"
               @dragover="handleChipDragOver('row', idx, $event)"
               @dragleave="handleChipDragLeave"
@@ -738,7 +753,7 @@ function onDrillThroughGrandTotal() {
                 'vpg-chip-drop-target': isChipDropTarget('column', idx),
               }"
               draggable="true"
-              @dragstart="handleChipDragStart('column', idx, $event)"
+              @dragstart="handleChipDragStart('column', idx, field, $event)"
               @dragend="handleChipDragEnd"
               @dragover="handleChipDragOver('column', idx, $event)"
               @dragleave="handleChipDragLeave"
@@ -768,14 +783,18 @@ function onDrillThroughGrandTotal() {
           </div>
           <div class="vpg-zone-chips">
             <div
-              v-for="vf in valueFields"
+              v-for="(vf, idx) in valueFields"
               :key="`${vf.field}-${vf.aggregation}`"
               class="vpg-mini-chip vpg-value-chip"
-              :class="{ 'vpg-calc-chip': isCalculatedField(vf.field) }"
+              :class="{ 'vpg-calc-chip': isCalculatedField(vf.field), 'vpg-chip-dragging': isChipDragSource('value', idx) }"
+              draggable="true"
+              @dragstart="handleChipDragStart('value', idx, vf.field, $event, vf.aggregation)"
+              @dragend="handleChipDragEnd"
             >
+              <span class="vpg-drag-handle">⋮⋮</span>
               <span class="vpg-agg-symbol">{{ isCalculatedField(vf.field) ? 'ƒ' : getAggregationSymbol(vf.aggregation) }}</span>
               <span class="vpg-mini-name">{{ getValueFieldDisplayName(vf.field) }}</span>
-              <button class="vpg-mini-remove" @click="emit('removeValueField', vf.field, vf.aggregation)">
+              <button class="vpg-mini-remove" @click.stop="emit('removeValueField', vf.field, vf.aggregation)">
                 ×
               </button>
             </div>

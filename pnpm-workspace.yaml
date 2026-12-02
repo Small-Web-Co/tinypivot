@@ -4,6 +4,7 @@ trustPolicy: no-downgrade
 
 packages:
   - 'packages/*'
+  - '!packages/paseo-plugin'
   - 'examples/*'
   - '!examples/stackblitz-react'
   - '!examples/stackblitz-vue'

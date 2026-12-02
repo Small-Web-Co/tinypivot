@@ -2,7 +2,7 @@ import type { ChartConfig, TerminalPalette } from '@smallwebco/tinypivot-core'
 import type { TerminalFormatOptions } from './card.js'
 import type { StoredDataset } from './store.js'
 import { getChartTypeInfo, inferChartValueFormat, processChartData, processChartDataForScatter } from '@smallwebco/tinypivot-core'
-import { ansiFg, ansiFgBold, BRAILLE_BITS, CARD_DIVIDER, formatCompactNumber, padEndVisual, padStartVisual, renderPreciseBar, renderSpacedBar, resolveTerminalPalette, SERIES_GLYPHS, truncateVisual, visualWidth, wrapInCard } from './card.js'
+import { ansiFg, ansiFgBold, BRAILLE_BITS, CARD_DIVIDER, formatCompactNumber, isFramedCard, padEndVisual, padStartVisual, renderPreciseBar, renderSpacedBar, resolveTerminalPalette, SERIES_GLYPHS, truncateVisual, visualWidth, wrapInCard } from './card.js'
 
 /**
  * Charts drawn in text for terminals: braille lines and areas, bars, and the other chart kinds,
@@ -63,8 +63,8 @@ function renderBrailleLineBody(
   filledArea = false,
   nonAdditive = false,
   valueFormat: 'number' | 'percent' | 'currency' = 'number',
+  chartCols = 58,
 ): BraillePlot {
-  const chartCols = 58
   const chartRows = 8
   const pxW = chartCols * 2
   const pxH = chartRows * 4
@@ -243,11 +243,13 @@ interface ChartContext {
   grandTotal: number
   pal?: TerminalPalette
   liveRow: string | null
+  companionUrl?: string
   statsLine: string
   /** Why the card is not the chart asked for, when a text card cannot draw that kind. */
   note?: string
   footerLeft: string
   raw?: boolean
+  framed: boolean
 }
 
 function fmt(ctx: ChartContext, val: number): string {
@@ -268,7 +270,14 @@ function frame(ctx: ChartContext, badge: string, body: string[], kind: string, s
   if (ctx.liveRow)
     body.push(ctx.liveRow)
   const footerRight = `${ctx.dataset.rows.length.toLocaleString()} rows · ${kind}`
-  return wrapInCard(ctx.title, badge, body, ctx.footerLeft, footerRight, 66, { palette: ctx.pal, raw: ctx.raw })
+  const card = wrapInCard(ctx.title, badge, body, ctx.footerLeft, footerRight, ctx.framed ? 66 : 56, {
+    palette: ctx.pal,
+    raw: ctx.raw,
+    framed: ctx.framed,
+  })
+  if (!ctx.framed && !ctx.raw && ctx.companionUrl)
+    return `${card}\nStudio: ${ctx.companionUrl}`
+  return card
 }
 
 function totalBadge(ctx: ChartContext): string {
@@ -326,7 +335,7 @@ function lineCard(ctx: ChartContext): string {
     values: s.data.map(val => (val !== null && Number.isFinite(val) ? val : null)),
   }))
   const multi = series.length > 1
-  const plot = renderBrailleLineBody(categories, series, ctx.config.type === 'area', ctx.nonAdditive, ctx.valueFormat)
+  const plot = renderBrailleLineBody(categories, series, ctx.config.type === 'area', ctx.nonAdditive, ctx.valueFormat, ctx.framed ? 58 : 36)
   const body = plot.lines.map((row, i) => {
     if (!ctx.pal)
       return row
@@ -342,13 +351,23 @@ function lineCard(ctx: ChartContext): string {
 }
 
 const MAX_BAR_ENTRIES = 14
-const BAR_WIDTH = 34
+const FRAMED_BAR_WIDTH = 34
+const OPEN_BAR_WIDTH = 18
+
+function chartBarWidth(ctx: ChartContext): number {
+  return ctx.framed ? FRAMED_BAR_WIDTH : OPEN_BAR_WIDTH
+}
+
+function chartMaxLabel(ctx: ChartContext, framedMax = 20): number {
+  return ctx.framed ? framedMax : Math.min(framedMax, 14)
+}
 
 function barRow(ctx: ChartContext, label: string, labelWidth: number, bar: string, barPlainWidth: number, value: number, valWidth: number, pct?: number): string {
+  const barWidth = chartBarWidth(ctx)
   const labelText = paint(ctx, 'text', padEndVisual(truncateVisual(label, labelWidth), labelWidth))
   const valueText = padStartVisual(fmt(ctx, value), valWidth)
   const pctText = pct === undefined ? '' : `  ${paint(ctx, 'muted', `${pct.toFixed(1).padStart(5)}%`)}`
-  return `${labelText} ${paint(ctx, 'border', '│')} ${bar}${' '.repeat(Math.max(0, BAR_WIDTH - barPlainWidth))} ${ctx.pal ? ansiFgBold(ctx.pal.text, valueText) : valueText}${pctText}`
+  return `${labelText} ${paint(ctx, 'border', '│')} ${bar}${' '.repeat(Math.max(0, barWidth - barPlainWidth))} ${ctx.pal ? ansiFgBold(ctx.pal.text, valueText) : valueText}${pctText}`
 }
 
 function seriesLegend(ctx: ChartContext): string {
@@ -371,11 +390,12 @@ function stackedCard(ctx: ChartContext): string {
     segments: ctx.processed.series.map(s => Math.max(0, Number(s.data[idx]) || 0)),
   }))
   const maxVal = Math.max(...entries.map(e => Math.abs(e.total)), 1)
-  const labelWidth = Math.min(20, Math.max(...entries.map(e => visualWidth(e.label)), 6))
+  const barWidth = chartBarWidth(ctx)
+  const labelWidth = Math.min(chartMaxLabel(ctx, 20), Math.max(...entries.map(e => visualWidth(e.label)), 6))
   const valWidth = Math.max(...entries.map(e => visualWidth(fmt(ctx, e.total))), 5)
   const body = [seriesLegend(ctx), '']
   for (const entry of entries) {
-    const width = entry.total === 0 ? 0 : Math.max(1, Math.round((Math.abs(entry.total) / maxVal) * BAR_WIDTH))
+    const width = entry.total === 0 ? 0 : Math.max(1, Math.round((Math.abs(entry.total) / maxVal) * barWidth))
     const sum = entry.segments.reduce((a, b) => a + b, 0) || 1
     let used = 0
     let bar = ''
@@ -419,14 +439,15 @@ function groupedCard(ctx: ChartContext): string {
   const categories = ctx.processed.categories.slice(0, MAX_GROUPED_CATEGORIES)
   const bars = categories.flatMap((cat, idx) => series.map(s => ({ label: `${cat} · ${s.name}`, value: Number(s.data[idx]) || 0 })))
   const maxVal = Math.max(...bars.map(bar => Math.abs(bar.value)), 1)
-  const labelWidth = Math.min(18, Math.max(...series.map(s => visualWidth(s.name)), 6))
+  const barWidth = chartBarWidth(ctx)
+  const labelWidth = Math.min(chartMaxLabel(ctx, 18), Math.max(...series.map(s => visualWidth(s.name)), 6))
   const valWidth = Math.max(...bars.map(bar => visualWidth(fmt(ctx, bar.value))), 5)
   const body = [seriesLegend(ctx), '']
   categories.forEach((cat, idx) => {
     body.push(paint(ctx, 'text', truncateVisual(String(cat), 40)))
     series.forEach((s, i) => {
       const value = Number(s.data[idx]) || 0
-      const plain = renderPreciseBar(Math.abs(value) / maxVal, BAR_WIDTH).replace(/[█▏▎▍▌▋▊▉]/g, m => (m === '█' ? SERIES_GLYPHS[i] : m))
+      const plain = renderPreciseBar(Math.abs(value) / maxVal, barWidth).replace(/[█▏▎▍▌▋▊▉]/g, m => (m === '█' ? SERIES_GLYPHS[i] : m))
       body.push(`  ${barRow(ctx, s.name, labelWidth, paintSeries(ctx, i, plain), visualWidth(plain), value, valWidth)}`)
     })
   })
@@ -439,10 +460,11 @@ function groupedCard(ctx: ChartContext): string {
 function barCard(ctx: ChartContext): string {
   const entries = ctx.processed.categories.slice(0, MAX_BAR_ENTRIES).map((cat, idx) => ({ label: String(cat), total: ctx.totalsPerCat[idx] }))
   const maxVal = Math.max(...entries.map(e => Math.abs(e.total)), 1)
-  const labelWidth = Math.min(20, Math.max(...entries.map(e => visualWidth(e.label)), 6))
+  const barWidth = chartBarWidth(ctx)
+  const labelWidth = Math.min(chartMaxLabel(ctx, 20), Math.max(...entries.map(e => visualWidth(e.label)), 6))
   const valWidth = Math.max(...entries.map(e => visualWidth(fmt(ctx, e.total))), 5)
   const body = entries.map((entry) => {
-    const plain = renderSpacedBar(Math.abs(entry.total) / maxVal, BAR_WIDTH)
+    const plain = renderSpacedBar(Math.abs(entry.total) / maxVal, barWidth)
     const pct = !ctx.nonAdditive && ctx.grandTotal > 0 ? (entry.total / ctx.grandTotal) * 100 : undefined
     return barRow(ctx, entry.label, labelWidth, paint(ctx, 'accent', plain), visualWidth(plain), entry.total, valWidth, pct)
   })
@@ -462,10 +484,11 @@ function shareCard(ctx: ChartContext): string {
   if (rest > 0)
     shown.push({ label: `Other (${slices.length - MAX_SHARE_SLICES})`, value: rest })
   const total = shown.reduce((sum, s) => sum + s.value, 0) || 1
-  const labelWidth = Math.min(20, Math.max(...shown.map(s => visualWidth(s.label)), 6))
+  const barWidth = chartBarWidth(ctx)
+  const labelWidth = Math.min(chartMaxLabel(ctx, 20), Math.max(...shown.map(s => visualWidth(s.label)), 6))
   const valWidth = Math.max(...shown.map(s => visualWidth(fmt(ctx, s.value))), 5)
   const body = shown.map((slice, i) => {
-    const plain = renderSpacedBar(slice.value / total, BAR_WIDTH)
+    const plain = renderSpacedBar(slice.value / total, barWidth)
     return barRow(ctx, slice.label, labelWidth, paintSeries(ctx, i, plain), visualWidth(plain), slice.value, valWidth, (slice.value / total) * 100)
   })
   const top = shown[0]
@@ -505,7 +528,7 @@ function scatterCard(ctx: ChartContext): string | null {
   const points = data.series.flatMap((s, i) => s.data.map(p => ({ ...p, series: i })))
   if (points.length === 0)
     return null
-  const cols = 58
+  const cols = ctx.framed ? 58 : 36
   const rows = 10
   const grid = Array.from({ length: rows }, () => Array.from<number>({ length: cols }).fill(0))
   const owners = Array.from({ length: rows }, () => Array.from<number>({ length: cols }).fill(-1))
@@ -594,8 +617,9 @@ export function formatTerminalChart(
     if (v < totalsPerCat[low])
       low = i
   })
+  const framed = isFramedCard(options)
   const pal = resolveTerminalPalette(options.colorTheme)
-  const live = options.companionUrl ? `↗ Live: ${options.companionUrl}` : null
+  const live = framed && options.companionUrl ? `↗ Live: ${options.companionUrl}` : null
   const valueFormat = chartConfig.options?.valueFormat ?? inferChartValueFormat(chartConfig.yAxis.field, chartConfig.options?.title)
   const ctx: ChartContext = {
     dataset,
@@ -608,12 +632,14 @@ export function formatTerminalChart(
     grandTotal,
     pal,
     liveRow: live && pal ? ansiFg(pal.accent, live) : live,
+    companionUrl: options.companionUrl,
     statsLine: `▲ Peak: ${truncateVisual(String(processed.categories[peak]), 14)} (${formatCompactNumber(totalsPerCat[peak], valueFormat)})`
       + `  ·  ▼ Low: ${truncateVisual(String(processed.categories[low]), 14)} (${formatCompactNumber(totalsPerCat[low], valueFormat)})`
       + `  ·  ◆ Avg: ${formatCompactNumber(grandTotal / totalsPerCat.length, valueFormat)}`,
     note: fallback?.note,
     footerLeft: options.showBranding !== false ? 'tiny-pivot.com' : '',
     raw: options.raw,
+    framed,
   }
   return chartCard(ctx)
 }

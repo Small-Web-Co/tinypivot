@@ -69,6 +69,21 @@ function extractFencedCardLines(markdown: string): string[] {
   return match[1].split('\n')
 }
 
+function assertOpenCard(markdown: string) {
+  const lines = extractFencedCardLines(markdown)
+  expect(lines.length).toBeGreaterThanOrEqual(4)
+  expect(lines[0].startsWith('╭─')).toBe(true)
+  expect(lines[0].endsWith('─╮')).toBe(false)
+  expect(lines[lines.length - 1].startsWith('╰')).toBe(true)
+  expect(lines[lines.length - 1].endsWith('╯')).toBe(false)
+  const dividerIdx = lines.findIndex(l => l.startsWith('├'))
+  for (const [idx, line] of lines.entries()) {
+    expect(line).toBe(line.trimEnd())
+    if (dividerIdx > 0 && idx > 0 && idx < dividerIdx)
+      expect(visualWidth(line)).toBeLessThanOrEqual(60)
+  }
+}
+
 function assertUniformCardBorderWidth(markdown: string) {
   const lines = extractFencedCardLines(markdown)
   expect(lines.length).toBeGreaterThanOrEqual(4)
@@ -281,7 +296,7 @@ describe('shareable terminal chart and pivot cards', () => {
       type: 'line',
       xAxis: { field: 'month', role: 'dimension' },
       yAxis: { field: 'revenue', role: 'measure', aggregation: 'sum' },
-    }, { showBranding: true })
+    }, { showBranding: true, framed: true })
 
     assertUniformCardBorderWidth(freeCard)
     expect(freeCard).toContain('╭─')
@@ -297,9 +312,18 @@ describe('shareable terminal chart and pivot cards', () => {
       type: 'line',
       xAxis: { field: 'month', role: 'dimension' },
       yAxis: { field: 'revenue', role: 'measure', aggregation: 'sum' },
-    }, { showBranding: false })
+    }, { showBranding: false, framed: true })
     assertUniformCardBorderWidth(proCard)
     expect(proCard).not.toContain('tiny-pivot.com')
+
+    // Default Markdown chat output uses open-right cards so proportional mobile fonts stay aligned
+    const mobileCard = formatTerminalChart(ds, {
+      type: 'line',
+      xAxis: { field: 'month', role: 'dimension' },
+      yAxis: { field: 'revenue', role: 'measure', aggregation: 'sum' },
+    }, { showBranding: false, companionUrl: 'http://127.0.0.1:47317/s/demo' })
+    assertOpenCard(mobileCard)
+    expect(mobileCard).toContain('\nStudio: http://127.0.0.1:47317/s/demo')
   })
 
   it('renders stacked bar cards with shade glyph legend and exact border width even on long/Unicode titles', () => {
@@ -325,7 +349,7 @@ describe('shareable terminal chart and pivot cards', () => {
       xAxis: { field: 'quarter', role: 'dimension' },
       yAxis: { field: 'revenue', role: 'measure', aggregation: 'sum' },
       seriesField: { field: 'region', role: 'dimension' },
-    }, { showBranding: true })
+    }, { showBranding: true, framed: true })
 
     assertUniformCardBorderWidth(stackedCard)
     expect(stackedCard).toContain('█')
@@ -354,14 +378,14 @@ describe('shareable terminal chart and pivot cards', () => {
       type: 'bar',
       xAxis: { field: 'route', role: 'dimension' },
       yAxis: { field: 'ms', role: 'measure', aggregation: 'sum' },
-    }, { showBranding: false })
+    }, { showBranding: false, framed: true })
 
     assertUniformCardBorderWidth(barCard)
     expect(barCard).toContain('▆')
     expect(barCard).not.toContain('tiny-pivot.com')
   })
 
-  it('renders a box-drawn pivot table with inline sparklines, Total row, exact width, and Free vs Pro branding', () => {
+  it('renders a GFM Markdown pivot table by default and a framed box card in TTY/pi mode', () => {
     const store = new DatasetStore()
     const ds = store.register({
       name: 'Quarterly Sales',
@@ -377,13 +401,30 @@ describe('shareable terminal chart and pivot cards', () => {
       ],
     })
 
+    // Default Markdown chat output: GFM table, immune to proportional mobile fonts
+    const mdPivot = formatPivotSummary(ds, {
+      rowFields: ['region'],
+      columnFields: ['quarter'],
+      valueFields: [{ field: 'revenue', aggregation: 'sum' }],
+      showRowTotals: true,
+      showColumnTotals: true,
+    }, 'http://127.0.0.1:51234', { showBranding: true })
+    expect(mdPivot).not.toContain('```text')
+    expect(mdPivot).toContain('| region | Q1 | Q2 | Q3 | Trend | Total |')
+    expect(mdPivot).toContain('| :--- | ---: | ---: | ---: | :---: | ---: |')
+    expect(mdPivot).toContain('| **Total** |')
+    expect(mdPivot).toContain('tiny-pivot.com')
+    expect(mdPivot).toContain('Studio: http://127.0.0.1:51234')
+    expect(/[▁▂▃▄▅▆▇█]/.test(mdPivot)).toBe(true)
+
+    // Framed TTY/pi mode preserves exact uniform box borders and Free vs Pro branding
     const freePivot = formatPivotSummary(ds, {
       rowFields: ['region'],
       columnFields: ['quarter'],
       valueFields: [{ field: 'revenue', aggregation: 'sum' }],
       showRowTotals: true,
       showColumnTotals: true,
-    }, undefined, { showBranding: true })
+    }, undefined, { showBranding: true, framed: true })
 
     assertUniformCardBorderWidth(freePivot)
     expect(freePivot).toContain('╭─')
@@ -398,7 +439,7 @@ describe('shareable terminal chart and pivot cards', () => {
       valueFields: [{ field: 'revenue', aggregation: 'sum' }],
       showRowTotals: true,
       showColumnTotals: true,
-    }, undefined, { showBranding: false })
+    }, undefined, { showBranding: false, framed: true })
 
     assertUniformCardBorderWidth(proPivot)
     expect(proPivot).not.toContain('tiny-pivot.com')
@@ -523,7 +564,7 @@ describe('mCP default-chart routing instructions & idempotent CLAUDE.md rule inj
       yAxis: { field: 'revenue', role: 'measure', aggregation: 'sum' },
       seriesField: { field: 'year', role: 'dimension' },
       options: { title: 'Acme Revenue YoY (2025 vs 2026)' },
-    })
+    }, { framed: true })
 
     assertUniformCardBorderWidth(card)
     expect(card).toContain('━━ 2025')
@@ -537,7 +578,7 @@ describe('mCP default-chart routing instructions & idempotent CLAUDE.md rule inj
       'http://127.0.0.1:51234',
     )
     expect(summary).toContain('Show the card above to the user verbatim.')
-    expect(summary).toContain('↗ Live: http://127.0.0.1:51234')
+    expect(summary).toContain('Studio: http://127.0.0.1:51234')
 
     // Beside the inline widget, the model is told not to repeat the card, even with the Studio running.
     const besideWidget = formatDatasetSummary(ds, 'http://127.0.0.1:51234', { shownBy: 'widget' })
@@ -563,14 +604,14 @@ describe('mCP default-chart routing instructions & idempotent CLAUDE.md rule inj
     const coloredWidths = coloredStacked.split('\n').map(l => visualWidth(l))
     expect(new Set(coloredWidths).size).toBe(1)
 
-    // Pivot card embeds live link directly inside the framed box
+    // Framed pivot card (pi / TTY) embeds live link directly inside the framed box
     const livePivot = formatPivotSummary(ds, {
       rowFields: ['month'],
       columnFields: ['year'],
       valueFields: [{ field: 'revenue', aggregation: 'sum' }],
       showRowTotals: true,
       showColumnTotals: true,
-    }, 'http://127.0.0.1:51234', { showBranding: false })
+    }, 'http://127.0.0.1:51234', { showBranding: false, framed: true })
     assertUniformCardBorderWidth(livePivot)
     expect(livePivot).toContain('↗ Live: http://127.0.0.1:51234')
   })
@@ -806,7 +847,7 @@ describe('presentation-only non-additive measure guardrails (share/rate/ratio)',
       yAxis: { field: 'share_pct', role: 'measure', aggregation: 'sum' },
       seriesField: { field: 'drug', role: 'dimension' },
       options: { title: 'Asthma Biologic Monthly TRx Share (%)' },
-    })
+    }, { framed: true })
     assertUniformCardBorderWidth(multiLine)
     expect(multiLine).not.toContain('Total ')
     expect(multiLine).toContain('Range ')
@@ -818,7 +859,7 @@ describe('presentation-only non-additive measure guardrails (share/rate/ratio)',
       xAxis: { field: 'month', role: 'dimension' },
       yAxis: { field: 'share_pct', role: 'measure', aggregation: 'avg' },
       options: { title: 'Average Share (%)' },
-    })
+    }, { framed: true })
     assertUniformCardBorderWidth(singleLine)
     expect(singleLine).not.toContain('Total ')
     expect(singleLine).toContain('Avg ')
@@ -829,7 +870,7 @@ describe('presentation-only non-additive measure guardrails (share/rate/ratio)',
       xAxis: { field: 'month', role: 'dimension' },
       yAxis: { field: 'share_pct', role: 'measure', aggregation: 'sum' },
       seriesField: { field: 'drug', role: 'dimension' },
-    })
+    }, { framed: true })
     assertUniformCardBorderWidth(stackedShareBar)
     expect(stackedShareBar).not.toContain('Total ')
     expect(stackedShareBar).toContain('Avg ')

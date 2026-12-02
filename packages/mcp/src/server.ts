@@ -1238,7 +1238,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         ...(filterFields ? { filterFields } : {}),
       }, sessionKey)
 
-      const asciiChart = formatTerminalChart(ds, chartConfig, { showBranding: !isPro })
+      const asciiChart = formatTerminalChart(ds, chartConfig, cardFormat())
       const summaryParts: string[] = []
       if (ds.truncatedForFreeTier) {
         summaryParts.push(

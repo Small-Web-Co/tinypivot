@@ -41,6 +41,12 @@ export interface TerminalFormatOptions {
   colorTheme?: ChartThemePreset
   /** Omit Markdown ```text fences (for direct TTY CLI output) */
   raw?: boolean
+  /**
+   * Draw a closed, uniform-width Unicode box frame (best for monospace TTYs and pi's TUI).
+   * Defaults to true when `raw` is set or `shownBy === 'pi'`; defaults to false in Markdown chat
+   * so charts use an open-right layout and pivots use native GFM tables that stay aligned on mobile.
+   */
+  framed?: boolean
   /** Remind the model, in a terminal, to show the card to the user. Off when cards are not reprinted. */
   reprintNote?: boolean
   /**
@@ -50,6 +56,12 @@ export interface TerminalFormatOptions {
   shownBy?: 'widget' | 'pi'
   /** Prefer a compact exact Markdown table over a 1-metric chart when rows/columns fit (used by analytical SQL queries without explicit chartConfig). */
   preferSmallTable?: boolean
+}
+
+export function isFramedCard(options: TerminalFormatOptions = {}): boolean {
+  if (options.framed !== undefined)
+    return options.framed
+  return Boolean(options.raw || options.shownBy === 'pi')
 }
 
 function codePointDisplayWidth(cp: number): number {
@@ -310,6 +322,54 @@ export function resolveTerminalPalette(theme?: ChartThemePreset, env: NodeJS.Pro
   return adaptPaletteForTerminal(base, isLightTerminal(env))
 }
 
+function wrapOpenCard(
+  title: string,
+  rightBadge: string,
+  bodyLines: string[],
+  footerLeft: string,
+  footerRight: string,
+  maxWidth: number,
+  options: { palette?: TerminalPalette, raw?: boolean },
+): string {
+  const pal = options.palette
+  const contentLines = bodyLines.filter(l => l !== CARD_DIVIDER)
+  const longestBody = Math.min(maxWidth, Math.max(...contentLines.map(l => visualWidth(l)), 0))
+  const ruleLen = Math.min(44, Math.max(24, longestBody))
+  const safeRight = rightBadge ? truncateVisual(rightBadge, 24) : ''
+  const maxTitleW = Math.max(12, maxWidth - (safeRight ? visualWidth(safeRight) + 4 : 0))
+  const safeTitle = truncateVisual(title, maxTitleW)
+  const topPlain = safeRight ? `╭─ ${safeTitle} ── ${safeRight}` : `╭─ ${safeTitle} ──`
+  const topBorder = pal
+    ? safeRight
+      ? `${ansiFg(pal.border, '╭─ ')}${ansiFgBold(pal.text, safeTitle)}${ansiFg(pal.border, ' ── ')}${ansiFg(pal.accent, safeRight)}`
+      : `${ansiFg(pal.border, '╭─ ')}${ansiFgBold(pal.text, safeTitle)}${ansiFg(pal.border, ' ──')}`
+    : topPlain
+  const dividerPlain = `├${'─'.repeat(ruleLen)}`
+  const dividerLine = pal ? ansiFg(pal.border, dividerPlain) : dividerPlain
+  const edge = pal ? ansiFg(pal.border, '│') : '│'
+
+  let pastDivider = false
+  const renderedBody = bodyLines.map((line) => {
+    if (line === CARD_DIVIDER) {
+      pastDivider = true
+      return dividerLine
+    }
+    const lineLimit = pastDivider ? 82 : maxWidth
+    const clipped = visualWidth(line) > lineLimit ? truncateVisual(line, lineLimit) : line
+    const trimmed = clipped.trimEnd()
+    return trimmed ? `${edge} ${trimmed}` : edge
+  })
+
+  const footerParts = [footerLeft, footerRight].filter(Boolean)
+  const botPlain = footerParts.length > 0
+    ? `╰─ ${truncateVisual(footerParts.join(' · '), maxWidth)}`
+    : `╰${'─'.repeat(ruleLen)}`
+  const bottomBorder = pal ? ansiFg(pal.border, botPlain) : botPlain
+  if (options.raw)
+    return [topBorder, ...renderedBody, bottomBorder].join('\n')
+  return ['```text', topBorder, ...renderedBody, bottomBorder, '```'].join('\n')
+}
+
 export function wrapInCard(
   title: string,
   rightBadge: string,
@@ -317,8 +377,12 @@ export function wrapInCard(
   footerLeft: string,
   footerRight: string,
   minWidth = 66,
-  options: { palette?: TerminalPalette, raw?: boolean } = {},
+  options: { palette?: TerminalPalette, raw?: boolean, framed?: boolean } = {},
 ): string {
+  if (options.framed === false) {
+    return wrapOpenCard(title, rightBadge, bodyLines, footerLeft, footerRight, Math.min(60, Math.max(48, minWidth)), options)
+  }
+
   const pal = options.palette
   const contentLines = bodyLines.filter(l => l !== CARD_DIVIDER)
   const longestBody = Math.max(...contentLines.map(l => visualWidth(l)), 0)

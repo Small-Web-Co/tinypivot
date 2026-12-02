@@ -2,7 +2,7 @@ import type { ChartConfig, PivotConfig } from '@smallwebco/tinypivot-core'
 import type { TerminalFormatOptions } from './card.js'
 import type { ColumnSummary, StoredDataset } from './store.js'
 import { buildChartStory, computePivotResult, describeUnmatchedRegions, processChartDataForChoropleth, reviewChart } from '@smallwebco/tinypivot-core'
-import { buildBottomBorder, buildTopBorder, padEndVisual, padStartVisual, renderSparkline, truncateVisual, visualWidth } from './card.js'
+import { buildBottomBorder, buildTopBorder, isFramedCard, padEndVisual, padStartVisual, renderSparkline, truncateVisual, visualWidth } from './card.js'
 import { DISTINCT_COUNT_CAP } from './store.js'
 import { detectNonAdditiveSumWarning, formatTerminalChart } from './terminal-chart.js'
 
@@ -61,7 +61,7 @@ function smallGridTable(dataset: StoredDataset, force = false, allowPreview = fa
   return lines.join('\n')
 }
 
-/** The fenced pivot table for a dataset that is in pivot view with a value to aggregate. */
+/** The rendered pivot block for a dataset in pivot view: a framed box in TTY/pi, or a GFM Markdown table in chat. */
 function pivotTableCard(dataset: StoredDataset, options: TerminalFormatOptions): string | null {
   const pivot = dataset.pivotConfig
   if (dataset.viewMode !== 'pivot' || !pivot?.valueFields?.length)
@@ -74,7 +74,7 @@ function pivotTableCard(dataset: StoredDataset, options: TerminalFormatOptions):
     ...pivot,
     valueFields: pivot.valueFields,
   }
-  return formatPivotSummary(dataset, config, options.companionUrl, options).match(/```text[\s\S]*?```/)?.[0] ?? null
+  return renderPivotBlock(dataset, config, options.companionUrl, options)
 }
 
 /** A column at the cap has at least that many values, so it reads as "1,000+". */
@@ -198,16 +198,54 @@ export function formatDatasetSummary(
   return parts.join('\n')
 }
 
-export function formatPivotSummary(
+/**
+ * Format a multi-level pivot column header without colliding identical prefixes (e.g.
+ * `pi-adapted · wall_s` vs `pi-adapted · tokens` keeps the differing leaf visible).
+ */
+export function formatPivotColumnHeader(parts: string[], maxWidth: number): string {
+  const clean = parts.filter(Boolean)
+  if (clean.length === 0)
+    return ''
+  const joined = clean.join(' · ')
+  if (visualWidth(joined) <= maxWidth)
+    return joined
+  if (clean.length === 1)
+    return truncateVisual(clean[0], maxWidth)
+  const leaf = clean[clean.length - 1]
+  const prefix = clean.slice(0, -1).join(' · ')
+  const leafBudget = Math.min(visualWidth(leaf), Math.max(4, Math.floor(maxWidth * 0.6)))
+  const safeLeaf = truncateVisual(leaf, leafBudget)
+  const sep = '·'
+  const prefixBudget = maxWidth - visualWidth(safeLeaf) - visualWidth(sep)
+  if (prefixBudget < 2)
+    return truncateVisual(leaf, maxWidth)
+  return `${truncateVisual(prefix, prefixBudget)}${sep}${safeLeaf}`
+}
+
+function escapeMarkdownCell(value: string): string {
+  return value.replace(/\|/g, '\\|').replace(/\n/g, ' ')
+}
+
+interface PreparedPivot {
+  pivotTitle: string
+  rightBadge: string
+  headers: string[]
+  dataRows: string[][]
+  totalRow: string[] | null
+  includeSparkline: boolean
+  clipNotes: string[]
+  metaRight: string
+}
+
+function preparePivotView(
   dataset: StoredDataset,
   config: PivotConfig,
-  companionUrl?: string,
-  options: TerminalFormatOptions = {},
-): string {
+  headerMaxWidth: number,
+  rowLabelMaxWidth: number,
+): PreparedPivot | null {
   const result = computePivotResult(dataset.rows, config)
-  if (!result || result.rowHeaders.length === 0) {
-    return `Configured pivot on **${dataset.name}**, but no rows matched.`
-  }
+  if (!result || result.rowHeaders.length === 0)
+    return null
 
   const maxRows = 16
   const maxCols = 6
@@ -219,11 +257,11 @@ export function formatPivotSummary(
   const colHeaders: string[] = []
   for (let c = 0; c < visibleCols; c++) {
     const parts = result.headers.map(level => level[c]).filter(Boolean)
-    colHeaders.push(truncateVisual(parts.join(' · ') || `Col ${c + 1}`, 12))
+    colHeaders.push(formatPivotColumnHeader(parts, headerMaxWidth) || `Col ${c + 1}`)
   }
 
   const headers = [
-    truncateVisual(rowFieldHeader, 20),
+    truncateVisual(rowFieldHeader, rowLabelMaxWidth),
     ...colHeaders,
     ...(includeSparkline ? ['Trend'] : []),
     ...(config.showRowTotals ? ['Total'] : []),
@@ -232,7 +270,7 @@ export function formatPivotSummary(
   const visibleRows = Math.min(result.rowHeaders.length, maxRows)
   const dataRows: string[][] = []
   for (let r = 0; r < visibleRows; r++) {
-    const label = truncateVisual(result.rowHeaders[r].join(' / '), 20)
+    const label = truncateVisual(result.rowHeaders[r].join(' / '), rowLabelMaxWidth)
     const slice = result.data[r].slice(0, visibleCols)
     const vals = slice.map(cell => cell.formattedValue || '—')
     const spark = includeSparkline
@@ -255,7 +293,28 @@ export function formatPivotSummary(
     ]
   }
 
-  // Compute exact visual column widths for rock-solid box-drawn alignment
+  const clipNotes: string[] = []
+  if (result.rowHeaders.length > maxRows)
+    clipNotes.push(`+${result.rowHeaders.length - maxRows} more rows`)
+  if (totalCols > maxCols)
+    clipNotes.push(`+${totalCols - maxCols} more cols`)
+
+  const primaryVal = config.valueFields[0]
+  const pivotTitle = primaryVal
+    ? `${dataset.name} · ${primaryVal.aggregation}(${primaryVal.field})`
+    : `${dataset.name} · Pivot`
+  const rightBadge = result.grandTotal ? `Total ${result.grandTotal.formattedValue}` : `${dataset.rows.length.toLocaleString()} rows`
+  const metaRight = `${dataset.rows.length.toLocaleString()} rows · ${result.rowHeaders.length} groups`
+
+  return { pivotTitle, rightBadge, headers, dataRows, totalRow, includeSparkline, clipNotes, metaRight }
+}
+
+function renderFramedPivotCard(
+  prepared: PreparedPivot,
+  companionUrl: string | undefined,
+  options: TerminalFormatOptions,
+): string {
+  const { pivotTitle, rightBadge, headers, dataRows, totalRow, clipNotes, metaRight } = prepared
   const widths = headers.map((h, i) => {
     const rowMax = Math.max(
       ...dataRows.map(r => visualWidth(r[i] ?? '')),
@@ -264,7 +323,6 @@ export function formatPivotSummary(
     return Math.max(visualWidth(h), rowMax, i === 0 ? 8 : 5)
   })
 
-  // Ensure card inner width is wide enough for title + badge + footer cleanly
   const computeInnerWidth = () =>
     widths.reduce((sum, w) => sum + w, 0) + (widths.length - 1) * 3
 
@@ -272,17 +330,10 @@ export function formatPivotSummary(
   const liveLabel = effectiveLiveUrl ? `↗ Live: ${effectiveLiveUrl}` : ''
   const minInner = Math.max(48, liveLabel ? visualWidth(liveLabel) + 2 : 0)
   const deficit = minInner - computeInnerWidth()
-  if (deficit > 0) {
+  if (deficit > 0)
     widths[0] += deficit
-  }
 
   const innerWidth = computeInnerWidth()
-  const primaryVal = config.valueFields[0]
-  const pivotTitle = primaryVal
-    ? `${dataset.name} · ${primaryVal.aggregation}(${primaryVal.field})`
-    : `${dataset.name} · Pivot`
-  const rightBadge = result.grandTotal ? `Total ${result.grandTotal.formattedValue}` : `${dataset.rows.length.toLocaleString()} rows`
-
   const topTitleBorder = buildTopBorder(pivotTitle, rightBadge, innerWidth)
   const topColsRule = `├─${widths.map(w => '─'.repeat(w)).join('─┬─')}─┤`
   const midRule = `├─${widths.map(w => '─'.repeat(w)).join('─┼─')}─┤`
@@ -292,7 +343,6 @@ export function formatPivotSummary(
     `│ ${cells.map((c, i) => (i === 0 ? padEndVisual(c, widths[i]) : padStartVisual(c, widths[i]))).join(' │ ')} │`
 
   const showBranding = options.showBranding !== false
-  const metaRight = `${dataset.rows.length.toLocaleString()} rows · ${result.rowHeaders.length} groups`
   const metaLeft = showBranding ? 'tiny-pivot.com' : ''
   const footerLine = buildBottomBorder(metaLeft, metaRight, innerWidth)
 
@@ -304,24 +354,18 @@ export function formatPivotSummary(
     midRule,
     ...dataRows.map(formatRow),
   ]
-  if (totalRow) {
+  if (totalRow)
     tableLines.push(midRule, formatRow(totalRow))
-  }
   tableLines.push(botColsRule)
-  const hasFooterContent = result.rowHeaders.length > maxRows || totalCols > maxCols || showBranding || Boolean(liveLabel)
+
+  const hasFooterContent = clipNotes.length > 0 || showBranding || Boolean(liveLabel)
   if (hasFooterContent) {
-    if (result.rowHeaders.length > maxRows || totalCols > maxCols) {
-      const clipNotes: string[] = []
-      if (result.rowHeaders.length > maxRows)
-        clipNotes.push(`+${result.rowHeaders.length - maxRows} more rows`)
-      if (totalCols > maxCols)
-        clipNotes.push(`+${totalCols - maxCols} more cols`)
+    if (clipNotes.length > 0) {
       const clipMsg = truncateVisual(`… ${clipNotes.join(', ')} (all interactive in TinyPivot)`, innerWidth)
       tableLines.push(`│ ${padEndVisual(clipMsg, innerWidth)} │`)
     }
-    if (liveLabel) {
+    if (liveLabel)
       tableLines.push(`│ ${padEndVisual(truncateVisual(liveLabel, innerWidth), innerWidth)} │`)
-    }
     if (showBranding) {
       const leftTxt = 'tiny-pivot.com'
       const rightTxt = truncateVisual(metaRight, Math.max(4, innerWidth - visualWidth(leftTxt) - 2))
@@ -337,19 +381,77 @@ export function formatPivotSummary(
     tableLines.pop()
     tableLines.push(`╰─${widths.map(w => '─'.repeat(w)).join('─┴─')}─╯`)
   }
-  if (options.raw) {
+  if (options.raw)
     tableLines.shift()
-  }
-  else {
+  else
     tableLines.push('```')
+
+  return tableLines.join('\n')
+}
+
+function renderMarkdownPivotTable(
+  prepared: PreparedPivot,
+  companionUrl: string | undefined,
+  options: TerminalFormatOptions,
+): string {
+  const { pivotTitle, rightBadge, headers, dataRows, totalRow, includeSparkline, clipNotes, metaRight } = prepared
+  const trendIdx = includeSparkline ? headers.indexOf('Trend') : -1
+  const alignRow = headers.map((_, i) => (i === 0 ? ':---' : i === trendIdx ? ':---:' : '---:'))
+  const mdLines = [
+    `**${pivotTitle}** — ${rightBadge}`,
+    '',
+    `| ${headers.map(escapeMarkdownCell).join(' | ')} |`,
+    `| ${alignRow.join(' | ')} |`,
+    ...dataRows.map(row => `| ${row.map(escapeMarkdownCell).join(' | ')} |`),
+  ]
+  if (totalRow) {
+    const boldTotal = totalRow.map((cell, i) => (i === trendIdx ? escapeMarkdownCell(cell) : `**${escapeMarkdownCell(cell)}**`))
+    mdLines.push(`| ${boldTotal.join(' | ')} |`)
   }
+  if (clipNotes.length > 0)
+    mdLines.push('', `_… ${clipNotes.join(', ')} (all interactive in TinyPivot)_`)
+
+  const showBranding = options.showBranding !== false
+  const metaParts = [metaRight, ...(showBranding ? ['tiny-pivot.com'] : [])]
+  mdLines.push('', `_${metaParts.join(' · ')}_`)
+
+  const effectiveLiveUrl = options.companionUrl ?? companionUrl
+  if (effectiveLiveUrl)
+    mdLines.push(`Studio: ${effectiveLiveUrl}`)
+
+  return mdLines.join('\n')
+}
+
+function renderPivotBlock(
+  dataset: StoredDataset,
+  config: PivotConfig,
+  companionUrl?: string,
+  options: TerminalFormatOptions = {},
+): string | null {
+  const framed = isFramedCard(options)
+  const prepared = preparePivotView(dataset, config, framed ? 12 : 32, framed ? 20 : 32)
+  if (!prepared)
+    return null
+  return framed
+    ? renderFramedPivotCard(prepared, companionUrl, options)
+    : renderMarkdownPivotTable(prepared, companionUrl, options)
+}
+
+export function formatPivotSummary(
+  dataset: StoredDataset,
+  config: PivotConfig,
+  companionUrl?: string,
+  options: TerminalFormatOptions = {},
+): string {
+  const block = renderPivotBlock(dataset, config, companionUrl, options)
+  if (!block)
+    return `Configured pivot on **${dataset.name}**, but no rows matched.`
 
   const headline = dataset.truncatedForFreeTier
     ? `Pivot on **${dataset.name}** (**first ${dataset.rows.length.toLocaleString()} of ${dataset.sourceTotalRows.toLocaleString()} rows — Free tier subset**):`
     : `Pivot on **${dataset.name}** (${dataset.rows.length.toLocaleString()} source rows):`
 
-  // The card itself notes clipped rows and carries the Studio link in its footer.
-  const out = [headline, '', tableLines.join('\n')]
+  const out = [headline, '', block]
   const note = cardNote(companionUrl, options)
   if (note)
     out.push(note)
