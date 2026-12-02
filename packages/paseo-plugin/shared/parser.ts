@@ -46,6 +46,8 @@ export type TinyPivotBlock =
     };
 
 const FENCE_RE = /```text\r?\n([\s\S]*?)\r?\n```(?:[ \t]*\r?\nStudio:\s*(https?:\/\/\S+))?/g;
+const MARKDOWN_PIVOT_RE =
+  /^\*\*(.+?)\*\*\s+—\s+([^\r\n]+)\r?\n\r?\n(\|[^\r\n]+\|\r?\n\|[\s:| -]+\|(?:\r?\n\|[^\r\n]+\|)+)(?:\r?\n\r?\n(_…[^\r\n]+_))?\r?\n\r?\n_([^\r\n]*\brows\s*·\s*\d+\s+groups[^\r\n]*)_(?:\r?\nStudio:\s*(https?:\/\/\S+))?/gm;
 const STUDIO_URL_RE = /(?:↗\s*Live:|Studio:)\s*(https?:\/\/\S+)/;
 const BAR_ROW_RE = /^(.+?)\s*│\s*([▆█▓▒░▏▎▍▌▋▊▉]*)\s+([^\s]+(?:\s+[^\s%]+)?)(?:\s+(\d+(?:\.\d+)?%))?$/;
 
@@ -309,32 +311,133 @@ function parseTinyPivotCard(rawBody: string, trailingStudioUrl?: string): TinyPi
   };
 }
 
+function splitMarkdownRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  const cells: string[] = [];
+  let current = "";
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === "\\" && trimmed[i + 1] === "|") {
+      current += "|";
+      i++;
+      continue;
+    }
+    if (trimmed[i] === "|") {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += trimmed[i];
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function stripBoldCell(cell: string): string {
+  const match = /^\*\*(.*)\*\*$/.exec(cell);
+  return match ? match[1] : cell;
+}
+
+function parseMarkdownPivotMatch(match: RegExpExecArray): TinyPivotBlock | null {
+  const title = match[1].trim();
+  const badge = match[2].trim();
+  const tableLines = match[3].split(/\r?\n/).filter((l) => l.trim().startsWith("|"));
+  if (tableLines.length < 3) return null;
+
+  const headers = splitMarkdownRow(tableLines[0]);
+  if (headers.length < 2) return null;
+
+  const rows: string[][] = [];
+  let totalRow: string[] | undefined;
+
+  for (let i = 2; i < tableLines.length; i++) {
+    const rawCells = splitMarkdownRow(tableLines[i]);
+    if (rawCells.length !== headers.length) continue;
+    const isBoldTotal =
+      i === tableLines.length - 1 && /^\*\*total\*\*$/i.test(rawCells[0].trim());
+    const cells = rawCells.map(stripBoldCell);
+    if (isBoldTotal) {
+      totalRow = cells;
+    } else {
+      rows.push(cells);
+    }
+  }
+
+  if (rows.length === 0) return null;
+  const trendIdx = headers.findIndex((h) => h.toLowerCase() === "trend");
+  const clipNote = match[4]?.replace(/^_|_$/g, "").trim();
+  const footer = match[5]?.trim();
+  const studioUrl = match[6]?.trim();
+
+  return {
+    kind: "pivot",
+    title,
+    badge,
+    headers,
+    rows,
+    totalRow,
+    trendColIndex: trendIdx >= 0 ? trendIdx : undefined,
+    clipNote: clipNote || undefined,
+    footer: footer || undefined,
+    studioUrl: studioUrl || undefined,
+  };
+}
+
+interface ParsedMatch {
+  start: number;
+  end: number;
+  block: TinyPivotBlock;
+}
+
 /**
- * Splits an assistant message containing one or more TinyPivot fenced cards into alternating
- * Markdown prose blocks and structured TinyPivot blocks. Returns null when no TinyPivot card
- * is present so Paseo keeps its native assistant renderer untouched.
+ * Splits an assistant message containing one or more TinyPivot fenced cards or GFM Markdown
+ * pivot tables into alternating Markdown prose blocks and structured TinyPivot blocks. Returns
+ * null when no TinyPivot output is present so Paseo keeps its native renderer untouched.
  */
 export function parseTinyPivotMessage(text: string): TinyPivotBlock[] | null {
-  if (!text.includes("```text") || !text.includes("╭─")) return null;
+  const hasFencedCard = text.includes("```text") && text.includes("╭─");
+  const hasMarkdownPivot = text.includes(" — ") && text.includes(" groups");
+  if (!hasFencedCard && !hasMarkdownPivot) return null;
+
+  const matches: ParsedMatch[] = [];
+
+  if (hasFencedCard) {
+    FENCE_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = FENCE_RE.exec(text)) !== null) {
+      const parsed = parseTinyPivotCard(m[1], m[2]);
+      if (parsed) {
+        matches.push({ start: m.index, end: m.index + m[0].length, block: parsed });
+      }
+    }
+  }
+
+  if (hasMarkdownPivot) {
+    MARKDOWN_PIVOT_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = MARKDOWN_PIVOT_RE.exec(text)) !== null) {
+      const start = m.index;
+      const end = m.index + m[0].length;
+      const overlaps = matches.some((existing) => start < existing.end && end > existing.start);
+      if (overlaps) continue;
+      const parsed = parseMarkdownPivotMatch(m);
+      if (parsed) {
+        matches.push({ start, end, block: parsed });
+      }
+    }
+  }
+
+  if (matches.length === 0) return null;
+  matches.sort((a, b) => a.start - b.start);
 
   const blocks: TinyPivotBlock[] = [];
   let lastIndex = 0;
-  let foundCard = false;
-
-  FENCE_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = FENCE_RE.exec(text)) !== null) {
-    const parsed = parseTinyPivotCard(match[1], match[2]);
-    if (!parsed) continue;
-
-    foundCard = true;
-    const before = text.slice(lastIndex, match.index).trim();
+  for (const item of matches) {
+    const before = text.slice(lastIndex, item.start).trim();
     if (before) blocks.push({ kind: "markdown", text: before });
-    blocks.push(parsed);
-    lastIndex = match.index + match[0].length;
+    blocks.push(item.block);
+    lastIndex = item.end;
   }
 
-  if (!foundCard) return null;
   const after = text.slice(lastIndex).trim();
   if (after) blocks.push({ kind: "markdown", text: after });
   return blocks;

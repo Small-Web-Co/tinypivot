@@ -29,6 +29,7 @@ async function connectClient(capabilities: Record<string, unknown>, name = 'test
 describe('what a data tool hands back depends on whether the host renders the widget', () => {
   beforeEach(() => {
     vi.stubEnv('TINYPIVOT_TELEMETRY', '0')
+    vi.stubEnv('PASEO_AGENT_ID', '')
   })
 
   afterEach(() => {
@@ -90,6 +91,49 @@ describe('what a data tool hands back depends on whether the host renders the wi
       expect(text).not.toContain('Show the card above to the user verbatim.')
     })
 
+    it('uses mobile-safe Markdown pivots and open-right charts across every chat/terminal harness (and headless pi under Paseo)', async () => {
+      const harnesses = [
+        { name: 'claude-code', paseo: false },
+        { name: 'cursor', paseo: false },
+        { name: 'opencode', paseo: false },
+        { name: 'antigravity', paseo: false },
+        { name: 'antigravity-cli', paseo: false },
+        { name: 'codex', paseo: false },
+        { name: 'pi', paseo: true },
+      ]
+
+      for (const harness of harnesses) {
+        vi.stubEnv('PASEO_AGENT_ID', harness.paseo ? 'agent_test_paseo' : '')
+        const { server } = createTinyPivotMcpServer({ companionUrl: 'http://127.0.0.1:47317/s/harness' })
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+        const client = new Client({ name: harness.name, version: '1.0.0' }, { capabilities: {} })
+        await server.connect(serverTransport)
+        await client.connect(clientTransport)
+
+        const pivotRes = await client.callTool({
+          name: 'load_data',
+          arguments: {
+            name: 'acme-orders',
+            rows: ROWS,
+            pivotConfig: { rowFields: ['region'], columnFields: ['month'], valueFields: [{ field: 'mrr', aggregation: 'sum' }] },
+          },
+        })
+        const pivotText = (pivotRes.content as Array<{ text: string }>)[0].text
+        expect(pivotText, `${harness.name} pivot`).not.toContain('```text')
+        expect(pivotText, `${harness.name} pivot`).toContain('| region |')
+        expect(pivotText, `${harness.name} pivot`).toContain('Studio: http://127.0.0.1:47317/s/harness')
+        expect(pivotText, `${harness.name} pivot`).toContain('not inside a code fence')
+
+        const chartRes = await client.callTool({ name: 'load_data', arguments: LOAD_ARGS })
+        const chartText = (chartRes.content as Array<{ text: string }>)[0].text
+        expect(chartText, `${harness.name} chart`).toContain('```text\n╭─')
+        expect(chartText, `${harness.name} chart`).not.toContain('─╮')
+        expect(chartText, `${harness.name} chart`).not.toContain('─╯')
+        expect(chartText, `${harness.name} chart`).toContain('\nStudio: http://127.0.0.1:47317/s/harness')
+        expect(chartText, `${harness.name} chart`).toContain('Show the card above to the user verbatim.')
+      }
+    })
+
     it('keeps the widget-only tools available', async () => {
       const client = await connectClient(uiCapabilities)
       const names = (await client.listTools()).tools.map(tool => tool.name)
@@ -104,6 +148,7 @@ describe('the card a load answers with', () => {
 
   beforeEach(() => {
     vi.stubEnv('TINYPIVOT_TELEMETRY', '0')
+    vi.stubEnv('PASEO_AGENT_ID', '')
   })
 
   afterEach(() => {
@@ -144,6 +189,7 @@ describe('the card a load answers with', () => {
 describe('paging a large dataset into the widget', () => {
   beforeEach(() => {
     vi.stubEnv('TINYPIVOT_TELEMETRY', '0')
+    vi.stubEnv('PASEO_AGENT_ID', '')
   })
 
   afterEach(() => {
@@ -269,6 +315,7 @@ describe('the theme slash command', () => {
 describe('the Studio link in each reply', () => {
   beforeEach(() => {
     vi.stubEnv('TINYPIVOT_TELEMETRY', '0')
+    vi.stubEnv('PASEO_AGENT_ID', '')
   })
 
   afterEach(() => {
@@ -311,6 +358,7 @@ describe('the Studio link in each reply', () => {
 describe('token & imputed cost savings', () => {
   beforeEach(() => {
     vi.stubEnv('TINYPIVOT_TELEMETRY', '0')
+    vi.stubEnv('PASEO_AGENT_ID', '')
   })
 
   afterEach(() => {

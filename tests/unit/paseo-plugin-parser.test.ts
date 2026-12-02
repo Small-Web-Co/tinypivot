@@ -12,9 +12,46 @@ const rows = [
 ]
 
 describe('paseo plugin TinyPivot card parser', () => {
-  it('returns null for ordinary assistant messages without TinyPivot cards', () => {
+  it('returns null for ordinary assistant messages and non-TinyPivot Markdown tables', () => {
     expect(parseTinyPivotMessage('Here is a normal answer with `code` and a list.')).toBeNull()
     expect(parseTinyPivotMessage('```text\nplain non-card text\n```')).toBeNull()
+    expect(parseTinyPivotMessage('| a | b |\n| --- | --- |\n| 1 | 2 |')).toBeNull()
+  })
+
+  it('parses TinyPivot GFM Markdown pivot tables into native pivot blocks with Studio URL', () => {
+    const ds = new DatasetStore().register({ name: 'Inkling 2 Mini Pi Bench', source: 'test', rows })
+    const mdPivot = formatPivotSummary(
+      ds,
+      {
+        rowFields: ['task'],
+        columnFields: ['variant'],
+        valueFields: [
+          { field: 'wall_s', aggregation: 'sum' },
+          { field: 'tokens', aggregation: 'sum' },
+        ],
+        showRowTotals: true,
+        showColumnTotals: true,
+      },
+      'http://127.0.0.1:47317/s/bench',
+      { showBranding: false },
+    )
+    const message = `The prefill ladder passed.\n\n${mdPivot}\n\nNext steps below.`
+    const blocks = parseTinyPivotMessage(message)
+
+    expect(blocks).not.toBeNull()
+    expect(blocks?.map(b => b.kind)).toEqual(['markdown', 'pivot', 'markdown'])
+    const pivot = blocks?.[1]
+    expect(pivot?.kind).toBe('pivot')
+    if (pivot?.kind === 'pivot') {
+      expect(pivot.title).toContain('Inkling 2 Mini Pi Bench')
+      expect(pivot.badge).toContain('Total ')
+      expect(pivot.headers.some(h => h.includes('pi-adapted') && h.includes('wall_s'))).toBe(true)
+      expect(pivot.headers.some(h => h.includes('pi-adapted') && h.includes('tokens'))).toBe(true)
+      expect(pivot.rows).toHaveLength(2)
+      expect(pivot.totalRow?.[0]).toBe('Total')
+      expect(pivot.trendColIndex).toBeGreaterThan(0)
+      expect(pivot.studioUrl).toBe('http://127.0.0.1:47317/s/bench')
+    }
   })
 
   it('parses framed pivot cards alongside surrounding Markdown prose', () => {

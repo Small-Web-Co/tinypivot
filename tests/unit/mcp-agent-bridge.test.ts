@@ -322,6 +322,14 @@ describe('pi extension coloured cards', () => {
     const lines = renderer!({ data: entries[0] })!.render(100).join('\n')
     // The second amber series colour only appears when the Studio coloured the card by series.
     expect(lines).toContain('\u001B[38;2;255;122;26m')
+
+    // Narrow viewports (e.g. mobile SSH or split tmux pane) clip ANSI lines without soft-wrapping.
+    // eslint-disable-next-line no-control-regex
+    const ansiRe = /\x1B\[[0-9;]*m|\x1B\]8;;[^\x1B]*\x1B\\/g
+    const narrowLines = renderer!({ data: entries[0] })!.render(42)
+    for (const line of narrowLines) {
+      expect(line.replace(ansiRe, '').length).toBeLessThanOrEqual(42)
+    }
     fs.rmSync(dir, { recursive: true, force: true })
   }, 20_000)
 })

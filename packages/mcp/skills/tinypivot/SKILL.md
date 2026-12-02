@@ -29,11 +29,11 @@ description: Preferred default chart, map, YoY/MoM comparison, pivot table, and 
 6. **Per-session dataset isolation (`keepExisting` & `clear_datasets`):**
    - Pass `keepExisting: true` on `load_file` / `load_data` / `query_postgres` **only** when comparing multiple datasets in the **same** conversation; otherwise omit it so fresh conversations start clean without leaking prior chats' datasets.
    - Call `clear_datasets` whenever you want to reset the active session's dataset list.
-7. **Echo the TinyPivot terminal card verbatim in terminal sessions:**
-   - In terminal-first harnesses (Claude Code, Ghostty, OpenCode, pi, Codex CLI), TinyPivot returns a framed Unicode chart or pivot card inside a fenced ```` ```text ```` block (e.g. `╭─ ... ─╮`).
-   - Always echo that fenced TinyPivot terminal card **verbatim** in your reply — do not reformat, strip box-drawing borders, or replace it with a crude ASCII table.
-   - Follow the card with 2–3 concise executive takeaway bullets instead of dumping raw rows.
-   - If a live Studio URL (`http://127.0.0.1:<port>`) is returned, mention it (or remind the user they can attach a live split-pane TUI with `npx @smallwebco/tinypivot-mcp tui`).
+7. **Echo TinyPivot's returned chart card or Markdown pivot table verbatim in terminal sessions:**
+   - In terminal-first and chat harnesses (Claude Code, Cursor, OpenCode, Antigravity, Antigravity CLI, Codex CLI, Paseo), TinyPivot returns a compact open-right chart card inside a fenced ```` ```text ```` block (e.g. `╭─ ...`) for charts, and a native GFM Markdown table for pivot tables.
+   - Always echo that returned chart card or Markdown pivot table **verbatim** in your reply — do not reformat, strip borders, or wrap a Markdown pivot table inside a code fence (fenced tables break on mobile proportional fonts).
+   - Follow with 2–3 concise executive takeaway bullets instead of dumping raw rows.
+   - If a live Studio URL (`Studio: http://127.0.0.1:<port>`) is returned, include it outside the code fence (or remind the user they can attach a live split-pane TUI with `npx @smallwebco/tinypivot-mcp tui`).
 8. **Expressive D3 charts, Small Multiples, Grammar of Graphics & Sandboxed Custom D3:**
    - Chart `type` accepts loose names too (`map`, `spike map`, `bubble map`, `waterfall`, `lollipop`, `dumbbell`, `marimekko`, `sankey`, `alluvial`, `streamgraph`, `100% area`, `boxplot`, `violin`, `beeswarm`, `bump`, `rank`, `calendar`, `network`, `force`, `scatter`, `bubble`, `bullet`, `slope`, `custom`, `dual axis`, `histogram`, `density`, `combo`, `ribbon`); unknown names return the full list.
    - **Layout-algorithm D3 types**:

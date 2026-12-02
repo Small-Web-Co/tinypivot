@@ -96,17 +96,20 @@ export function formatColumnNotes(columns: ColumnSummary[]): string {
   return `Columns: ${notes.join(' · ') || 'none'}`
 }
 
-const REPRINT_NOTE = 'Show the card above to the user verbatim.'
+const REPRINT_CARD_NOTE = 'Show the card above to the user verbatim.'
+const REPRINT_PIVOT_NOTE = 'Show the pivot table above to the user verbatim as Markdown (not inside a code fence).'
 const SHOWN_NOTES = {
   widget: 'The user already sees this in the TinyPivot view in the chat: do not repeat the card or a table of it. Reply with the takeaways.',
   pi: 'TinyPivot\'s pi extension already shows the user this card: do not repeat it or a table of it. Reply with the takeaways and the Studio link.',
 }
 
-/** What to tell the model about the card: repeat it in a terminal, leave it alone beside the widget. */
-function cardNote(companionUrl: string | undefined, options: TerminalFormatOptions): string | null {
+/** What to tell the model about the card or table: repeat it in a terminal, leave it alone beside the widget. */
+function cardNote(companionUrl: string | undefined, options: TerminalFormatOptions, kind: 'card' | 'pivot-table' = 'card'): string | null {
   if (options.shownBy)
     return SHOWN_NOTES[options.shownBy]
-  return companionUrl && options.reprintNote !== false ? REPRINT_NOTE : null
+  if (!companionUrl || options.reprintNote === false)
+    return null
+  return kind === 'pivot-table' ? REPRINT_PIVOT_NOTE : REPRINT_CARD_NOTE
 }
 
 /** The card for a dataset as it stands: its pivot table in pivot view, else its chart. */
@@ -183,7 +186,8 @@ export function formatDatasetSummary(
   if (chartBlock) {
     parts.push('', chartBlock)
     if (!renderedAsTable) {
-      const note = cardNote(companionUrl, options)
+      const isMarkdownPivot = dataset.viewMode === 'pivot' && !isFramedCard(cardOptions)
+      const note = cardNote(companionUrl, options, isMarkdownPivot ? 'pivot-table' : 'card')
       if (note)
         parts.push(note)
     }
@@ -452,7 +456,7 @@ export function formatPivotSummary(
     : `Pivot on **${dataset.name}** (${dataset.rows.length.toLocaleString()} source rows):`
 
   const out = [headline, '', block]
-  const note = cardNote(companionUrl, options)
+  const note = cardNote(companionUrl, options, isFramedCard(options) ? 'card' : 'pivot-table')
   if (note)
     out.push(note)
 

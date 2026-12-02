@@ -291,6 +291,50 @@ function adaptPalette(pal: Palette): Palette {
   };
 }
 
+// eslint-disable-next-line no-control-regex
+const ANSI_TOKEN_RE = /\\x1b\\[[0-9;]*m|\\x1b\\]8;;[^\\x1b]*\\x1b\\\\/g;
+
+function visibleLength(line: string): number {
+  return line.replace(ANSI_TOKEN_RE, "").length;
+}
+
+/** Clip an ANSI/OSC-8 coloured line to fit narrow TTYs (mobile SSH, split panes) without soft-wrapping. */
+function clipAnsiLine(line: string, maxCols: number): string {
+  if (maxCols <= 1 || visibleLength(line) <= maxCols) return line;
+  const target = maxCols - 1;
+  let out = "";
+  let vis = 0;
+  let i = 0;
+  let inHyperlink = false;
+  let hasAnsi = false;
+  while (i < line.length && vis < target) {
+    if (line[i] === "\\x1b") {
+      ANSI_TOKEN_RE.lastIndex = i;
+      const m = ANSI_TOKEN_RE.exec(line);
+      if (m && m.index === i) {
+        const tok = m[0];
+        if (tok.startsWith("\\x1b]8;;")) {
+          inHyperlink = tok !== "\\x1b]8;;\\x1b\\\\";
+        } else {
+          hasAnsi = true;
+        }
+        out += tok;
+        i += tok.length;
+        continue;
+      }
+    }
+    const cp = line.codePointAt(i);
+    const ch = cp !== undefined ? String.fromCodePoint(cp) : line[i];
+    out += ch;
+    vis += 1;
+    i += ch.length;
+  }
+  if (inHyperlink) out += "\\x1b]8;;\\x1b\\\\";
+  out += "…";
+  if (hasAnsi) out += RESET;
+  return out;
+}
+
 function renderColoredCard(rawCard: string, themeId: string): string[] {
   const pal = adaptPalette(PALETTES[themeId] ?? PALETTES.code);
   return rawCard.split("\\n").map(line => colorizeCardLine(line, pal));
@@ -500,13 +544,15 @@ export default function (pi: any) {${packaged ? packagedPreamble() : ''}
       const data = entry?.data;
       if (!data?.cards?.length) return undefined;
       return {
-        render(_width: number): string[] {
+        render(width: number): string[] {
           const themeId = data.themeId || readActiveThemeId();
           const out: string[] = [""];
+          const indent = width > 0 && width < 70 ? "" : "  ";
+          const maxCols = width > 0 ? Math.max(12, width - indent.length) : 0;
           data.cards.forEach((card, i) => {
             const coloured = data.coloured?.[i];
             const lines = coloured ? coloured.split("\\n").map(hyperlink) : renderColoredCard(card, themeId);
-            out.push(...lines.map(l => \`  \${l}\`));
+            out.push(...lines.map(l => \`\${indent}\${maxCols > 0 ? clipAnsiLine(l, maxCols) : l}\`));
             out.push("");
           });
           return out;

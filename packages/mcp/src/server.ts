@@ -78,7 +78,7 @@ export function buildInstructions({
   warehouses?: Pick<WarehouseConnector, 'id' | 'label' | 'toolName'>[]
 } = {}): string {
   const cards = reprintCards
-    ? 'In terminals, show the ```text card verbatim with the Studio link when a chart/pivot was asked (never in pi/inline views); else give concise findings + Studio link.'
+    ? 'In terminals, show the returned card or unfenced pivot table verbatim + Studio link (not in pi TUI/inline views); else findings + Studio link.'
     : 'Do not reprint the ```text card: the user sees it in TinyPivot. Reply with takeaways and the Studio link.'
   const warehouseLine = warehouses.length > 0 && hasFeature(isPro, 'direct_warehouses')
     ? `ACTIVE LIVE WAREHOUSE(S): ${warehouses.map(w => `${w.label} (\`${w.toolName}\`)`).join(', ')}. ALWAYS default to 1 self-contained read-only CTE (\`WITH ... SELECT ...\`) directly against the live warehouse with full \`database.schema.table\` names (no LIMIT) — never export to local CSV/load_file or DuckDB when querying warehouse data. Call \`profile(warehouse="${warehouses[0].id}", tables=[...] or query="...")\` ONCE first, then answer in 1 call via \`${warehouses[0].toolName}\` (or \`queries[]\` up to 6) or \`analyze(method, warehouse="${warehouses[0].id}", table="...")\`. Fix any [AUDIT] warnings.`
@@ -644,11 +644,13 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   )
 
   const clientRendersWidget = () => clientSupportsMcpAppsUi(server.server.getClientCapabilities())
-  /** How cards are written for this host: where the widget or pi's extension shows the card, the model does not repeat it. */
+  // Headless pi sessions (e.g. under Paseo) run with hasUI=false so the pi TUI extension does not draw cards.
+  const piShowsTuiCard = () => getClientName() === 'pi' && !process.env.PASEO_AGENT_ID
+  /** How cards are written for this host: where the widget or pi's TUI extension shows the card, the model does not repeat it. */
   const cardFormat = (): TerminalFormatOptions => ({
     showBranding: !isPro,
     reprintNote: reprintCards,
-    shownBy: clientRendersWidget() ? 'widget' : getClientName() === 'pi' ? 'pi' : undefined,
+    shownBy: clientRendersWidget() ? 'widget' : piShowsTuiCard() ? 'pi' : undefined,
   })
 
   /**
