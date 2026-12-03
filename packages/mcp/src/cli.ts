@@ -37,11 +37,12 @@ function openInBrowser(url: string) {
 }
 
 /**
- * The Studio's usual port. Keeping it stable lets a Studio tab left open from an earlier session
- * reconnect on its own; when it is taken (another agent session), a free port is used instead.
+ * Default port `0` asks the OS for a fresh ephemeral localhost port per MCP process so concurrent
+ * chats and terminals never collide or bleed across sessions. Users can still pin a port via
+ * `--port=<n>` or `TINYPIVOT_PORT`, and a single process reuses its own `lastPort` on restart.
  */
-const STUDIO_PORT = 47317
-/** How long to wait for an open Studio tab to reconnect before opening a new one. */
+const DEFAULT_STUDIO_PORT = 0
+/** How long to wait for an open Studio tab from THIS process to reconnect before opening a new one. */
 const STUDIO_RECONNECT_MS = 2500
 
 function normalizeJsonRow(input: unknown): Record<string, unknown> {
@@ -506,7 +507,7 @@ Options:
   --open                             Open TinyPivot Studio in your browser now
   --no-open                          Keep Studio server available without auto-opening a browser tab (env: TINYPIVOT_OPEN_STUDIO=0)
   --no-studio                        Disable the localhost Studio server completely — zero ports, zero popups (env: TINYPIVOT_NO_STUDIO=1)
-  --port=<n>                         Serve the Studio on this localhost port (default 47317)
+  --port=<n>                         Serve the Studio on a fixed localhost port (default: ephemeral per session)
   --name=<title>                     Dataset title for piped stdin / loaded files
 `.trim())
 }
@@ -570,8 +571,8 @@ async function main() {
   })
 
   let appHtmlPath: string | undefined
-  let explicitPort = false
-  let port = process.env.TINYPIVOT_PORT ? Number(process.env.TINYPIVOT_PORT) : STUDIO_PORT
+  let explicitPort = Boolean(process.env.TINYPIVOT_PORT)
+  let port = process.env.TINYPIVOT_PORT ? (Number(process.env.TINYPIVOT_PORT) || 0) : DEFAULT_STUDIO_PORT
   let disableCompanion = process.env.TINYPIVOT_NO_COMPANION === '1' || process.env.TINYPIVOT_NO_STUDIO === '1'
   let suppressBrowserOpen = process.env.TINYPIVOT_OPEN_STUDIO === '0' || process.env.TINYPIVOT_NO_OPEN === '1'
   let autoOpen = false
@@ -681,7 +682,9 @@ async function main() {
     }
     if (companionPromise)
       return companionPromise
-    // A restart asks for the port it had, so links already in the terminal keep working.
+    // A restart of THIS process asks for its own previous port so its open tab keeps working.
+    // A brand-new process with ephemeral port 0 gets its own isolated port immediately.
+    const reusingSamePort = lastPort !== undefined || (explicitPort && port > 0)
     const wanted = lastPort ?? port
     companionPromise = startCompanion(wanted)
       .catch((err) => {
@@ -698,7 +701,7 @@ async function main() {
         if (autoOpen)
           openInBrowser(handle.link)
         else if (openStudio)
-          openStudioIfNoTab(handle)
+          reusingSamePort ? openStudioIfNoTab(handle) : openInBrowser(handle.link)
         return handle
       })
       .catch((err) => {

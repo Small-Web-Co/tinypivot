@@ -668,19 +668,30 @@ export function McpApp() {
     eventSourceRef.current = null
     setTransportMode('companion')
     setInlineHeight(null) // Full 100vh browser companion window
-    const qs = requestedSessionId ? `?sessionId=${encodeURIComponent(requestedSessionId)}` : ''
+    let lockedSessionId: string | null = requestedSessionId
+    const sessionQs = () => (lockedSessionId ? `?sessionId=${encodeURIComponent(lockedSessionId)}` : '')
+    const lockSession = (sid: string | undefined) => {
+      if (!sid || lockedSessionId)
+        return
+      lockedSessionId = sid
+      if (typeof window !== 'undefined' && window.location.pathname === '/')
+        window.history.replaceState(null, '', `/s/${encodeURIComponent(sid)}`)
+    }
 
-    void fetch(`/api/studio${qs}`)
+    void fetch(`/api/studio${sessionQs()}`)
       .then(res => (res.ok ? res.json() as Promise<StudioSnapshot> : null))
       .then((snapshot) => {
         if (isActive() && snapshot) {
+          lockSession(snapshot.sessionId)
+          if (lockedSessionId && snapshot.sessionId !== lockedSessionId)
+            return
           setStudio(snapshot)
           lastStepCountRef.current = snapshot.steps.length
         }
       })
       .catch(() => {})
     try {
-      const res = await fetch(`/api/state${qs}`)
+      const res = await fetch(`/api/state${sessionQs()}`)
       if (res.ok) {
         const payload = await res.json() as ToolPayload
         if (isActive())
@@ -703,7 +714,7 @@ export function McpApp() {
 
     const syncStateFromServer = async () => {
       try {
-        const res = await fetch(`/api/state${qs}`, { cache: 'no-store' })
+        const res = await fetch(`/api/state${sessionQs()}`, { cache: 'no-store' })
         if (res.ok && isActive()) {
           const payload = await res.json() as ToolPayload
           await applyPayload(payload)
@@ -714,9 +725,12 @@ export function McpApp() {
 
     const syncStudioFromServer = async () => {
       try {
-        const res = await fetch(`/api/studio${qs}`, { cache: 'no-store' })
+        const res = await fetch(`/api/studio${sessionQs()}`, { cache: 'no-store' })
         if (res.ok && isActive()) {
           const snapshot = await res.json() as StudioSnapshot
+          lockSession(snapshot.sessionId)
+          if (lockedSessionId && snapshot.sessionId !== lockedSessionId)
+            return
           setStudio(snapshot)
           lastStepCountRef.current = snapshot.steps.length
         }
@@ -741,7 +755,7 @@ export function McpApp() {
     setStudioPaused(null)
 
     try {
-      const es = new EventSource(`/api/events${qs}`)
+      const es = new EventSource(`/api/events${sessionQs()}`)
       eventSourceRef.current = es
       es.onopen = () => {
         if (!isActive())
@@ -759,7 +773,7 @@ export function McpApp() {
         es.close()
         eventSourceRef.current = null
         let reason: string | undefined
-        let stoppedSessionId = requestedSessionId ?? ''
+        let stoppedSessionId = lockedSessionId ?? ''
         try {
           const parsed = JSON.parse((ev as MessageEvent).data) as { reason?: string, sessionId?: string }
           reason = parsed.reason
@@ -789,6 +803,9 @@ export function McpApp() {
           return
         try {
           const next = JSON.parse((ev as MessageEvent).data) as StudioSnapshot
+          lockSession(next.sessionId)
+          if (lockedSessionId && next.sessionId !== lockedSessionId)
+            return
           setStudio(next)
           const latestOutput = [...next.steps].reverse().find(s => s.tool !== 'reply' && s.tool !== 'note' && s.tool !== 'profile' && Boolean(s.datasetId))
           const outputSig = latestOutput ? `${latestOutput.id}:${latestOutput.datasetId}:${latestOutput.editedAt ?? ''}:${latestOutput.view ?? ''}` : ''

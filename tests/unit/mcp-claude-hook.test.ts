@@ -17,7 +17,7 @@ describe('the Claude Code hook that sends answers to the Studio', () => {
       toolResult('Loaded.\n↗ Live: http://127.0.0.1:47317/s/abc'),
       reply('Revenue peaked in May at 5.83M.'),
     ]
-    expect(answerFromTranscript(transcript)).toEqual({ studio: 'http://127.0.0.1:47317', text: 'Revenue peaked in May at 5.83M.' })
+    expect(answerFromTranscript(transcript)).toEqual({ studio: 'http://127.0.0.1:47317', sessionId: 'abc', text: 'Revenue peaked in May at 5.83M.' })
   })
 
   it('looks only at the last turn, and leaves turns without TinyPivot or answered through the channel alone', () => {

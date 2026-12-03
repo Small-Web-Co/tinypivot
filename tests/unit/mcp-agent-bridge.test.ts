@@ -114,6 +114,133 @@ describe('pi extension bridge', () => {
     handlers.get('session_shutdown')!({})
     await vi.waitFor(() => expect(studio.snapshot().agent.live).toEqual([]), { timeout: 3000 })
   }, 20_000)
+
+  it('prevents cross-session bleed: ignores non-TinyPivot tool links, detaches on session_switch, and stops on 409 session mismatch', async () => {
+    handle = await startCompanionServer({ store: studio.store, studio, loadHtml: async () => '' })
+    const js = ts.transpileModule(buildPiExtensionSource(), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+    const file = path.join(dir, 'tinypivot-pi-iso.mjs')
+    fs.writeFileSync(file, js)
+    const extension = (await import(pathToFileURL(file).href)).default as (pi: unknown) => void
+
+    const handlers = new Map<string, (event: unknown, ctx?: unknown) => unknown>()
+    extension({
+      on: (name: string, fn: (event: unknown, ctx?: unknown) => unknown) => handlers.set(name, fn),
+      sendMessage: () => {},
+      registerCommand: () => {},
+    })
+
+    // 1. A bash/read tool printing a Studio link must NEVER hijack the pi bridge.
+    await handlers.get('tool_execution_end')!({ toolName: 'bash', result: { content: [{ type: 'text', text: `Studio: ${handle.link}` }] } }, { hasUI: false })
+    expect(studio.snapshot().agent.live).toEqual([])
+
+    // 2. A stale TinyPivot link naming a DIFFERENT sessionId on this port gets 409 and never injects a reply.
+    await handlers.get('tool_execution_end')!({ toolName: 'tinypivot_query', result: { content: [{ type: 'text', text: `Studio: ${handle.url}/s/other-session` }] } }, { hasUI: false })
+    await handlers.get('agent_end')!({ messages: [{ role: 'assistant', content: [{ type: 'text', text: 'Leaked reply from another chat' }] }] })
+    expect(studio.recentSteps().filter(s => s.tool === 'reply')).toEqual([])
+    expect(studio.snapshot().agent.live).toEqual([])
+
+    // 3. Binding to the real session works, and session_switch detaches cleanly so subsequent turns do not bleed.
+    await handlers.get('tool_execution_end')!({ toolName: 'tinypivot_query', result: { content: [{ type: 'text', text: `Studio: ${handle.link}` }] } }, { hasUI: false })
+    await vi.waitFor(() => expect(studio.snapshot().agent.live).toEqual(['pi']), { timeout: 3000 })
+    handlers.get('session_switch')!({})
+    await vi.waitFor(() => expect(studio.snapshot().agent.live).toEqual([]), { timeout: 3000 })
+    await handlers.get('agent_end')!({ messages: [{ role: 'assistant', content: [{ type: 'text', text: 'Reply in brand new chat' }] }] })
+    expect(studio.recentSteps().filter(s => s.tool === 'reply')).toEqual([])
+  }, 20_000)
+})
+
+describe('session isolation across companion routes', () => {
+  let handleA: CompanionServerHandle
+  let handleB: CompanionServerHandle
+
+  afterEach(async () => {
+    await handleA?.close()
+    await handleB?.close()
+  })
+
+  it('rejects mismatched sessionId on reply, agent-status, agent-stream, model, events, and state', async () => {
+    handleA = await startCompanionServer({ store: studio.store, studio, loadHtml: async () => '' })
+    const headers = { 'Content-Type': 'application/json', 'x-tinypivot': '1' }
+
+    const badReply = await fetch(`${handleA.url}/api/studio/reply`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ text: 'Wrong chat reply', sessionId: 'other-session-id' }),
+    })
+    expect(badReply.status).toBe(409)
+    expect(studio.recentSteps().filter(s => s.tool === 'reply')).toEqual([])
+
+    const badStatus = await fetch(`${handleA.url}/api/studio/agent-status`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ busy: true, sessionId: 'other-session-id' }),
+    })
+    expect(badStatus.status).toBe(409)
+    expect(studio.snapshot().agent.busy).toBe(false)
+
+    const badStream = await fetch(`${handleA.url}/api/studio/agent-stream?agent=pi&sessionId=other-session-id`, {
+      headers: { 'x-tinypivot': '1' },
+    })
+    expect(badStream.status).toBe(409)
+
+    const badModel = await fetch(`${handleA.url}/api/model`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: 'gpt-4o', sessionId: 'other-session-id' }),
+    })
+    expect(badModel.status).toBe(409)
+
+    const badEvents = await fetch(`${handleA.url}/api/events?sessionId=unknown-session`)
+    expect(badEvents.status).toBe(410)
+
+    const badState = await fetch(`${handleA.url}/api/state?sessionId=unknown-session`)
+    expect(badState.status).toBe(410)
+  })
+
+  it('keeps two concurrent OpenCode sessions completely isolated in the plugin', async () => {
+    const studioB = new Studio(new DatasetStore(), { history: new HistoryStore({ dir: path.join(dir, 'history-b') }), duck: new DuckDbRunner() })
+    handleA = await startCompanionServer({ store: studio.store, studio, loadHtml: async () => '' })
+    handleB = await startCompanionServer({ store: studioB.store, studio: studioB, loadHtml: async () => '' })
+
+    const file = path.join(dir, 'tinypivot-opencode-iso.mjs')
+    fs.writeFileSync(file, buildOpenCodePluginSource())
+    const mod = await import(pathToFileURL(file).href)
+
+    const messagesBySession: Record<string, Array<{ info: { role: string }, parts: Array<{ type: string, text: string }> }>> = {
+      ses_A: [
+        { info: { role: 'user' }, parts: [{ type: 'text', text: 'Question A' }] },
+        { info: { role: 'assistant' }, parts: [{ type: 'text', text: 'Answer strictly for A' }] },
+      ],
+      ses_B: [
+        { info: { role: 'user' }, parts: [{ type: 'text', text: 'Question B' }] },
+        { info: { role: 'assistant' }, parts: [{ type: 'text', text: 'Answer strictly for B' }] },
+      ],
+    }
+    const client = {
+      session: {
+        promptAsync: async () => ({}),
+        messages: async ({ path: { id } }: { path: { id: string } }) => ({ data: messagesBySession[id] ?? [] }),
+      },
+    }
+    const hooks = await mod.TinyPivotStudio({ client })
+
+    await hooks['tool.execute.after']({ tool: 'tinypivot_query', sessionID: 'ses_A', callID: 'a1' }, { content: [{ type: 'text', text: `Studio: ${handleA.link}` }] })
+    await hooks['tool.execute.after']({ tool: 'tinypivot_query', sessionID: 'ses_B', callID: 'b1' }, { content: [{ type: 'text', text: `Studio: ${handleB.link}` }] })
+    await vi.waitFor(() => {
+      expect(studio.snapshot().agent.live).toEqual(['opencode'])
+      expect(studioB.snapshot().agent.live).toEqual(['opencode'])
+    }, { timeout: 3000 })
+
+    // Only ses_A finishes -> its reply lands ONLY in Studio A, NEVER in Studio B.
+    await hooks.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_A' } } })
+    await vi.waitFor(() => expect(studio.recentSteps().at(-1)).toMatchObject({ tool: 'reply', why: 'Answer strictly for A' }), { timeout: 3000 })
+    expect(studioB.recentSteps().filter(s => s.tool === 'reply')).toEqual([])
+
+    // Now ses_B finishes -> its reply lands ONLY in Studio B, NEVER in Studio A.
+    await hooks.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_B' } } })
+    await vi.waitFor(() => expect(studioB.recentSteps().at(-1)).toMatchObject({ tool: 'reply', why: 'Answer strictly for B' }), { timeout: 3000 })
+    expect(studio.recentSteps().filter(s => s.tool === 'reply')).toHaveLength(1)
+  }, 20_000)
 })
 
 describe('openCode plugin bridge', () => {

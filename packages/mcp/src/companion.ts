@@ -390,6 +390,27 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
     }
 
     const reqSessionId = typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : undefined
+
+    // Agent bridge endpoints (`reply` / `agent-status`) belong strictly to THIS Studio's live session.
+    // Rejecting mismatched sessionIds with 409 prevents a stale bridge from another terminal/chat
+    // from leaking replies or busy state into the wrong Studio Agent pane.
+    if (pathname === '/api/studio/reply') {
+      if (!liveSessionId || (reqSessionId && reqSessionId !== liveSessionId))
+        return sendJson(res, 409, { error: 'Session mismatch — this Studio belongs to a different conversation.', sessionId: liveSessionId })
+      const text = typeof body.text === 'string' ? body.text.trim() : ''
+      if (!text)
+        return sendJson(res, 400, { error: 'Send the reply text.' })
+      const ask = typeof body.ask === 'string' && body.ask.trim() ? body.ask.trim().slice(0, 300) : undefined
+      studio.reply(text.slice(0, 20_000), undefined, ask ? { ask } : {})
+      return sendJson(res, 200, { ok: true, sessionId: studio.sessionId })
+    }
+    if (pathname === '/api/studio/agent-status') {
+      if (!liveSessionId || (reqSessionId && reqSessionId !== liveSessionId))
+        return sendJson(res, 409, { error: 'Session mismatch — this Studio belongs to a different conversation.', sessionId: liveSessionId })
+      studio.setAgentBusy(body.busy === true)
+      return sendJson(res, 200, { ok: true, sessionId: studio.sessionId })
+    }
+
     const target = await resolveStudio(reqSessionId)
     if (!target)
       return sendJson(res, 404, { error: 'Session not found.' })
@@ -524,18 +545,6 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
         return sendJson(res, 400, { error: errorMessage(error) })
       }
     }
-    if (pathname === '/api/studio/reply') {
-      const text = typeof body.text === 'string' ? body.text.trim() : ''
-      if (!text)
-        return sendJson(res, 400, { error: 'Send the reply text.' })
-      const ask = typeof body.ask === 'string' && body.ask.trim() ? body.ask.trim().slice(0, 300) : undefined
-      studio.reply(text.slice(0, 20_000), undefined, ask ? { ask } : {})
-      return sendJson(res, 200, { ok: true })
-    }
-    if (pathname === '/api/studio/agent-status') {
-      studio.setAgentBusy(body.busy === true)
-      return sendJson(res, 200, { ok: true })
-    }
     if (pathname === '/api/studio/show') {
       try {
         const viewMode = body.viewMode === 'grid' || body.viewMode === 'chart' || body.viewMode === 'pivot' ? body.viewMode : undefined
@@ -609,8 +618,10 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
     }
 
     if (req.method === 'GET' && pathname === '/api/events') {
-      const requestedSession = urlObj.searchParams.get('sessionId') ?? undefined
+      const requestedSession = urlObj.searchParams.get('sessionId')?.trim() || undefined
       const target = await resolveStudio(requestedSession)
+      if (requestedSession && !target)
+        return sendJson(res, 410, { error: 'Session not found on this Studio server.' })
       const channelId = target?.sessionId ?? primarySessionId
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
@@ -636,10 +647,13 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       return
     }
 
-    // A local agent extension (pi) listens here and puts Studio messages into its conversation.
+    // A local agent extension (pi / OpenCode) listens here and puts Studio messages into its conversation.
     if (req.method === 'GET' && pathname === '/api/studio/agent-stream') {
       if (!studio || req.headers[STUDIO_HEADER] !== '1')
         return sendJson(res, 403, { error: 'Forbidden' })
+      const reqSession = urlObj.searchParams.get('sessionId')?.trim() || undefined
+      if (!liveSessionId || (reqSession && reqSession !== liveSessionId))
+        return sendJson(res, 409, { error: 'Session mismatch — this Studio belongs to a different conversation.', sessionId: liveSessionId })
       const agentName = (urlObj.searchParams.get('agent') || 'agent').slice(0, 40)
       openAgentStream(studio, agentName, req, res)
       return
@@ -732,8 +746,12 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
 
     if (req.method === 'GET' && pathname === '/api/state') {
       const dsId = urlObj.searchParams.get('datasetId') ?? undefined
-      const requestedSession = urlObj.searchParams.get('sessionId') ?? undefined
+      const requestedSession = urlObj.searchParams.get('sessionId')?.trim() || undefined
       const target = requestedSession ? await resolveStudio(requestedSession) : studio
+      if (requestedSession && !target) {
+        sendJson(res, 410, { error: 'Session not found on this Studio server.' })
+        return
+      }
       const storeForReq = target ? target.store : options.store
       const payload = buildFullCompanionPayload(storeForReq, dsId, options)
       if (!payload) {
@@ -746,6 +764,11 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
 
     if (req.method === 'POST' && pathname === '/api/model') {
       const body = await readJsonBody(req)
+      const reqSession = typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : undefined
+      if (reqSession && studio && reqSession !== studio.sessionId) {
+        sendJson(res, 409, { error: 'Session mismatch — this Studio belongs to a different conversation.', sessionId: studio.sessionId })
+        return
+      }
       if (typeof body.model === 'string') {
         const customRate = typeof body.customRatePerMillion === 'number' ? body.customRatePerMillion : undefined
         if (body.source === 'session') {

@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 
-const STUDIO_LINK = /(?:Studio|Live): (http:\/\/127\.0\.0\.1:\d+)/g
+const STUDIO_LINK = /(?:Studio|Live): (http:\/\/127\.0\.0\.1:\d+)(?:\/s\/([\w-]+))?/g
 const TINYPIVOT_TOOL = /^mcp__(?:plugin_tinypivot_)?tinypivot__/
 const POST_TIMEOUT_MS = 2000
 
@@ -55,13 +55,17 @@ export function answerFromTranscript(lines) {
   const tools = parts.filter(part => part?.type === 'tool_use').map(part => String(part.name ?? ''))
   if (!tools.some(name => TINYPIVOT_TOOL.test(name)) || tools.some(name => name.endsWith('studio_reply')))
     return null
-  const studio = parts
+  const target = parts
     .filter(part => part?.type === 'tool_result')
-    .flatMap(part => [...textOf(part.content).matchAll(STUDIO_LINK)].map(match => match[1]))
+    .flatMap(part => [...textOf(part.content).matchAll(STUDIO_LINK)].map(match => ({ studio: match[1], sessionId: match[2] })))
     .at(-1)
   const finalReply = [...turn].reverse().find(entry => entry?.type === 'assistant' && textOf(entry.message?.content).trim())
   const text = finalReply ? textOf(finalReply.message.content).trim() : ''
-  return studio && text ? { studio, text } : null
+  if (!target || !text)
+    return null
+  return target.sessionId
+    ? { studio: target.studio, sessionId: target.sessionId, text }
+    : { studio: target.studio, text }
 }
 
 async function main() {
@@ -74,7 +78,7 @@ async function main() {
   await fetch(`${answer.studio}/api/studio/reply`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-tinypivot': '1' },
-    body: JSON.stringify({ text: answer.text }),
+    body: JSON.stringify(answer.sessionId ? { text: answer.text, sessionId: answer.sessionId } : { text: answer.text }),
     signal: AbortSignal.timeout(POST_TIMEOUT_MS),
   })
 }

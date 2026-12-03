@@ -363,7 +363,7 @@ interface TinyPivotCardEntryData {
 // TinyPivot Studio bridge: messages the user sends from the Studio arrive here, go into this
 // session as a turn, and the agent's final answer goes back to the Studio.
 // The Studio link TinyPivot puts in its replies ("Studio: …" or a card's "Live: …").
-const STUDIO_LINK = /(?:Studio|Live): (http:[/][/]127[.]0[.]0[.]1:[0-9]+)/;
+const STUDIO_LINK = /(?:Studio|Live): (http:[/][/]127[.]0[.]0[.]1:[0-9]+)(?:[/]s[/]([\\w-]+))?/;
 const STUDIO_HEADERS = { "Content-Type": "application/json", "x-tinypivot": "1" };
 
 function extractMessageText(content: unknown): string {
@@ -402,6 +402,7 @@ function lastUserText(messages: unknown): string {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function createStudioBridge(pi: any) {
   let studioUrl: string | undefined;
+  let studioSessionId: string | undefined;
   let stream: AbortController | undefined;
   /** True when the active turn started from a Studio chat message (so its reply attaches to that note). */
   let fromStudio = false;
@@ -409,15 +410,32 @@ function createStudioBridge(pi: any) {
   let latestModel: { model: string; customRatePerMillion?: number } | undefined;
   let sentModelKey = "";
 
-  async function pushModel(url: string, info: { model: string; customRatePerMillion?: number }): Promise<void> {
-    const key = \`\${url}|\${info.model}|\${info.customRatePerMillion ?? ""}\`;
+  function detach(): void {
+    stream?.abort();
+    stream = undefined;
+    studioUrl = undefined;
+    studioSessionId = undefined;
+    fromStudio = false;
+    lastRelayedReply = "";
+    sentModelKey = "";
+  }
+
+  async function postToStudio(url: string, sessionId: string | undefined, route: string, body: Record<string, unknown>): Promise<void> {
+    try {
+      const res = await fetch(url + route, {
+        method: "POST",
+        headers: STUDIO_HEADERS,
+        body: JSON.stringify(sessionId ? { ...body, sessionId } : body),
+      });
+      if (res.status === 409 && url === studioUrl && sessionId === studioSessionId) detach();
+    } catch {}
+  }
+
+  async function pushModel(url: string, sessionId: string | undefined, info: { model: string; customRatePerMillion?: number }): Promise<void> {
+    const key = \`\${url}|\${sessionId ?? ""}|\${info.model}|\${info.customRatePerMillion ?? ""}\`;
     if (key === sentModelKey) return;
     sentModelKey = key;
-    await fetch(url + "/api/model", {
-      method: "POST",
-      headers: STUDIO_HEADERS,
-      body: JSON.stringify({ model: info.model, customRatePerMillion: info.customRatePerMillion, source: "session" }),
-    }).catch(() => {});
+    await postToStudio(url, sessionId, "/api/model", { model: info.model, customRatePerMillion: info.customRatePerMillion, source: "session" });
   }
 
   function handleFrame(frame: string): void {
@@ -432,11 +450,16 @@ function createStudioBridge(pi: any) {
     );
   }
 
-  async function listen(url: string, signal: AbortSignal): Promise<void> {
+  async function listen(url: string, sessionId: string | undefined, signal: AbortSignal): Promise<void> {
     let delay = 1000;
+    const qs = sessionId ? \`&sessionId=\${encodeURIComponent(sessionId)}\` : "";
     while (!signal.aborted) {
       try {
-        const res = await fetch(url + "/api/studio/agent-stream?agent=pi", { headers: STUDIO_HEADERS, signal });
+        const res = await fetch(url + "/api/studio/agent-stream?agent=pi" + qs, { headers: STUDIO_HEADERS, signal });
+        if (res.status === 409) {
+          if (url === studioUrl && sessionId === studioSessionId) detach();
+          return;
+        }
         if (!res.ok || !res.body) throw new Error("Studio stream " + res.status);
         delay = 1000;
         const reader = res.body.getReader();
@@ -465,15 +488,18 @@ function createStudioBridge(pi: any) {
   return {
     /** Starts listening to the Studio named in a TinyPivot tool reply. */
     noticeToolText(text: string): void {
-      const url = STUDIO_LINK.exec(text)?.[1];
+      const match = STUDIO_LINK.exec(text);
+      const url = match?.[1];
+      const sessionId = match?.[2];
       if (!url) return;
-      if (url === studioUrl) return;
+      if (url === studioUrl && sessionId === studioSessionId) return;
       stream?.abort();
       studioUrl = url;
+      studioSessionId = sessionId;
       stream = new AbortController();
-      void listen(url, stream.signal);
+      void listen(url, sessionId, stream.signal);
       void this.status(true);
-      if (latestModel) void pushModel(url, latestModel);
+      if (latestModel) void pushModel(url, sessionId, latestModel);
     },
     /** Syncs pi's live active model into TinyPivot Studio for accurate cost-savings tracking. */
     syncModel(model?: { id?: string; name?: string; cost?: { input?: number } }): void {
@@ -481,12 +507,12 @@ function createStudioBridge(pi: any) {
       if (!id) return;
       const inputCost = typeof model?.cost?.input === "number" && model.cost.input > 0 ? model.cost.input : undefined;
       latestModel = { model: id, customRatePerMillion: inputCost };
-      if (studioUrl) void pushModel(studioUrl, latestModel);
+      if (studioUrl) void pushModel(studioUrl, studioSessionId, latestModel);
     },
     /** Tells the Studio whether pi is working, so it can show progress. */
     async status(busy: boolean): Promise<void> {
       if (!studioUrl) return;
-      await fetch(studioUrl + "/api/studio/agent-status", { method: "POST", headers: STUDIO_HEADERS, body: JSON.stringify({ busy }) }).catch(() => {});
+      await postToStudio(studioUrl, studioSessionId, "/api/studio/agent-status", { busy });
     },
     async onAgentEnd(messages: unknown): Promise<void> {
       const wasFromStudio = fromStudio;
@@ -494,15 +520,11 @@ function createStudioBridge(pi: any) {
       if (!studioUrl) return;
       const text = lastAssistantText(messages);
       if (!text) return;
-      const relayKey = \`\${studioUrl}|\${text}\`;
+      const relayKey = \`\${studioUrl}|\${studioSessionId ?? ""}|\${text}\`;
       if (!wasFromStudio && relayKey === lastRelayedReply) return;
       lastRelayedReply = relayKey;
       const ask = wasFromStudio ? "" : lastUserText(messages);
-      await fetch(studioUrl + "/api/studio/reply", {
-        method: "POST",
-        headers: STUDIO_HEADERS,
-        body: JSON.stringify(ask ? { text, ask } : { text }),
-      }).catch(() => {});
+      await postToStudio(studioUrl, studioSessionId, "/api/studio/reply", ask ? { text, ask } : { text });
     },
     /** Each card in full colour from the Studio (lines in each series' colour), or null. */
     async colouredCards(cards: string[]): Promise<Array<string | null>> {
@@ -520,8 +542,7 @@ function createStudioBridge(pi: any) {
       }));
     },
     stop(): void {
-      stream?.abort();
-      stream = undefined;
+      detach();
     },
   };
 }
@@ -538,6 +559,8 @@ export default function (pi: any) {${packaged ? packagedPreamble() : ''}
   });
   pi.on("agent_end", (event: { messages?: unknown }) => studio.onAgentEnd(event?.messages));
   pi.on("agent_settled", () => studio.status(false));
+  pi.on("session_switch", () => studio.stop());
+  pi.on("session_start", () => studio.stop());
   pi.on("session_shutdown", () => studio.stop());
   if (typeof pi.registerEntryRenderer === "function") {
     pi.registerEntryRenderer("tinypivot-card", (entry: { data?: TinyPivotCardEntryData }) => {
@@ -567,10 +590,11 @@ export default function (pi: any) {${packaged ? packagedPreamble() : ''}
     if (event?.isError) return;
     const text = extractResultText(event.result);
     if (!text) return;
-    // TinyPivot calls made through codemode arrive under another tool's name, so look at the text.
-    studio.noticeToolText(text);
     const fromTinyPivot = isTinyPivotTool(event?.toolName ?? "") || event?.toolName === "codemode";
-    if (!fromTinyPivot || ctx?.hasUI === false) return;
+    if (!fromTinyPivot) return;
+    // Only bind Studio from TinyPivot (or codemode wrapping TinyPivot), never from bash/read output.
+    studio.noticeToolText(text);
+    if (ctx?.hasUI === false) return;
     const cards = extractTinyPivotCards(text);
     if (cards.length === 0) return;
 

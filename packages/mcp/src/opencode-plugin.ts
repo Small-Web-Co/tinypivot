@@ -15,7 +15,7 @@ export function buildOpenCodePluginSource(): string {
 // as prompts, and the agent's answer goes back to the Studio.
 
 // The Studio link TinyPivot puts in its replies ("Studio: …" or a card's "Live: …").
-const STUDIO_LINK = /(?:Studio|Live): (http:[/][/]127[.]0[.]0[.]1:[0-9]+)/;
+const STUDIO_LINK = /(?:Studio|Live): (http:[/][/]127[.]0[.]0[.]1:[0-9]+)(?:[/]s[/]([\\w-]+))?/;
 const STUDIO_HEADERS = { "Content-Type": "application/json", "x-tinypivot": "1" };
 
 // OpenCode treats every exported function as a plugin, so only the plugin is exported.
@@ -73,53 +73,67 @@ function toolText(output) {
 }
 
 export const TinyPivotStudio = async ({ client }) => {
-  let studioUrl;
-  let stream;
-  /** The OpenCode session that called TinyPivot last: Studio messages go there. */
-  let sessionID;
-  /** True when the current turn started from a Studio chat message. */
-  let fromStudio = false;
-  let lastRelayedReply = "";
-  let lastSyncedModel = "";
+  /** Isolated Studio bridge state per OpenCode sessionID so concurrent chats never bleed. */
+  const bridges = new Map();
 
-  function post(route, body) {
-    if (!studioUrl) return Promise.resolve();
-    return fetch(studioUrl + route, { method: "POST", headers: STUDIO_HEADERS, body: JSON.stringify(body) }).catch(() => {});
+  function detach(sessionID) {
+    const bridge = bridges.get(sessionID);
+    if (!bridge) return;
+    bridge.stream?.abort();
+    bridges.delete(sessionID);
   }
 
-  async function syncModel(messages) {
+  async function post(sessionID, bridge, route, body) {
+    if (!bridge.studioUrl) return;
+    try {
+      const payload = bridge.studioSessionId ? { ...body, sessionId: bridge.studioSessionId } : body;
+      const res = await fetch(bridge.studioUrl + route, {
+        method: "POST",
+        headers: STUDIO_HEADERS,
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 409 && bridges.get(sessionID) === bridge) detach(sessionID);
+    } catch {}
+  }
+
+  async function syncModel(sessionID, bridge, messages) {
     const model = lastAssistantModel(messages);
-    if (!model || !studioUrl) return;
-    const key = studioUrl + "|" + model;
-    if (key === lastSyncedModel) return;
-    lastSyncedModel = key;
-    await post("/api/model", { model, source: "session" });
+    if (!model || !bridge.studioUrl) return;
+    const key = bridge.studioUrl + "|" + (bridge.studioSessionId ?? "") + "|" + model;
+    if (key === bridge.lastSyncedModel) return;
+    bridge.lastSyncedModel = key;
+    await post(sessionID, bridge, "/api/model", { model, source: "session" });
   }
 
-  async function deliver(text) {
+  async function deliver(sessionID, bridge, text) {
     if (!sessionID) return;
-    fromStudio = true;
+    bridge.fromStudio = true;
     try {
       await client.session.promptAsync({ path: { id: sessionID }, body: { parts: [{ type: "text", text }] } });
     } catch (error) {
-      fromStudio = false;
+      bridge.fromStudio = false;
       console.error("[tinypivot] Could not send the Studio message to OpenCode:", error);
     }
   }
 
-  function handleFrame(frame) {
+  function handleFrame(sessionID, bridge, frame) {
     if (!frame.startsWith("event: message")) return;
     const data = frame.split("\\n").find(line => line.startsWith("data: "));
     if (!data) return;
     const message = JSON.parse(data.slice(6));
-    if (typeof message?.text === "string") void deliver(message.text);
+    if (typeof message?.text === "string") void deliver(sessionID, bridge, message.text);
   }
 
-  async function listen(url, signal) {
+  async function listen(sessionID, bridge, signal) {
     let delay = 1000;
+    const qs = bridge.studioSessionId ? "&sessionId=" + encodeURIComponent(bridge.studioSessionId) : "";
     while (!signal.aborted) {
       try {
-        const res = await fetch(url + "/api/studio/agent-stream?agent=opencode", { headers: STUDIO_HEADERS, signal });
+        const res = await fetch(bridge.studioUrl + "/api/studio/agent-stream?agent=opencode" + qs, { headers: STUDIO_HEADERS, signal });
+        if (res.status === 409) {
+          if (bridges.get(sessionID) === bridge) detach(sessionID);
+          return;
+        }
         if (!res.ok || !res.body) throw new Error("Studio stream " + res.status);
         delay = 1000;
         const reader = res.body.getReader();
@@ -131,7 +145,7 @@ export const TinyPivotStudio = async ({ client }) => {
           buffer += decoder.decode(value, { stream: true });
           let end = buffer.indexOf("\\n\\n");
           while (end >= 0) {
-            handleFrame(buffer.slice(0, end));
+            handleFrame(sessionID, bridge, buffer.slice(0, end));
             buffer = buffer.slice(end + 2);
             end = buffer.indexOf("\\n\\n");
           }
@@ -145,30 +159,43 @@ export const TinyPivotStudio = async ({ client }) => {
     }
   }
 
-  /** Starts listening to the Studio named in a TinyPivot tool reply. */
-  function noticeToolText(text) {
-    const url = STUDIO_LINK.exec(text)?.[1];
-    if (!url || url === studioUrl) return;
-    stream?.abort();
-    studioUrl = url;
-    stream = new AbortController();
-    void listen(url, stream.signal);
+  /** Starts listening to the Studio named in a TinyPivot tool reply for this specific OpenCode session. */
+  function noticeToolText(sessionID, text) {
+    if (!sessionID) return;
+    const match = STUDIO_LINK.exec(text);
+    const url = match?.[1];
+    const studioSessionId = match?.[2];
+    if (!url) return;
+    const existing = bridges.get(sessionID);
+    if (existing && existing.studioUrl === url && existing.studioSessionId === studioSessionId) return;
+    existing?.stream?.abort();
+    const stream = new AbortController();
+    const bridge = {
+      studioUrl: url,
+      studioSessionId,
+      stream,
+      fromStudio: false,
+      lastRelayedReply: "",
+      lastSyncedModel: "",
+    };
+    bridges.set(sessionID, bridge);
+    void listen(sessionID, bridge, stream.signal);
   }
 
-  async function sendAnswer() {
-    const wasFromStudio = fromStudio;
-    fromStudio = false;
-    if (!studioUrl || !sessionID) return;
+  async function sendAnswer(sessionID, bridge) {
+    const wasFromStudio = bridge.fromStudio;
+    bridge.fromStudio = false;
+    if (!bridge.studioUrl || !sessionID) return;
     try {
       const res = await client.session.messages({ path: { id: sessionID } });
-      await syncModel(res?.data);
+      await syncModel(sessionID, bridge, res?.data);
       const text = lastAssistantText(res?.data);
       if (!text) return;
-      const relayKey = studioUrl + "|" + text;
-      if (!wasFromStudio && relayKey === lastRelayedReply) return;
-      lastRelayedReply = relayKey;
+      const relayKey = bridge.studioUrl + "|" + (bridge.studioSessionId ?? "") + "|" + text;
+      if (!wasFromStudio && relayKey === bridge.lastRelayedReply) return;
+      bridge.lastRelayedReply = relayKey;
       const ask = wasFromStudio ? "" : lastUserText(res?.data);
-      await post("/api/studio/reply", ask ? { text, ask } : { text });
+      await post(sessionID, bridge, "/api/studio/reply", ask ? { text, ask } : { text });
     } catch (error) {
       console.error("[tinypivot] Could not read OpenCode's answer for the Studio:", error);
     }
@@ -177,16 +204,22 @@ export const TinyPivotStudio = async ({ client }) => {
   return {
     "tool.execute.after": async (input, output) => {
       if (!String(input?.tool ?? "").toLowerCase().includes("tinypivot")) return;
-      sessionID = input.sessionID;
-      noticeToolText(toolText(output));
+      noticeToolText(input.sessionID, toolText(output));
     },
     event: async ({ event }) => {
-      if (!sessionID || event?.properties?.sessionID !== sessionID) return;
+      const eventSessionId = event?.properties?.sessionID ?? event?.properties?.info?.id;
+      if (!eventSessionId) return;
+      if (event.type === "session.deleted") {
+        detach(eventSessionId);
+        return;
+      }
+      const bridge = bridges.get(eventSessionId);
+      if (!bridge) return;
       // Tells the Studio whether OpenCode is working, so it can show progress.
-      if (event.type === "session.status") await post("/api/studio/agent-status", { busy: event.properties.status?.type === "busy" });
+      if (event.type === "session.status") await post(eventSessionId, bridge, "/api/studio/agent-status", { busy: event.properties.status?.type === "busy" });
       if (event.type === "session.idle") {
-        await post("/api/studio/agent-status", { busy: false });
-        await sendAnswer();
+        await post(eventSessionId, bridge, "/api/studio/agent-status", { busy: false });
+        await sendAnswer(eventSessionId, bridge);
       }
     },
   };
