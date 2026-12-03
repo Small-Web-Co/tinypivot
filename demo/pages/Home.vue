@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import HarnessReel from '../components/HarnessReel.vue'
 import CopyCommand from '../components/site/CopyCommand.vue'
 import DirectConnections from '../components/site/DirectConnections.vue'
@@ -8,76 +9,71 @@ import InstallBox from '../components/site/InstallBox.vue'
 import MobileInstallEmail from '../components/site/MobileInstallEmail.vue'
 import ModelComparisonChart from '../components/site/ModelComparisonChart.vue'
 import RetroWindow from '../components/site/RetroWindow.vue'
-import RotatingWord from '../components/site/RotatingWord.vue'
 import StatHighlights from '../components/site/StatHighlights.vue'
 import StudioShowcase from '../components/site/StudioShowcase.vue'
 import TestimonialCarousel from '../components/site/TestimonialCarousel.vue'
 import { benchmarkHeadline } from '../site/benchmark'
 import { modelChartHighlights } from '../site/modelChart'
-import { homeGainCards, TRUST_BENCH_TOTALS, trustBenchRows } from '../site/whitepaper'
+import { TRUST_BENCH_TOTALS, trustBenchRows } from '../site/whitepaper'
 
-const facts = ['Free · unlimited rows', 'runs on your machine', 'no signup', 'no API key']
+const facts = ['Free · unlimited local rows', 'runs on your machine', 'no signup'] as const
 
-const heroWords = ['check.', 'trust.', 'visualize.', 'reproduce.'] as const
+const showcaseTab = ref<'studio' | 'sessions'>('studio')
+const showModelBenchmarks = ref(false)
 
 const modelHighlights = modelChartHighlights()
 const opusCostCut = (() => {
   const opus = trustBenchRows.find(r => r.id === 'opus')!
   return Math.floor((1 - opus.proCost / opus.baselineCost) * 100)
 })()
-
-// The cost proof card quotes the measured benchmark from the docs calculator.
 const headline = benchmarkHeadline()
 
-// Three plain-language claims, each with a link to the evidence behind it.
-const heroProof = [
+const steps = [
   {
-    claim: 'Catches the quiet mistakes.',
-    detail: '91% → 100% correct across 5 AI models on 18 analysis tasks with hidden traps.',
+    n: '01',
+    title: 'Ask your agent about any data',
+    body: 'Point Claude, Cursor, Codex, OpenCode, Antigravity, or pi at a CSV, Parquet, Excel file, or your SQL warehouse.',
+  },
+  {
+    n: '02',
+    title: 'Runs locally & checks the math',
+    body: 'TinyPivot executes DuckDB or warehouse SQL directly — zero raw rows go to the LLM — and flags silent traps like double-counted joins or partial months.',
+  },
+  {
+    n: '03',
+    title: 'Inspect & share in Studio',
+    body: 'A live local Studio opens beside your agent with interactive charts, pivot tables, editable SQL, lineage, and one-click HTML or Excel export.',
+  },
+] as const
+
+const proofStats = [
+  {
+    kicker: 'Accuracy on trap tasks',
+    value: '91% → 100%',
+    detail: `Across ${TRUST_BENCH_TOTALS.models} AI models on ${TRUST_BENCH_TOTALS.tasksPerModel} real analysis tasks with hidden traps.`,
     to: '/whitepaper#internal',
     link: 'See the tests',
   },
   {
-    claim: 'Twice as fast on hard questions.',
-    detail: 'A/B tests, regressions and cohorts run in one step, not rounds of trial-and-error code.',
+    kicker: 'Speed on stats & cohorts',
+    value: '2× faster',
+    detail: 'A/B tests, regressions, anomalies, and cohorts run in one tested step instead of trial-and-error code.',
     to: '/whitepaper#internal',
     link: 'See the timings',
   },
   {
-    claim: 'Costs less to run.',
-    detail: `${opusCostCut}% off Claude Opus's bill on the same tasks, and up to half the output tokens on smaller models.`,
-    to: '/whitepaper#internal',
-    link: 'See the costs',
-  },
-  {
-    claim: 'Your raw data stays put.',
-    detail: 'Queries run on your machine or in your database. The AI sees results, not raw rows.',
-    to: '/privacy',
-    link: 'What stays local',
-  },
-] as const
-
-const capabilities = [
-  {
-    n: '01',
-    title: 'A second pair of eyes',
-    body: 'A query can run without errors and still be wrong: a join that double-counts revenue, a month that is only half over, an average of percentages. TinyPivot checks every query and stays quiet unless something is actually off.',
-  },
-  {
-    n: '02',
-    title: 'Statistics in one step',
-    body: 'A/B tests, regressions, cohort retention and anomaly detection run as single, tested tools. No improvised Python, no guessing at the method.',
-  },
-  {
-    n: '03',
-    title: 'Work you can check',
-    body: 'Every chart and number links to its SQL and the rows behind it, in a Studio window beside your agent. Pro also remembers your data between sessions, so repeat questions cost fewer tokens.',
+    kicker: 'Token & API cost',
+    value: `${opusCostCut}% less`,
+    detail: `On Claude Opus vs bare Python (${headline.cheaperThanPythonPct}% cheaper per question on large local files).`,
+    to: '/docs#savings',
+    link: 'Open calculator',
   },
 ] as const
 </script>
 
 <template>
   <main>
+    <!-- Layer 1: Dead-simple Hero (5-second mental model) -->
     <section class="hero desk">
       <div class="wrap">
         <RetroWindow title="README — tinypivot">
@@ -90,38 +86,28 @@ const capabilities = [
           <div class="hero-grid">
             <div class="hero-copy">
               <p class="label">
-                TinyPivot MCP · data analysis &amp; studio for AI agents
+                TinyPivot · Local data studio for AI agents
               </p>
               <h1 class="display hero-title">
-                Ask your AI about your data. <em>Get answers you can <RotatingWord :words="heroWords" /></em>
+                Give your AI agent <em>a real data studio.</em>
               </h1>
               <p class="lede">
-                TinyPivot is an MCP server and local Studio for Claude, Cursor, Codex, Antigravity, OpenCode and pi. It works with any data
-                your agent can reach: spreadsheets and files, Snowflake, BigQuery, Postgres, Databricks, ClickHouse, MySQL or another MCP server. It catches
-                the math mistakes AI quietly makes and shows the SQL behind every number.
+                Ask Claude, Cursor, or Codex about any CSV, Parquet, or SQL database.
+                TinyPivot runs the queries locally, renders real charts and pivot tables,
+                and opens a live Studio beside your agent so you can check every number.
               </p>
-              <ul class="hero-proof">
-                <li v-for="point in heroProof" :key="point.claim">
-                  <strong>{{ point.claim }}</strong>
-                  {{ point.detail }}
-                  <router-link :to="point.to" class="hero-proof-link">
-                    {{ point.link }} →
-                  </router-link>
-                </li>
-              </ul>
               <div id="install" class="hero-install">
                 <p class="hero-install-k mono">
-                  Get started · paste in your terminal
+                  One command · works with every major AI agent
                 </p>
                 <CopyCommand source="hero" />
                 <MobileInstallEmail source="hero" framed />
-                <p class="hero-install-note mono">
-                  Sets up Claude Code, Claude Desktop, Cursor, Codex, OpenCode, Antigravity and pi.
-                  <a href="#install-options" class="hero-proof-link">Other ways to install ↓</a>
-                </p>
                 <ul class="facts" aria-label="At a glance">
                   <li v-for="fact in facts" :key="fact">
                     {{ fact }}
+                  </li>
+                  <li>
+                    <a href="#install-options" class="hero-more-link">All install options ↓</a>
                   </li>
                 </ul>
               </div>
@@ -134,240 +120,151 @@ const capabilities = [
       </div>
     </section>
 
-    <TestimonialCarousel />
-
-    <section class="block caps-section" aria-labelledby="caps-title">
+    <!-- Layer 2: How it works in 3 plain steps -->
+    <section class="block caps-section" aria-labelledby="how-title">
       <div class="wrap">
         <header class="section-head">
           <p class="label">
-            What your agent gets
+            How it works
           </p>
-          <h2 id="caps-title" class="heading">
-            Three things AI analysis <em>usually lacks.</em>
+          <h2 id="how-title" class="heading">
+            From question to verified chart <em>in three steps.</em>
           </h2>
         </header>
         <ol class="caps">
-          <li v-for="cap in capabilities" :key="cap.n" class="cap">
-            <span class="cap-n mono">{{ cap.n }}</span>
+          <li v-for="step in steps" :key="step.n" class="cap">
+            <span class="cap-n mono">{{ step.n }}</span>
             <h3 class="cap-title">
-              {{ cap.title }}
+              {{ step.title }}
             </h3>
             <p class="cap-body">
-              {{ cap.body }}
+              {{ step.body }}
             </p>
           </li>
         </ol>
       </div>
     </section>
 
+    <!-- Layer 3: Interactive showcase (tabbed instead of stacked) -->
     <section id="studio" class="block reel" aria-labelledby="reel-title">
       <div class="wrap studio-stack">
-        <header class="section-head">
-          <p class="label">
-            TinyPivot Studio · live beside your agent
-          </p>
-          <h2 id="reel-title" class="heading">
-            Answers in the chat, <em>the proof one click away.</em>
-          </h2>
-          <p class="lede">
-            The first TinyPivot step opens a local 4-pane Studio in your browser: every verified answer on the left, the
-            multi-CTE SQL and visual table-and-column lineage on top, and the interactive chart and data frame below.
-          </p>
-        </header>
-        <StudioShowcase />
-        <div class="reel-subhead">
-          <p class="label">
-            Recorded sessions · Claude Code, pi, OpenCode &amp; Antigravity
-          </p>
+        <div class="showcase-head-row">
+          <header class="section-head">
+            <p class="label">
+              See it in action
+            </p>
+            <h2 id="reel-title" class="heading">
+              Answers in chat, <em>charts &amp; SQL one click away.</em>
+            </h2>
+          </header>
+          <div class="showcase-tabs" role="tablist" aria-label="Demo view">
+            <button
+              type="button"
+              role="tab"
+              class="showcase-tab mono"
+              :class="{ active: showcaseTab === 'studio' }"
+              :aria-selected="showcaseTab === 'studio'"
+              @click="showcaseTab = 'studio'"
+            >
+              Interactive Studio
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="showcase-tab mono"
+              :class="{ active: showcaseTab === 'sessions' }"
+              :aria-selected="showcaseTab === 'sessions'"
+              @click="showcaseTab = 'sessions'"
+            >
+              Recorded agent sessions
+            </button>
+          </div>
         </div>
-        <RetroWindow title="tinypivot — recorded sessions" flush>
+
+        <StudioShowcase v-if="showcaseTab === 'studio'" />
+        <RetroWindow v-else title="tinypivot — recorded sessions" flush>
           <HarnessReel />
         </RetroWindow>
       </div>
     </section>
 
+    <!-- Layer 4: Peel the onion — measured proof + expandable model benchmarks -->
     <section id="savings" class="block savings" aria-labelledby="savings-title">
       <div class="wrap savings-stack">
         <header class="section-head savings-head">
           <p class="label">
-            The evidence · measured, with the method published
+            Why it beats bare Python &amp; raw prompts
           </p>
           <h2 id="savings-title" class="heading">
             More accurate, faster, <em>and cheaper to run.</em>
           </h2>
-          <p class="lede">
-            Checking work usually costs extra tokens. Here it saves them: one tested tool call replaces several rounds of
-            trial-and-error code. Tap any result to see how it was measured.
-          </p>
         </header>
 
-        <div class="gain-grid">
-          <router-link v-for="card in homeGainCards" :key="card.id" :to="card.to" class="gain-card">
-            <p class="label gain-kicker">
-              {{ card.kicker }}
+        <div class="proof-strip">
+          <router-link v-for="stat in proofStats" :key="stat.kicker" :to="stat.to" class="proof-stat">
+            <p class="label proof-kicker">
+              {{ stat.kicker }}
             </p>
-            <p class="mono gain-val">
-              {{ card.headline }}
+            <p class="mono proof-val">
+              {{ stat.value }}
             </p>
-            <div class="gain-bars mono">
-              <div class="gain-bar-row">
-                <span class="gain-bar-lbl">{{ card.beforeLabel }}</span>
-                <div class="gain-track">
-                  <div class="gain-fill gain-fill-base" :style="{ width: `${card.beforePct}%` }" />
-                </div>
-              </div>
-              <div class="gain-bar-row">
-                <span class="gain-bar-lbl gain-bar-pro">{{ card.afterLabel }}</span>
-                <div class="gain-track">
-                  <div class="gain-fill gain-fill-pro" :style="{ width: `${card.afterPct}%` }" />
-                </div>
-              </div>
-            </div>
-            <p class="gain-detail">
-              {{ card.detail }}
+            <p class="proof-detail">
+              {{ stat.detail }}
             </p>
-            <span class="text-link gain-link">How we measured this →</span>
+            <span class="text-link">{{ stat.link }} →</span>
           </router-link>
         </div>
 
-        <div class="proof-cards">
-          <router-link to="/whitepaper" class="proof-card">
-            <p class="label">
-              White paper · web &amp; PDF
-            </p>
-            <h3 class="proof-title">
-              The full method and every result
-            </h3>
-            <p class="proof-body">
-              18 tasks across 5 models, plus two independent public benchmarks from MIT and Adyen.
-              Every prompt, model and score is published, including where TinyPivot made no difference.
-            </p>
-            <span class="text-link">Read the white paper →</span>
+        <div class="peel-controls">
+          <button
+            type="button"
+            class="btn"
+            :aria-expanded="showModelBenchmarks"
+            @click="showModelBenchmarks = !showModelBenchmarks"
+          >
+            {{ showModelBenchmarks ? 'Hide 5-model benchmark breakdown ↑' : 'Compare all 5 models & benchmarks ↓' }}
+          </button>
+          <router-link to="/whitepaper" class="text-link">
+            Read the full white paper (web &amp; PDF) →
           </router-link>
+        </div>
 
-          <router-link to="/docs#savings" class="proof-card">
-            <p class="label">
-              Cost calculator
-            </p>
-            <h3 class="proof-title">
-              {{ headline.cheaperThanPythonPct }}% cheaper per question than Python
-            </h3>
-            <p class="proof-body">
-              Measured on a {{ headline.largeRows.toLocaleString('en-US') }}-row dataset in Claude Code, with no raw rows
-              pasted into the conversation. Plug in your own workload to see what it would cost you.
-            </p>
-            <span class="text-link">Open the calculator →</span>
-          </router-link>
+        <div v-if="showModelBenchmarks" id="small-models" class="peel-panel">
+          <StatHighlights class="small-highlights" :items="modelHighlights" />
+          <ModelComparisonChart />
+          <p class="small-foot">
+            Same {{ TRUST_BENCH_TOTALS.tasksPerModel }} tasks run once bare and once with TinyPivot Pro across
+            {{ TRUST_BENCH_TOTALS.models }} models. Small &amp; open-weight models gain the most because TinyPivot handles
+            exact math and trap checks.
+            <router-link to="/whitepaper#internal" class="text-link">
+              Every run, task &amp; prompt →
+            </router-link>
+          </p>
         </div>
       </div>
     </section>
 
-    <section id="small-models" class="block small-models" aria-labelledby="small-title">
-      <div class="wrap">
-        <header class="section-head small-head">
-          <p class="label">
-            Head to head · {{ TRUST_BENCH_TOTALS.models }} models × {{ TRUST_BENCH_TOTALS.tasksPerModel }} data tasks
-          </p>
-          <h2 id="small-title" class="heading">
-            Same models, same tasks. <em>With and without TinyPivot.</em>
-          </h2>
-          <p class="lede">
-            Each model got the same {{ TRUST_BENCH_TOTALS.tasksPerModel }} data-analysis tasks, every one hiding a common trap: a join
-            that double-counts, a month that is only half over, an uneven A/B split. It ran them once on its own and once with
-            TinyPivot Pro. We measured how many answers were right, how long each task took, and what it cost.
-          </p>
-        </header>
-        <StatHighlights class="small-highlights" :items="modelHighlights" />
-        <ModelComparisonChart />
-        <p class="small-foot">
-          Small and open-weight models gain the most: TinyPivot does the exact maths and the checking, so the model only has to
-          reason. Opus and Sonnet were already at 100% and stayed there. Cost is the API price for all
-          {{ TRUST_BENCH_TOTALS.tasksPerModel }} tasks. †Inkling and DeepSeek ran on our own hardware for $0; their cost is what the
-          same tokens would cost at each model's API rates.
-          <router-link to="/whitepaper#internal" class="text-link">
-            Every run, task and prompt →
-          </router-link>
-        </p>
-      </div>
-    </section>
-
+    <!-- Direct Warehouse Connections -->
     <section id="warehouses" class="block warehouses" aria-labelledby="warehouses-title">
       <div class="wrap">
         <header class="section-head">
           <p class="label">
-            Direct connections · Free
+            Works with files &amp; warehouses · Free
           </p>
           <h2 id="warehouses-title" class="heading">
-            Ask the warehouse. <em>Skip the export.</em>
+            Query where the data lives. <em>Skip the export.</em>
           </h2>
           <p class="lede">
-            TinyPivot queries your warehouse where the data lives — included in Free. The warehouse adds up every row, the agent sees only
-            the answer, and every step in the Studio reruns against the same tables.
+            Connect directly to BigQuery, Snowflake, Postgres, Databricks, ClickHouse, or MySQL — or point at local CSV, Parquet, and Excel files.
           </p>
         </header>
         <DirectConnections />
       </div>
     </section>
 
-    <section id="products" class="block products" aria-labelledby="products-title">
-      <div class="wrap">
-        <header class="section-head">
-          <p class="label">
-            Where TinyPivot runs
-          </p>
-          <h2 id="products-title" class="heading">
-            Built for your agent. <em>Also available for your app.</em>
-          </h2>
-        </header>
-        <div class="product-grid">
-          <article class="product-card product-main">
-            <p class="label product-for">
-              For AI agents · the main product
-            </p>
-            <h3 class="product-name">
-              TinyPivot MCP + Studio
-            </h3>
-            <p class="product-body">
-              Install once and Claude Code, Cursor, Codex, Antigravity or pi can analyze any data they can reach, from
-              spreadsheets and files to Snowflake, BigQuery and Postgres, with built-in checks, one-step statistics, and a Studio window that shows every chart and the SQL behind it.
-            </p>
-            <p class="product-price mono">
-              Free to start · Pro from $149/yr
-            </p>
-            <div class="product-links">
-              <a href="#install" class="btn btn-solid">Install</a>
-              <router-link to="/docs" class="btn">
-                Docs
-              </router-link>
-            </div>
-          </article>
-          <article class="product-card product-side">
-            <p class="label product-for">
-              Also available · for your web app
-            </p>
-            <h3 class="product-name">
-              TinyPivot UI for React &amp; Vue 3
-            </h3>
-            <p class="product-body">
-              An Excel-like data grid with pivot tables, charts and an optional AI analyst (bring your own API key),
-              ready to drop into your product. One-time license, no per-seat fees.
-            </p>
-            <p class="product-price mono">
-              Free tier · licenses from $49
-            </p>
-            <div class="product-links">
-              <router-link to="/ui#demo" class="btn btn-solid">
-                Try the live demo
-              </router-link>
-              <router-link to="/pricing?product=ui" class="btn">
-                Pricing
-              </router-link>
-            </div>
-          </article>
-        </div>
-      </div>
-    </section>
+    <TestimonialCarousel />
 
+    <!-- Closing install & subtle secondary product link -->
     <section id="install-options" class="block closing desk" aria-labelledby="closing-title">
       <div class="wrap closing-grid">
         <RetroWindow title="install.sh">
@@ -378,6 +275,14 @@ const capabilities = [
             <InstallBox source="closing" />
           </div>
         </RetroWindow>
+
+        <p class="ui-callout">
+          <strong>Building a web app?</strong>
+          TinyPivot also ships as a drop-in React &amp; Vue 3 data grid, pivot table, and chart library.
+          <router-link to="/ui#demo" class="text-link">
+            Try the UI library demo →
+          </router-link>
+        </p>
       </div>
     </section>
   </main>
@@ -388,7 +293,6 @@ const capabilities = [
   padding: 20px 0 32px;
 }
 
-/* Inside the closing window the install box sits flat; the hero install box keeps its hard shadow as the primary CTA. */
 .closing :deep(.install) {
   box-shadow: none;
 }
@@ -396,12 +300,12 @@ const capabilities = [
 .hero-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 24px;
+  gap: 28px;
 }
 
 .hero-copy {
   display: grid;
-  gap: 14px;
+  gap: 16px;
   align-content: start;
 }
 
@@ -411,8 +315,8 @@ const capabilities = [
 }
 
 .hero-title {
-  font-size: clamp(2.15rem, 6.2vw, 2.7rem);
-  line-height: 1.04;
+  font-size: clamp(2.25rem, 6.2vw, 3.05rem);
+  line-height: 1.03;
 }
 
 .hero-title em {
@@ -420,346 +324,9 @@ const capabilities = [
 }
 
 .hero .lede {
-  font-size: 1.02rem;
-  line-height: 1.6;
-}
-
-.facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin-top: 14px;
-  list-style: none;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: var(--ink-muted);
-}
-
-.facts li::before {
-  content: '✓ ';
-  color: var(--accent);
-}
-
-.section-head {
-  display: grid;
-  gap: 12px;
-  max-width: 40rem;
-  margin-bottom: 32px;
-}
-
-.studio-stack {
-  display: grid;
-  gap: 28px;
-}
-
-.studio-stack .section-head {
-  margin-bottom: 0;
-  max-width: 48rem;
-}
-
-.reel-subhead {
-  margin-top: 8px;
-}
-
-.reel-subhead .label {
-  margin: 0;
-}
-
-.savings {
-  border-top: var(--line);
-  border-bottom: var(--line);
-}
-
-.savings-stack {
-  display: grid;
-  gap: 28px;
-}
-
-.savings-head {
-  margin-bottom: 0;
-  max-width: 50rem;
-}
-
-.gain-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-}
-
-.gain-card {
-  padding: 16px 18px;
-  border: var(--line);
-  background: var(--paper);
-  box-shadow: var(--shadow-sm);
-  display: grid;
-  gap: 10px;
-  align-content: start;
-}
-
-.gain-kicker {
-  margin: 0;
-}
-
-.gain-val {
-  margin: 0;
-  font-size: 1.35rem;
-  font-weight: 700;
-  color: var(--ink);
-}
-
-.gain-bars {
-  display: grid;
-  gap: 7px;
-}
-
-.gain-bar-row {
-  display: grid;
-  gap: 3px;
-}
-
-.gain-bar-lbl {
-  font-size: 0.68rem;
-  color: var(--ink-muted);
-}
-
-.gain-bar-pro {
-  font-weight: 700;
-  color: #145a39;
-}
-
-.gain-track {
-  height: 11px;
-  background: rgba(0, 0, 0, 0.05);
-  border: 1px solid var(--rule);
-}
-
-.gain-fill {
-  height: 100%;
-  border-right: 1px solid var(--ink);
-}
-
-.gain-fill-base {
-  background: #b9b3a4;
-}
-
-.gain-fill-pro {
-  background: #1d7a4f;
-}
-
-.gain-detail {
-  margin: 0;
-  font-size: 0.84rem;
-  line-height: 1.45;
-  color: var(--ink-muted);
-}
-
-.proof-cards {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-}
-
-.proof-card {
-  display: grid;
-  gap: 10px;
-  align-content: start;
-  padding: 22px;
-  border: var(--line);
-  background: var(--paper);
-  box-shadow: var(--shadow-sm);
-  text-decoration: none;
-  color: inherit;
-}
-
-.proof-card:hover {
-  background: var(--ledger);
-}
-
-.proof-title {
-  font-family: var(--font-display);
-  font-size: 1.55rem;
-  font-weight: 400;
-  line-height: 1.15;
-  color: var(--ink);
-}
-
-.proof-body {
-  font-size: 0.94rem;
-  line-height: 1.55;
-  color: var(--ink-muted);
-}
-
-.text-link {
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  color: var(--accent);
-  text-underline-offset: 4px;
-}
-
-.caps {
-  display: grid;
-  list-style: none;
-  border-top: var(--line);
-}
-
-.cap {
-  display: grid;
-  grid-template-columns: 2.5rem 1fr;
-  gap: 4px 12px;
-  padding: 22px 0;
-  border-bottom: var(--line);
-}
-
-.cap-n {
-  grid-row: span 2;
-  padding-top: 6px;
-  font-size: 0.78rem;
-  color: var(--accent);
-}
-
-.cap-title {
-  font-family: var(--font-display);
-  font-size: 1.7rem;
-  font-weight: 400;
-  line-height: 1.1;
-}
-
-.cap-body {
-  color: var(--ink-muted);
-}
-
-.closing {
-  margin-top: 8px;
-  border-top: var(--line);
-  border-bottom: 0;
-}
-
-.closing-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 28px;
-  max-width: 800px;
-}
-
-.closing-stack {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-}
-
-.hero-proof {
-  display: grid;
-  gap: 8px;
-  padding: 14px 16px;
-  border: var(--line);
-  background: var(--ledger);
-  list-style: none;
-  font-size: 0.92rem;
-  line-height: 1.45;
-}
-
-.hero-proof li {
-  color: var(--ink-muted);
-}
-
-.hero-proof strong {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.hero-proof-link {
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  color: var(--accent);
-  white-space: nowrap;
-  text-underline-offset: 3px;
-}
-
-.products,
-.warehouses,
-.caps-section {
-  border-top: var(--line);
-}
-
-.product-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-}
-
-.product-card {
-  display: grid;
-  gap: 10px;
-  align-content: start;
-  padding: 22px;
-  border: var(--line);
-  background: var(--paper);
-  box-shadow: var(--shadow-sm);
-}
-
-.product-for {
-  margin: 0;
-  color: var(--accent);
-}
-
-.product-name {
-  font-family: var(--font-display);
-  font-size: 1.7rem;
-  font-weight: 400;
-  line-height: 1.1;
-}
-
-.product-body {
-  color: var(--ink-muted);
-  line-height: 1.55;
-}
-
-.product-price {
-  font-size: 0.78rem;
-  color: var(--ink);
-}
-
-.product-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 4px;
-}
-
-a.gain-card {
-  text-decoration: none;
-  color: inherit;
-}
-
-a.gain-card:hover {
-  background: var(--ledger);
-}
-
-.gain-link {
-  font-size: 0.74rem;
-}
-
-.product-side {
-  background: transparent;
-  box-shadow: none;
-  border-style: dashed;
-}
-
-.product-side .product-name {
-  font-size: 1.35rem;
-}
-
-/* The evidence section above already draws the rule between them. */
-.savings + .products {
-  border-top: 0;
-}
-
-.small-models + .products {
-  border-top: var(--line);
-}
-
-.small-models {
-  border-top: 0;
+  font-size: 1.04rem;
+  line-height: 1.62;
+  max-width: 38rem;
 }
 
 .hero-npm {
@@ -785,7 +352,7 @@ a.gain-card:hover {
 .hero-install {
   display: grid;
   gap: 10px;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .hero-install-k {
@@ -796,26 +363,240 @@ a.gain-card:hover {
   color: var(--accent);
 }
 
-.hero-install-note {
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 6px;
+  list-style: none;
+  font-family: var(--font-mono);
   font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.facts li::before {
+  content: '✓ ';
+  color: var(--accent);
+}
+
+.facts li:last-child::before {
+  content: '';
+}
+
+.hero-more-link {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+.section-head {
+  display: grid;
+  gap: 10px;
+  max-width: 42rem;
+  margin-bottom: 28px;
+}
+
+.caps-section,
+.warehouses {
+  border-top: var(--line);
+}
+
+.caps {
+  display: grid;
+  list-style: none;
+  border-top: var(--line);
+}
+
+.cap {
+  display: grid;
+  grid-template-columns: 2.5rem 1fr;
+  gap: 4px 12px;
+  padding: 22px 0;
+  border-bottom: var(--line);
+}
+
+.cap-n {
+  grid-row: span 2;
+  padding-top: 6px;
+  font-size: 0.78rem;
+  color: var(--accent);
+}
+
+.cap-title {
+  font-family: var(--font-display);
+  font-size: 1.65rem;
+  font-weight: 400;
+  line-height: 1.12;
+}
+
+.cap-body {
+  color: var(--ink-muted);
+  line-height: 1.55;
+}
+
+.studio-stack {
+  display: grid;
+  gap: 24px;
+}
+
+.showcase-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.showcase-head-row .section-head {
+  margin-bottom: 0;
+}
+
+.showcase-tabs {
+  display: inline-flex;
+  border: var(--line);
+  background: var(--paper);
+  box-shadow: var(--shadow-sm);
+}
+
+.showcase-tab {
+  padding: 8px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.showcase-tab + .showcase-tab {
+  border-left: var(--line);
+}
+
+.showcase-tab.active {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.savings {
+  border-top: var(--line);
+}
+
+.savings-stack {
+  display: grid;
+  gap: 22px;
+}
+
+.savings-head {
+  margin-bottom: 0;
+}
+
+.proof-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.proof-stat {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 18px 20px;
+  border: var(--line);
+  background: var(--paper);
+  box-shadow: var(--shadow-sm);
+  text-decoration: none;
+  color: inherit;
+}
+
+.proof-stat:hover {
+  background: var(--ledger);
+}
+
+.proof-kicker {
+  margin: 0;
+}
+
+.proof-val {
+  margin: 0;
+  font-size: 1.65rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.1;
+}
+
+.proof-detail {
+  margin: 0;
+  font-size: 0.88rem;
   line-height: 1.5;
   color: var(--ink-muted);
 }
 
-.small-head {
-  max-width: 50rem;
+.peel-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.peel-panel {
+  display: grid;
+  gap: 16px;
+  padding-top: 8px;
 }
 
 .small-highlights {
-  margin-bottom: 20px;
+  margin-bottom: 4px;
 }
 
 .small-foot {
-  margin-top: 16px;
+  margin: 0;
   max-width: 52rem;
   font-size: 0.86rem;
   line-height: 1.5;
   color: var(--ink-muted);
+}
+
+.text-link {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--accent);
+  text-underline-offset: 4px;
+}
+
+.closing {
+  margin-top: 8px;
+  border-top: var(--line);
+  border-bottom: 0;
+}
+
+.closing-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  max-width: 800px;
+}
+
+.closing-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.ui-callout {
+  margin: 0;
+  padding: 14px 18px;
+  border: 1px dashed var(--rule);
+  background: var(--paper);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--ink-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: baseline;
+}
+
+.ui-callout strong {
+  color: var(--ink);
 }
 
 @media (min-width: 768px) {
@@ -846,29 +627,18 @@ a.gain-card:hover {
     grid-row: auto;
     padding-top: 0;
   }
-}
 
-@media (min-width: 680px) {
-  .gain-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .product-grid {
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-    align-items: start;
+  .proof-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
   }
 }
 
 @media (min-width: 1024px) {
   .hero-grid {
-    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-    align-items: start;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    align-items: center;
     gap: 44px;
-  }
-
-  .proof-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px;
   }
 }
 </style>

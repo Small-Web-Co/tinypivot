@@ -8,6 +8,7 @@ import type {
   ChartSortOrder,
   ChartThemePreset,
   ChartType,
+  ChartValueTransform,
   ResolvedTheme,
 } from '@smallwebco/tinypivot-core'
 import type { D3ChartSpec } from '@smallwebco/tinypivot-core/d3'
@@ -37,6 +38,7 @@ import {
   getChartTypeInfo,
   getChartZoneLabels,
   getD3ChartTheme,
+  groupChartTypesByCategory,
   inferChartValueFormat,
   isChartConfigValid,
   isD3ChartConfig,
@@ -49,7 +51,7 @@ import {
   resolveChartTheme,
   shouldStartYAxisAtZero,
 } from '@smallwebco/tinypivot-core'
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import D3Chart from './D3Chart.vue'
 
 const props = defineProps<{
@@ -157,6 +159,35 @@ const dragOverZone = ref<ZoneKey | null>(null)
 
 // UI state
 const showChartTypeSelector = ref(false)
+const chartTypeQuery = ref('')
+const typePickerEl = ref<HTMLElement | null>(null)
+const groupedChartTypes = computed(() => groupChartTypesByCategory(chartTypeQuery.value))
+
+function onDocumentPointerDown(e: MouseEvent) {
+  if (showChartTypeSelector.value && typePickerEl.value && !typePickerEl.value.contains(e.target as Node))
+    showChartTypeSelector.value = false
+}
+
+function onDocumentKeyDown(e: KeyboardEvent) {
+  if (showChartTypeSelector.value && e.key === 'Escape')
+    showChartTypeSelector.value = false
+}
+
+function toggleChartTypeMenu() {
+  showChartTypeSelector.value = !showChartTypeSelector.value
+  chartTypeQuery.value = ''
+}
+
+function chooseChartType(type: ChartType) {
+  selectChartType(type)
+  showChartTypeSelector.value = false
+  chartTypeQuery.value = ''
+}
+
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onDocumentPointerDown)
+  document.removeEventListener('keydown', onDocumentKeyDown)
+})
 
 // Current guidance message
 const guidance = computed(() => getChartGuidance(chartConfig.value))
@@ -674,13 +705,25 @@ const activeValueField = computed(() =>
   chartConfig.value.type === 'heatmap' ? chartConfig.value.colorField : chartConfig.value.yAxis,
 )
 
-const resolvedValueFormat = computed<'number' | 'percent' | 'currency'>(() =>
-  chartConfig.value.options?.valueFormat
-  ?? inferChartValueFormat(activeValueField.value?.field, chartConfig.value.options?.title, activeValueField.value?.aggregation),
+const activeValueTransform = computed<ChartValueTransform>(() =>
+  (chartConfig.value.type === 'line' || chartConfig.value.type === 'area')
+    ? (chartConfig.value.options?.valueTransform ?? 'none')
+    : 'none',
 )
+
+const resolvedValueFormat = computed<'number' | 'percent' | 'currency'>(() => {
+  if (activeValueTransform.value === 'pctChange' || activeValueTransform.value === 'drawdown')
+    return 'percent'
+  if (activeValueTransform.value === 'indexed100')
+    return 'number'
+  return chartConfig.value.options?.valueFormat
+    ?? inferChartValueFormat(activeValueField.value?.field, chartConfig.value.options?.title, activeValueField.value?.aggregation)
+})
 
 const percentScale = computed<1 | 100>(() => {
   if (resolvedValueFormat.value !== 'percent')
+    return 1
+  if (activeValueTransform.value === 'pctChange' || activeValueTransform.value === 'drawdown')
     return 1
   return resolveChartPercentScale(props.data, activeValueField.value?.field, extractSeriesYValues(processedChartData.value.series))
 })
@@ -816,29 +859,77 @@ function getChartIcon(type: ChartType): string {
   return (getChartTypeInfo(type) ?? CHART_TYPES[0]).icon
 }
 
-// Emit initial config
+// Emit initial config & attach dropdown listeners
 onMounted(() => {
   emit('configChange', chartConfig.value)
+  document.addEventListener('mousedown', onDocumentPointerDown)
+  document.addEventListener('keydown', onDocumentKeyDown)
 })
 </script>
 
 <template>
   <div class="vpg-chart-builder">
-    <!-- Chart Type Selector -->
+    <!-- Chart Type Dropdown Selector -->
     <div class="vpg-chart-type-bar">
-      <button
-        v-for="ct in CHART_TYPES"
-        :key="ct.type"
-        class="vpg-chart-type-btn"
-        :class="{ active: chartConfig.type === ct.type }"
-        :title="ct.description"
-        @click="selectChartType(ct.type)"
-      >
-        <svg class="vpg-icon" viewBox="0 0 24 24" fill="currentColor">
-          <path :d="getChartIcon(ct.type)" />
-        </svg>
-        <span class="vpg-chart-type-label">{{ ct.label.replace(' Chart', '') }}</span>
-      </button>
+      <div ref="typePickerEl" class="vpg-chart-type-picker">
+        <button
+          type="button"
+          class="vpg-chart-type-trigger"
+          :class="{ 'is-open': showChartTypeSelector }"
+          aria-haspopup="listbox"
+          :aria-expanded="showChartTypeSelector"
+          :title="selectedChartType?.description ?? 'Choose chart type'"
+          @click="toggleChartTypeMenu"
+        >
+          <svg class="vpg-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path :d="getChartIcon(chartConfig.type)" />
+          </svg>
+          <span class="vpg-chart-type-trigger-label">{{ selectedChartType?.label ?? chartConfig.type }}</span>
+          <svg class="vpg-chart-type-caret" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M3 4.5l3 3 3-3" />
+          </svg>
+        </button>
+
+        <div v-if="showChartTypeSelector" class="vpg-chart-type-menu" role="listbox" aria-label="Chart types">
+          <div class="vpg-chart-type-search-wrap">
+            <input
+              v-model="chartTypeQuery"
+              type="search"
+              class="vpg-chart-type-search"
+              placeholder="Filter chart types..."
+              autofocus
+            >
+          </div>
+          <div class="vpg-chart-type-groups">
+            <p v-if="groupedChartTypes.length === 0" class="vpg-chart-type-empty">
+              No matching chart types
+            </p>
+            <div v-for="group in groupedChartTypes" :key="group.category" class="vpg-chart-type-group">
+              <div class="vpg-chart-type-group-label">
+                {{ group.label }}
+              </div>
+              <div class="vpg-chart-type-options">
+                <button
+                  v-for="ct in group.items"
+                  :key="ct.type"
+                  type="button"
+                  role="option"
+                  :aria-selected="chartConfig.type === ct.type"
+                  class="vpg-chart-type-option"
+                  :class="{ active: chartConfig.type === ct.type }"
+                  :title="ct.description"
+                  @click="chooseChartType(ct.type)"
+                >
+                  <svg class="vpg-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path :d="getChartIcon(ct.type)" />
+                  </svg>
+                  <span class="vpg-chart-type-option-label">{{ ct.label.replace(' Chart', '') }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <!-- Direct 1-click sort dropdown & theme palette controls -->
       <div class="vpg-chart-theme-strip" role="radiogroup" aria-label="Chart visual theme">
@@ -862,6 +953,27 @@ onMounted(() => {
         >
           <option v-for="opt in CHART_MARKER_OPTIONS" :key="opt.value" :value="opt.value">
             {{ opt.label }}
+          </option>
+        </select>
+        <select
+          v-if="chartConfig.type === 'line' || chartConfig.type === 'area'"
+          class="vpg-chart-theme-swatch"
+          aria-label="Series scale transform"
+          title="Normalize series for relative return or drawdown analysis"
+          :value="chartConfig.options?.valueTransform ?? 'none'"
+          @change="updateChartOptions({ valueTransform: ($event.target as HTMLSelectElement).value as ChartValueTransform })"
+        >
+          <option value="none">
+            Scale: Raw
+          </option>
+          <option value="indexed100">
+            Indexed (100)
+          </option>
+          <option value="pctChange">
+            % Change
+          </option>
+          <option value="drawdown">
+            Drawdown %
           </option>
         </select>
         <button

@@ -12,6 +12,7 @@ import type {
   ChartSortOrder,
   ChartThemePreset,
   ChartType,
+  ChartValueTransform,
   FieldRole,
   FieldRoleOverrides,
 } from '../types'
@@ -31,16 +32,21 @@ export {
 } from './geo'
 export type { MatchedRegion, RegionKind, RegionMatch, RegionMatchResult, ResolvedGeography } from './geo'
 export {
+  CHART_CATEGORY_LABELS,
+  CHART_CATEGORY_ORDER,
+  CHART_TYPE_CATEGORIES,
   CHART_TYPE_IDS,
   CHART_TYPES,
   getChartRenderer,
   getChartTypeInfo,
   getChartZoneLabels,
   getEffectiveChartOptions,
+  groupChartTypesByCategory,
   isD3ChartConfig,
   isD3ChartType,
   resolveChartType,
 } from './registry'
+export type { ChartTypeGroup } from './registry'
 export { missingPeriods, reviewChart } from './review'
 export type { ChartAdvice, ChartAdviceRule } from './review'
 export { buildChartStory, categoryNoun, chartFootnote, chartKicker, commonLabelPrefix } from './story'
@@ -943,7 +949,44 @@ export function processChartData(
     })
   }
 
+  const transform = config.options?.valueTransform
+  if ((config.type === 'line' || config.type === 'area') && transform && transform !== 'none')
+    return { categories, series: applySeriesValueTransform(series, transform) }
+
   return { categories, series }
+}
+
+/**
+ * Applies a financial / relative-performance transform per series:
+ * - `indexed100`: rebases each series to `100` at its first non-zero point
+ * - `pctChange`: percentage return relative to each series's first non-zero point (in percentage points)
+ * - `drawdown`: percentage decline from each series's running peak (always <= 0, in percentage points)
+ */
+export function applySeriesValueTransform(
+  series: ChartSeries[],
+  transform: ChartValueTransform,
+): ChartSeries[] {
+  if (transform === 'none')
+    return series
+
+  return series.map((s) => {
+    const first = s.data.find((v): v is number => typeof v === 'number' && Number.isFinite(v) && v !== 0)
+    let peak = Number.NEGATIVE_INFINITY
+    const transformed = s.data.map((v) => {
+      if (typeof v !== 'number' || !Number.isFinite(v))
+        return v
+      if (transform === 'indexed100')
+        return first !== undefined ? Number(((v / first) * 100).toFixed(2)) : null
+      if (transform === 'pctChange')
+        return first !== undefined ? Number((((v - first) / Math.abs(first)) * 100).toFixed(2)) : null
+      if (v > peak)
+        peak = v
+      if (!Number.isFinite(peak) || peak <= 0)
+        return 0
+      return Number((((v - peak) / peak) * 100).toFixed(2))
+    })
+    return { ...s, data: transformed }
+  })
 }
 
 /** One aggregated value per category, in first-seen order. */

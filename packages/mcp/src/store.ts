@@ -479,10 +479,51 @@ export function suggestVisualConfigs(
     return {}
 
   const numericCols = columns.filter(c => c.type === 'number' && !ID_LIKE_RE.test(c.name))
-  const measureCol = numericCols.find(c => PREFERRED_MEASURE_RE.test(c.name)) ?? numericCols[0]
-
   const nonNumericCols = columns.filter(c => c.type !== 'number' && !ID_LIKE_RE.test(c.name))
   const timeCol = nonNumericCols.find(c => c.type === 'date' || PREFERRED_TIME_RE.test(c.name))
+
+  // Auto-detect OHLC stock datasets (date + open/high/low/close) and default to a Candlestick chart.
+  const findNum = (names: string[]) => numericCols.find(c => names.includes(c.name.toLowerCase().trim()))
+  const openCol = findNum(['open', 'open_price'])
+  const highCol = findNum(['high', 'high_price'])
+  const lowCol = findNum(['low', 'low_price'])
+  const closeCol = findNum(['close', 'adj_close', 'adjusted_close', 'close_price'])
+  const volumeCol = findNum(['volume', 'vol'])
+  if (timeCol && openCol && highCol && lowCol && closeCol) {
+    return {
+      chartConfig: {
+        type: 'candlestick',
+        xAxis: { field: timeCol.name, role: 'temporal' },
+        yAxis: { field: closeCol.name, role: 'measure', aggregation: 'avg' },
+        openField: openCol.name,
+        highField: highCol.name,
+        lowField: lowCol.name,
+        closeField: closeCol.name,
+        ...(volumeCol ? { volumeField: volumeCol.name, sizeField: { field: volumeCol.name, role: 'measure', aggregation: 'sum' } } : {}),
+        options: {
+          title: `${datasetName} — Price & Volume`,
+          showLegend: true,
+          showGrid: true,
+          showVolume: Boolean(volumeCol),
+          startAtZero: false,
+          sortOrder: 'data',
+        },
+      },
+      pivotConfig: {
+        rowFields: [timeCol.name],
+        columnFields: [],
+        valueFields: [
+          { field: closeCol.name, aggregation: 'avg' },
+          ...(volumeCol ? [{ field: volumeCol.name, aggregation: 'sum' as const }] : []),
+        ],
+        showRowTotals: true,
+        showColumnTotals: false,
+      },
+    }
+  }
+
+  const measureCol = numericCols.find(c => PREFERRED_MEASURE_RE.test(c.name)) ?? numericCols[0]
+
   const goodDimensions = nonNumericCols.filter(c => c.distinctCount >= 2 && c.distinctCount <= 25)
   const xCol = timeCol ?? goodDimensions[0] ?? nonNumericCols[0]
 

@@ -78,15 +78,15 @@ export function buildInstructions({
   warehouses?: Pick<WarehouseConnector, 'id' | 'label' | 'toolName'>[]
 } = {}): string {
   const cards = reprintCards
-    ? 'In terminals, show the returned card or unfenced pivot table verbatim + Studio link (not in pi TUI/inline views); else findings + Studio link.'
+    ? 'In terminals, show the returned card or pivot table verbatim + Studio link (not in pi inline views); else findings + Studio link.'
     : 'Do not reprint the ```text card: the user sees it in TinyPivot. Reply with takeaways and the Studio link.'
   const warehouseLine = warehouses.length > 0 && hasFeature(isPro, 'direct_warehouses')
     ? `ACTIVE LIVE WAREHOUSE(S): ${warehouses.map(w => `${w.label} (\`${w.toolName}\`)`).join(', ')}. ALWAYS default to 1 self-contained read-only CTE (\`WITH ... SELECT ...\`) directly against the live warehouse with full \`database.schema.table\` names (no LIMIT) — never export to local CSV/load_file or DuckDB when querying warehouse data. Call \`profile(warehouse="${warehouses[0].id}", tables=[...] or query="...")\` ONCE first, then answer in 1 call via \`${warehouses[0].toolName}\` (or \`queries[]\` up to 6) or \`analyze(method, warehouse="${warehouses[0].id}", table="...")\`. Fix any [AUDIT] warnings.`
     : ''
   return [
     'Use TinyPivot for any ranking, breakdown, comparison, trend, map, chart, or pivot instead of Markdown tables/SVG/matplotlib; pass chartConfig/pivotConfig in 1 call.',
-    `Use 1 CTE via query/query_* with db.schema.table (no LIMIT); load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) take sql + transform; connect_warehouse connects live.`,
-    'D3: choropleth, geoSpike, geoBubble, bullet, waterfall, lollipop, marimekko, sankey, streamgraph, boxplot, bump, calendar, network, radialBar, radialArea, treemap, sunburst, slope, custom (layers/code); facetField splits any chart.',
+    `1 CTE via query/query_* with db.schema.table (no LIMIT); load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) take sql+transform; connect_warehouse for live DBs.`,
+    'D3: choropleth, geoSpike, geoBubble, bullet, waterfall, candlestick, lollipop, marimekko, sankey, streamgraph, boxplot, bump, calendar, network, radialBar, radialArea, treemap, sunburst, slope, custom; facetField facets.',
     'Totals exact. Pre-compute numerator / denominator shares (1 row/pt); never sum % or use percentOfTotal within-period.',
     'keepExisting: true to compare; clear_datasets resets. Pass why + ask.',
     ...(warehouseLine ? [warehouseLine] : []),
@@ -183,6 +183,8 @@ const chartFieldShape = {
 const chartStyleShape = {
   sizeField: z.string().optional(),
   facetField: z.string().optional(),
+  movingAverages: z.array(z.number()).optional(),
+  valueTransform: z.enum(['indexed100', 'pctChange', 'drawdown']).optional(),
   geography: z.enum(GEOGRAPHY_VALUES).optional(),
   startAtZero: z.boolean().optional(),
   stackMode: z.enum(['normalize', 'zero', 'wiggle']).optional(),
@@ -190,7 +192,7 @@ const chartStyleShape = {
   annotations: z.boolean().optional(),
   variant: z.enum(['editorial', 'deck']).optional(),
   footnote: z.string().optional(),
-  filters: z.array(z.string()).optional().describe('Columns to offer as filter controls'),
+  filters: z.array(z.string()).optional(),
 }
 
 const loadChartSchema = z.object(chartFieldShape)
@@ -199,6 +201,8 @@ const loadChartSchema = z.object(chartFieldShape)
 type ChartInput = z.infer<typeof loadChartSchema> & {
   sizeField?: string
   facetField?: string
+  movingAverages?: number[]
+  valueTransform?: 'none' | 'indexed100' | 'pctChange' | 'drawdown'
   geography?: typeof GEOGRAPHY_VALUES[number]
   startAtZero?: boolean
   stackMode?: 'normalize' | 'zero' | 'wiggle'
@@ -384,6 +388,8 @@ function toCoreChartConfig(input: ChartInput, source?: string, columns?: string[
       showDataLabels: false,
       showGrid: true,
       stacked: type === 'stackedBar',
+      ...(input.movingAverages ? { movingAverages: input.movingAverages } : {}),
+      ...(input.valueTransform ? { valueTransform: input.valueTransform } : {}),
       ...(input.geography ? { geography: input.geography } : {}),
       ...(input.startAtZero === undefined ? {} : { startAtZero: input.startAtZero }),
       ...(input.stackMode ? { stackMode: input.stackMode } : {}),

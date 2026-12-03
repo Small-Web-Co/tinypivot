@@ -19,6 +19,7 @@ import { createTooltip, writeDefs } from './context'
 import { drawCustomD3 } from './custom'
 import { drawBoxplot, drawBump, drawCalendar, drawStreamgraph } from './distributions'
 import { drawLollipop, drawMarimekko, drawWaterfall } from './expressive'
+import { drawCandlestick } from './financial'
 import { drawNetwork, drawSankey } from './flows'
 import { drawGeoBubble, drawGeoSpike } from './geo-overlays'
 import { drawSunburst, drawTreemap } from './hierarchy'
@@ -30,6 +31,7 @@ import 'd3-transition'
 
 export { loadMapShapes } from './choropleth'
 export type { DrawContext } from './context'
+export { computeSma, extractOhlcData } from './financial'
 export { buildSandboxSrcdoc } from './sandbox'
 
 export interface D3ChartSpec {
@@ -71,6 +73,7 @@ const DRAWERS: Record<string, D3Drawer> = {
   treemap: drawTreemap,
   sunburst: drawSunburst,
   slope: drawSlope,
+  candlestick: drawCandlestick,
   custom: drawCustomD3,
 }
 

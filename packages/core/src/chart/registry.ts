@@ -4,7 +4,7 @@
  * to know about chart types (Chart Builder, MCP tools, terminal cards) reads
  * from here, so adding a type is one entry.
  */
-import type { ChartConfig, ChartRenderer, ChartType, ChartTypeInfo, ChartZoneLabels } from '../types'
+import type { ChartCategory, ChartConfig, ChartRenderer, ChartType, ChartTypeInfo, ChartZoneLabels } from '../types'
 
 const DIMENSION_X = { xAxis: 'X-Axis (dimension)', xAxisPlaceholder: 'Drop a dimension' }
 const MEASURE_Y = { yAxis: 'Y-Axis (measure)', yAxisPlaceholder: 'Drop a measure' }
@@ -551,6 +551,27 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     bestFor: ['Co-prescribing networks', 'Prescriber–payer links', 'Entity & cluster relationships'],
   },
   {
+    type: 'candlestick',
+    label: 'Candlestick (OHLC)',
+    icon: 'M6 4v2H4v10h2v4h2v-4h2V6H8V4H6zm10 2v3h-2v8h2v3h2v-3h2V9h-2V6h-2z',
+    description: 'Stock / OHLC price action with optional volume bars and moving averages',
+    renderer: 'd3',
+    aliases: ['ohlc', 'candle', 'candles', 'stock', 'stocks', 'kline', 'price action', 'equity'],
+    zones: {
+      xAxis: 'Date / Trading Period',
+      xAxisPlaceholder: 'Drop date column',
+      yAxis: 'Close Price (OHLC auto-detected)',
+      yAxisPlaceholder: 'Drop close price',
+      size: { slot: 'sizeField', label: 'Volume (optional)', placeholder: 'Drop volume column' },
+    },
+    defaults: { sortOrder: 'data', showLegend: true, startAtZero: false, showVolume: true },
+    terminalFallback: { as: 'line', note: 'OHLC candlestick chart drawn in TinyPivot; this text card plots closing price.' },
+    requiredFields: ['temporal', 'measure'],
+    optionalFields: ['measure'],
+    guidance: 'Include date, open, high, low, and close columns (plus optional volume); OHLC columns auto-detect by name',
+    bestFor: ['Stock & crypto price action', 'OHLC + volume analysis', 'Earnings & breakout research'],
+  },
+  {
     type: 'custom',
     label: 'Custom D3',
     icon: 'M4 17l5-5 4 3 7-8M4 20h16M7 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
@@ -571,6 +592,91 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     bestFor: ['Dual-axis volume + share combos', 'Histograms & density ridges', 'Confidence ribbons', 'Sandboxed bespoke D3'],
   },
 ]
+
+export const CHART_CATEGORY_ORDER: readonly ChartCategory[] = [
+  'compare',
+  'trend',
+  'financial',
+  'composition',
+  'distribution',
+  'flow',
+  'geo',
+]
+
+export const CHART_CATEGORY_LABELS: Record<ChartCategory, string> = {
+  compare: 'Comparison & Ranking',
+  trend: 'Trend & Time',
+  financial: 'Financial & Stock',
+  composition: 'Part-to-Whole',
+  distribution: 'Distribution & Correlation',
+  flow: 'Flow & Relationships',
+  geo: 'Maps & Custom',
+}
+
+export const CHART_TYPE_CATEGORIES: Record<ChartType, ChartCategory> = {
+  bar: 'compare',
+  stackedBar: 'compare',
+  lollipop: 'compare',
+  bullet: 'compare',
+  radialBar: 'compare',
+  radar: 'compare',
+  line: 'trend',
+  area: 'trend',
+  slope: 'trend',
+  bump: 'trend',
+  streamgraph: 'trend',
+  calendar: 'trend',
+  radialArea: 'trend',
+  candlestick: 'financial',
+  waterfall: 'financial',
+  pie: 'composition',
+  donut: 'composition',
+  treemap: 'composition',
+  sunburst: 'composition',
+  marimekko: 'composition',
+  scatter: 'distribution',
+  bubble: 'distribution',
+  heatmap: 'distribution',
+  boxplot: 'distribution',
+  sankey: 'flow',
+  network: 'flow',
+  choropleth: 'geo',
+  geoBubble: 'geo',
+  geoSpike: 'geo',
+  custom: 'geo',
+}
+
+export interface ChartTypeGroup {
+  category: ChartCategory
+  label: string
+  items: ChartTypeInfo[]
+}
+
+/** Group chart types by category for compact categorized dropdown menus. */
+export function groupChartTypesByCategory(query = ''): ChartTypeGroup[] {
+  const q = query.trim().toLowerCase()
+  const byCategory = new Map<ChartCategory, ChartTypeInfo[]>()
+  for (const cat of CHART_CATEGORY_ORDER)
+    byCategory.set(cat, [])
+
+  for (const ct of CHART_TYPES) {
+    if (q) {
+      const hay = `${ct.label} ${ct.type} ${ct.description} ${ct.aliases.join(' ')}`.toLowerCase()
+      if (!hay.includes(q))
+        continue
+    }
+    const cat = ct.category ?? CHART_TYPE_CATEGORIES[ct.type] ?? 'compare'
+    byCategory.get(cat)?.push({ ...ct, category: cat })
+  }
+
+  return CHART_CATEGORY_ORDER
+    .map(category => ({
+      category,
+      label: CHART_CATEGORY_LABELS[category],
+      items: byCategory.get(category) ?? [],
+    }))
+    .filter(group => group.items.length > 0)
+}
 
 const TYPE_BY_ID = new Map<ChartType, ChartTypeInfo>(CHART_TYPES.map(t => [t.type, t]))
 

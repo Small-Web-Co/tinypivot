@@ -426,7 +426,14 @@ export type ChartType
     | 'treemap'
     | 'sunburst'
     | 'slope'
+    | 'candlestick'
     | 'custom'
+
+/** High-level grouping for chart type dropdown pickers. */
+export type ChartCategory = 'compare' | 'trend' | 'financial' | 'composition' | 'distribution' | 'flow' | 'geo'
+
+/** Series normalization / financial return transform for line and area charts. */
+export type ChartValueTransform = 'none' | 'indexed100' | 'pctChange' | 'drawdown'
 
 /** One declarative mark layer inside a `custom` D3 Grammar-of-Graphics chart. */
 export type CustomD3Mark = 'bar' | 'line' | 'area' | 'point' | 'rule' | 'rect' | 'tick' | 'text' | 'spike'
@@ -548,6 +555,12 @@ export interface ChartConfig {
   targetField?: ChartField
   /** Optional facet dimension: splits any chart into a small-multiples trellis grid with shared Y-axes */
   facetField?: ChartField
+  /** Explicit OHLC / volume columns for `candlestick` stock charts (auto-detected if omitted) */
+  openField?: string
+  highField?: string
+  lowField?: string
+  closeField?: string
+  volumeField?: string
   /** Additional configuration options */
   options?: ChartOptions
 }
@@ -613,6 +626,12 @@ export interface ChartOptions {
   enableZoom?: boolean
   /** Number format for values */
   valueFormat?: 'number' | 'percent' | 'currency'
+  /** Simple moving average window sizes drawn over `candlestick` (e.g. `[10, 20]` or `[20, 50]`) */
+  movingAverages?: number[]
+  /** Show synced bottom volume sub-panel on `candlestick` when a volume column is available (default: true) */
+  showVolume?: boolean
+  /** Series transform for line/area comparisons (`indexed100` base-100, `pctChange` %, `drawdown` % from peak) */
+  valueTransform?: ChartValueTransform
   /** Decimal places for values */
   decimals?: number
   /** Map to draw for choropleths (default `'auto'`) */
@@ -686,6 +705,7 @@ export interface ChartTerminalFallback {
 export interface ChartTypeInfo {
   type: ChartType
   label: string
+  category?: ChartCategory
   icon: string
   description: string
   renderer: ChartRenderer

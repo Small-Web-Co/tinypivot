@@ -7,6 +7,7 @@ import type {
   ChartSortOrder,
   ChartThemePreset,
   ChartType,
+  ChartValueTransform,
   ResolvedTheme,
 } from '@smallwebco/tinypivot-core'
 import type { D3ChartSpec } from '@smallwebco/tinypivot-core/d3'
@@ -36,6 +37,7 @@ import {
   getChartTypeInfo,
   getChartZoneLabels,
   getD3ChartTheme,
+  groupChartTypesByCategory,
   inferChartValueFormat,
   isChartConfigValid,
   isD3ChartConfig,
@@ -48,7 +50,7 @@ import {
   resolveChartTheme,
   shouldStartYAxisAtZero,
 } from '@smallwebco/tinypivot-core'
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { D3Chart } from './D3Chart'
 
 const CHART_THEME_LIST = Object.entries(CHART_THEME_PRESETS) as Array<[ChartThemePreset, (typeof CHART_THEME_PRESETS)[ChartThemePreset]]>
@@ -222,6 +224,30 @@ export function ChartBuilder({
   const [draggingField, setDraggingField] = useState<ChartFieldInfo | null>(null)
   const [draggingSourceZone, setDraggingSourceZone] = useState<ZoneKey | null>(null)
   const [dragOverZone, setDragOverZone] = useState<ZoneKey | null>(null)
+  const [typeMenuOpen, setTypeMenuOpen] = useState(false)
+  const [typeQuery, setTypeQuery] = useState('')
+  const typePickerRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!typeMenuOpen)
+      return
+    const onPointerDown = (e: MouseEvent) => {
+      if (typePickerRef.current && !typePickerRef.current.contains(e.target as Node))
+        setTypeMenuOpen(false)
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape')
+        setTypeMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [typeMenuOpen])
+
+  const groupedChartTypes = useMemo(() => groupChartTypesByCategory(typeQuery), [typeQuery])
 
   // Field analysis (applies consumer overrides when provided)
   const fieldInfos = useMemo(() => analyzeFieldsForChart(data, fieldRoleOverrides), [data, fieldRoleOverrides])
@@ -452,18 +478,26 @@ export function ChartBuilder({
   }, [data, chartConfig, chartIsValid, isD3Type])
 
   const activeValueField = chartConfig.type === 'heatmap' ? chartConfig.colorField : chartConfig.yAxis
+  const activeValueTransform = (chartConfig.type === 'line' || chartConfig.type === 'area')
+    ? (chartConfig.options?.valueTransform ?? 'none')
+    : 'none'
 
-  const resolvedValueFormat = useMemo(
-    () => chartConfig.options?.valueFormat
-      ?? inferChartValueFormat(activeValueField?.field, chartConfig.options?.title, activeValueField?.aggregation),
-    [activeValueField?.aggregation, activeValueField?.field, chartConfig.options?.title, chartConfig.options?.valueFormat],
-  )
+  const resolvedValueFormat = useMemo<'number' | 'percent' | 'currency'>(() => {
+    if (activeValueTransform === 'pctChange' || activeValueTransform === 'drawdown')
+      return 'percent'
+    if (activeValueTransform === 'indexed100')
+      return 'number'
+    return chartConfig.options?.valueFormat
+      ?? inferChartValueFormat(activeValueField?.field, chartConfig.options?.title, activeValueField?.aggregation)
+  }, [activeValueField?.aggregation, activeValueField?.field, activeValueTransform, chartConfig.options?.title, chartConfig.options?.valueFormat])
 
   const percentScale = useMemo<1 | 100>(() => {
     if (resolvedValueFormat !== 'percent')
       return 1
+    if (activeValueTransform === 'pctChange' || activeValueTransform === 'drawdown')
+      return 1
     return resolveChartPercentScale(data, activeValueField?.field, extractSeriesYValues(processedChartData.series))
-  }, [activeValueField?.field, data, processedChartData.series, resolvedValueFormat])
+  }, [activeValueField?.field, activeValueTransform, data, processedChartData.series, resolvedValueFormat])
 
   const scatterXFormat = useMemo(() => {
     if (chartConfig.type !== 'scatter' && chartConfig.type !== 'bubble')
@@ -908,21 +942,77 @@ export function ChartBuilder({
 
   return (
     <div className="vpg-chart-builder">
-      {/* Chart Type Selector */}
+      {/* Chart Type Dropdown Selector */}
       <div className="vpg-chart-type-bar">
-        {CHART_TYPES.map(ct => (
+        <div ref={typePickerRef} className="vpg-chart-type-picker">
           <button
-            key={ct.type}
-            className={`vpg-chart-type-btn ${chartConfig.type === ct.type ? 'active' : ''}`}
-            title={ct.description}
-            onClick={() => selectChartType(ct.type)}
+            type="button"
+            className={`vpg-chart-type-trigger ${typeMenuOpen ? 'is-open' : ''}`}
+            aria-haspopup="listbox"
+            aria-expanded={typeMenuOpen}
+            title={selectedChartType?.description ?? 'Choose chart type'}
+            onClick={() => {
+              setTypeMenuOpen(open => !open)
+              setTypeQuery('')
+            }}
           >
-            <svg className="vpg-icon" viewBox="0 0 24 24" fill="currentColor">
-              <path d={getChartIcon(ct.type)} />
+            <svg className="vpg-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d={getChartIcon(chartConfig.type)} />
             </svg>
-            <span className="vpg-chart-type-label">{ct.label.replace(' Chart', '')}</span>
+            <span className="vpg-chart-type-trigger-label">
+              {selectedChartType?.label ?? chartConfig.type}
+            </span>
+            <svg className="vpg-chart-type-caret" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <path d="M3 4.5l3 3 3-3" />
+            </svg>
           </button>
-        ))}
+
+          {typeMenuOpen && (
+            <div className="vpg-chart-type-menu" role="listbox" aria-label="Chart types">
+              <div className="vpg-chart-type-search-wrap">
+                <input
+                  type="search"
+                  className="vpg-chart-type-search"
+                  placeholder="Filter chart types..."
+                  value={typeQuery}
+                  onChange={e => setTypeQuery(e.target.value)}
+                  autoFocus
+                />
+              </div>
+              <div className="vpg-chart-type-groups">
+                {groupedChartTypes.length === 0
+                  ? <p className="vpg-chart-type-empty">No matching chart types</p>
+                  : groupedChartTypes.map(group => (
+                      <div key={group.category} className="vpg-chart-type-group">
+                        <div className="vpg-chart-type-group-label">{group.label}</div>
+                        <div className="vpg-chart-type-options">
+                          {group.items.map(ct => (
+                            <button
+                              key={ct.type}
+                              type="button"
+                              role="option"
+                              aria-selected={chartConfig.type === ct.type}
+                              className={`vpg-chart-type-option ${chartConfig.type === ct.type ? 'active' : ''}`}
+                              title={ct.description}
+                              onClick={() => {
+                                selectChartType(ct.type)
+                                setTypeMenuOpen(false)
+                                setTypeQuery('')
+                              }}
+                            >
+                              <svg className="vpg-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <path d={getChartIcon(ct.type)} />
+                              </svg>
+                              <span className="vpg-chart-type-option-label">{ct.label.replace(' Chart', '')}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Direct 1-click sort dropdown & theme palette controls */}
         <div className="vpg-chart-theme-strip" role="radiogroup" aria-label="Chart visual theme">
@@ -949,16 +1039,30 @@ export function ChartBuilder({
             Legend
           </button>
           {(chartConfig.type === 'line' || chartConfig.type === 'area') && (
-            <select
-              className="vpg-chart-theme-swatch"
-              aria-label="Points on the line"
-              value={chartConfig.options?.markers ?? 'auto'}
-              onChange={e => updateChartOptions({ markers: e.target.value as ChartMarkers })}
-            >
-              {CHART_MARKER_OPTIONS.map(opt => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
+            <>
+              <select
+                className="vpg-chart-theme-swatch"
+                aria-label="Points on the line"
+                value={chartConfig.options?.markers ?? 'auto'}
+                onChange={e => updateChartOptions({ markers: e.target.value as ChartMarkers })}
+              >
+                {CHART_MARKER_OPTIONS.map(opt => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+              <select
+                className="vpg-chart-theme-swatch"
+                aria-label="Series scale transform"
+                title="Normalize series for relative return or drawdown analysis"
+                value={chartConfig.options?.valueTransform ?? 'none'}
+                onChange={e => updateChartOptions({ valueTransform: e.target.value as ChartValueTransform })}
+              >
+                <option value="none">Scale: Raw</option>
+                <option value="indexed100">Indexed (100)</option>
+                <option value="pctChange">% Change</option>
+                <option value="drawdown">Drawdown %</option>
+              </select>
+            </>
           )}
           {CHART_THEME_LIST.map(([presetId, presetMeta]) => {
             const isActive = activeChartTheme === presetId

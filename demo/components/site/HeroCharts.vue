@@ -26,7 +26,6 @@ const slide = computed(() => heroSlides[active.value])
 const spec = computed<D3ChartSpec>(() => ({ config: slide.value.config, data: slide.value.rows, theme: slideTheme(slide.value), animate: true }))
 const claims = computed(() => slideClaims(slide.value))
 const answer = computed(() => markClaims(slide.value.answer, claims.value))
-const found = computed(() => claims.value.filter(claim => claim.status === 'found').length)
 const surface = computed(() => ({ background: spec.value.theme.surface }))
 
 let timer: ReturnType<typeof setInterval> | undefined
@@ -84,7 +83,7 @@ onBeforeUnmount(() => clearInterval(timer))
         </template>
       </p>
       <p class="hc-badge">
-        ✓ {{ found }} of {{ claims.length }} numbers found in the data
+        ✓ Data grounded · SQL &amp; rows linked
       </p>
     </div>
 
