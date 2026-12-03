@@ -3,11 +3,11 @@
  * - `sankey`: multi-stage alluvial / Sankey flow diagram with proportional curved ribbons & hover path focus
  * - `network`: deterministic Fruchterman-Reingold force-directed relationship graph sized by weighted degree
  */
-import type { NetworkLinkData, NetworkNodeData, SankeyLinkData, SankeyNodeData } from '../chart/d3-data'
-import type { DrawContext } from './context'
+import type { NetworkLinkData, NetworkNodeData, SankeyLinkData, SankeyNodeData } from '../chart/d3-data.js'
+import type { DrawContext } from './context.js'
 import { scaleSqrt } from 'd3-scale'
-import { processChartDataForNetwork, processChartDataForSankey } from '../chart/d3-data'
-import { applyGlow, bindTooltip, compact, formatValue, haloText, seriesFill, styleText, truncate } from './context'
+import { processChartDataForNetwork, processChartDataForSankey } from '../chart/d3-data.js'
+import { applyGlow, bindTooltip, compact, formatValue, haloText, seriesFill, styleText, truncate } from './context.js'
 
 // ---------------------------------------------------------------------------
 // Sankey / Alluvial Flow

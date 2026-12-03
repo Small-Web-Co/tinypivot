@@ -14,10 +14,10 @@ import type {
   PivotResult,
   PivotRowMeta,
   PivotValueField,
-} from '../types'
-import { detectFieldType, formatNumber, makeKey, parseKey } from '../utils'
+} from '../types/index.js'
+import { detectFieldType, formatNumber, makeKey, parseKey } from '../utils/index.js'
 
-export { getDrillThroughRows } from './drillthrough'
+export { getDrillThroughRows } from './drillthrough.js'
 
 // ============================================================
 // Path key helpers (NUL-separated, collision-safe)

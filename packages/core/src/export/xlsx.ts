@@ -4,8 +4,8 @@
  * ExcelJS is dynamically imported to keep it out of the main bundle.
  */
 import type ExcelJSType from 'exceljs'
-import type { PivotValueField, XlsxExportOptions } from '../types'
-import type { PivotExportData } from './index'
+import type { PivotValueField, XlsxExportOptions } from '../types/index.js'
+import type { PivotExportData } from './index.js'
 
 // ============================================================================
 // Shared style helpers
@@ -273,7 +273,7 @@ function writePivotHeaders(
   rowHeaderColCount: number,
   showRowTotals: boolean | undefined,
   rowTotals: Array<{ formattedValue: string }> | undefined,
-  valueFields: import('../types').PivotValueField[],
+  valueFields: import('../types/index.js').PivotValueField[],
 ): void {
   const hasTotalsCol = showRowTotals && rowTotals && rowTotals.length > 0
   const totalsLabel = valueFields.length === 1

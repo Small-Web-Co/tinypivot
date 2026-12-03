@@ -3,14 +3,13 @@
  * (colour, 1-bit patterns, CRT glow), a tooltip and small text helpers.
  */
 import type { Selection } from 'd3-selection'
-import type { D3ChartTheme } from '../chart/d3-theme'
-import type { ChartStory } from '../chart/story'
-import type { ChartPatternStyle } from '../theme'
-import type { ChartConfig } from '../types'
-import { expandDistinctPalette } from '../chart'
-import { formatChartValue, formatCompactChartValue, inferChartValueFormat, mixColor, resolveChartPercentScale } from '../chart/d3-theme'
-import { formatFieldLabel } from '../chart/index'
-import { commonLabelPrefix } from '../chart/story'
+import type { D3ChartTheme } from '../chart/d3-theme.js'
+import type { ChartStory } from '../chart/story.js'
+import type { ChartPatternStyle } from '../theme/index.js'
+import type { ChartConfig } from '../types/index.js'
+import { formatChartValue, formatCompactChartValue, inferChartValueFormat, mixColor, resolveChartPercentScale } from '../chart/d3-theme.js'
+import { expandDistinctPalette, formatFieldLabel } from '../chart/index.js'
+import { commonLabelPrefix } from '../chart/story.js'
 
 export type Svg = Selection<SVGSVGElement, unknown, null, undefined>
 export type Group = Selection<SVGGElement, unknown, null, undefined>

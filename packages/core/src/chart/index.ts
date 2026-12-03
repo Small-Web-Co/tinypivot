@@ -15,13 +15,13 @@ import type {
   ChartValueTransform,
   FieldRole,
   FieldRoleOverrides,
-} from '../types'
-import { EXTENDED_THEMES } from '../theme/extended-themes'
-import { looksLikeDate } from '../utils'
-import { getChartTypeInfo } from './registry'
+} from '../types/index.js'
+import { EXTENDED_THEMES } from '../theme/extended-themes.js'
+import { looksLikeDate } from '../utils/index.js'
+import { getChartTypeInfo } from './registry.js'
 
-export * from './d3-data'
-export * from './d3-theme'
+export * from './d3-data.js'
+export * from './d3-theme.js'
 export {
   detectGeography,
   matchRegion,
@@ -29,8 +29,8 @@ export {
   normalizeRegionName,
   regionDisplayName,
   US_STATE_ROWS,
-} from './geo'
-export type { MatchedRegion, RegionKind, RegionMatch, RegionMatchResult, ResolvedGeography } from './geo'
+} from './geo.js'
+export type { MatchedRegion, RegionKind, RegionMatch, RegionMatchResult, ResolvedGeography } from './geo.js'
 export {
   CHART_CATEGORY_LABELS,
   CHART_CATEGORY_ORDER,
@@ -45,13 +45,13 @@ export {
   isD3ChartConfig,
   isD3ChartType,
   resolveChartType,
-} from './registry'
-export type { ChartTypeGroup } from './registry'
-export { missingPeriods, reviewChart } from './review'
-export type { ChartAdvice, ChartAdviceRule } from './review'
-export { buildChartStory, categoryNoun, chartFootnote, chartKicker, commonLabelPrefix } from './story'
+} from './registry.js'
+export type { ChartTypeGroup } from './registry.js'
+export { missingPeriods, reviewChart } from './review.js'
+export type { ChartAdvice, ChartAdviceRule } from './review.js'
+export { buildChartStory, categoryNoun, chartFootnote, chartKicker, commonLabelPrefix } from './story.js'
 
-export type { ChartStory } from './story'
+export type { ChartStory } from './story.js'
 
 /**
  * Aggregation options for measures

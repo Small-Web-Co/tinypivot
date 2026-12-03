@@ -6,7 +6,7 @@
  * - Licenses are SIGNED with a private key (kept secret)
  * - Licenses are VERIFIED with a public key (embedded here)
  */
-import type { LicenseInfo, LicenseType } from '../types'
+import type { LicenseInfo, LicenseType } from '../types/index.js'
 
 const FREE_LICENSE: LicenseInfo = {
   type: 'free',

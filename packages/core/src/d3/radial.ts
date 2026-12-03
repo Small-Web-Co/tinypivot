@@ -2,12 +2,12 @@
  * Radial bar (bars around a circle, stacked by series) and radial area
  * (a closed filled line around a circle, one ring per series).
  */
-import type { ChartData } from '../types'
-import type { DrawContext, Group } from './context'
+import type { ChartData } from '../types/index.js'
+import type { DrawContext, Group } from './context.js'
 import { scaleBand, scaleLinear, scaleRadial } from 'd3-scale'
 import { arc, areaRadial, curveCatmullRomClosed, curveLinearClosed, lineRadial, stack } from 'd3-shape'
-import { compareLabels, processChartData } from '../chart/index'
-import { applyGlow, bindTooltip, compact, emphasisFill, formatValue, haloText, isCallout, labelTrimmer, seriesFill, styleText, TRANSITION_MS, truncate } from './context'
+import { compareLabels, processChartData } from '../chart/index.js'
+import { applyGlow, bindTooltip, compact, emphasisFill, formatValue, haloText, isCallout, labelTrimmer, seriesFill, styleText, TRANSITION_MS, truncate } from './context.js'
 
 /** Most categories a radial chart draws before labels collide. */
 export const RADIAL_MAX_CATEGORIES = 60

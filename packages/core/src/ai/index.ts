@@ -12,9 +12,9 @@ export {
   getDefaultDemoResponse,
   getDemoSchema,
   getInitialDemoData,
-} from './demo'
+} from './demo.js'
 
-export type { DemoScenario, DemoTrigger } from './demo'
+export type { DemoScenario, DemoTrigger } from './demo.js'
 
 // Prompt engineering
 export {
@@ -24,7 +24,7 @@ export {
   extractSQLFromResponse,
   stripSQLFromContent,
   validateSQLSafety,
-} from './prompts'
+} from './prompts.js'
 // Session management
 export {
   addMessageToConversation,
@@ -41,4 +41,4 @@ export {
   serializeConversation,
   setConversationDataSource,
   trimConversation,
-} from './session'
+} from './session.js'

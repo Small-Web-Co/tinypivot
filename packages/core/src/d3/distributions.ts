@@ -5,7 +5,7 @@
  * - `bump`: Rank trajectories over time with `curveBumpX` and direct entity labels
  * - `calendar`: Daily calendar heatmap grid highlighting seasonality, peaks, and missing feed days
  */
-import type { DrawContext } from './context'
+import type { DrawContext } from './context.js'
 import { scaleBand, scaleLinear, scalePoint, scaleQuantize } from 'd3-scale'
 import { curveBumpX, curveMonotoneX, area as d3Area, line as d3Line, stack as d3Stack, stackOffsetExpand, stackOffsetNone, stackOffsetWiggle } from 'd3-shape'
 import {
@@ -13,8 +13,8 @@ import {
   processChartDataForBump,
   processChartDataForCalendar,
   processChartDataForStreamgraph,
-} from '../chart/d3-data'
-import { applyGlow, bindTooltip, compact, emphasisFill, formatValue, labelColorOn, sequentialFill, seriesFill, styleText, TRANSITION_MS, truncate } from './context'
+} from '../chart/d3-data.js'
+import { applyGlow, bindTooltip, compact, emphasisFill, formatValue, labelColorOn, sequentialFill, seriesFill, styleText, TRANSITION_MS, truncate } from './context.js'
 
 // ---------------------------------------------------------------------------
 // Streamgraph / 100% Stacked Area

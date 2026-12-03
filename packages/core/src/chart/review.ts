@@ -1,5 +1,5 @@
-import type { ChartConfig, ChartData } from '../types'
-import { processChartData } from './index'
+import type { ChartConfig, ChartData } from '../types/index.js'
+import { processChartData } from './index.js'
 
 /**
  * A check of a chart against data-visualization practice (after Duke University Libraries'

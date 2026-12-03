@@ -8,11 +8,11 @@
  * Older themes are untouched: grid themes without a unified counterpart keep the
  * legacy chart look, and the original chart presets keep their colours.
  */
-import type { ChartThemePreset, ChartType, ResolvedTheme, Theme } from '../types'
-import { EXTENDED_THEMES, hexToRgbTuple, isExtendedTheme } from './extended-themes'
+import type { ChartThemePreset, ChartType, ResolvedTheme, Theme } from '../types/index.js'
+import { EXTENDED_THEMES, hexToRgbTuple, isExtendedTheme } from './extended-themes.js'
 
-export { EXTENDED_THEME_IDS, EXTENDED_THEMES, getExtendedThemeCssVars, isExtendedTheme } from './extended-themes'
-export type { ExtendedThemeDef, ExtendedThemeId } from './extended-themes'
+export { EXTENDED_THEME_IDS, EXTENDED_THEMES, getExtendedThemeCssVars, isExtendedTheme } from './extended-themes.js'
+export type { ExtendedThemeDef, ExtendedThemeId } from './extended-themes.js'
 
 /** Themes that exist as both a grid `Theme` and a `ChartThemePreset`. */
 export const UNIFIED_THEME_IDS = ['daylight', 'sand', 'graphite', 'paper', 'greenbar', 'onebit', 'crt-amber', 'crt-green'] as const

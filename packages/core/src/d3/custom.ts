@@ -13,16 +13,16 @@
  * Zero `eval` in the host window, 100% CSP-safe, fully themed across all 13 TinyPivot themes.
  */
 import type { Feature, FeatureCollection } from 'geojson'
-import type { CustomD3Layer, CustomD3Spec } from '../types'
-import type { DrawContext, Group } from './context'
+import type { CustomD3Layer, CustomD3Spec } from '../types/index.js'
+import type { DrawContext, Group } from './context.js'
 import { geoEqualEarth, geoIdentity, geoPath } from 'd3-geo'
 import { scaleBand, scaleLinear, scaleSqrt } from 'd3-scale'
 import { curveMonotoneX, area as d3Area, line as d3Line } from 'd3-shape'
 import { mesh } from 'topojson-client'
-import { detectGeography, matchRegions, regionDisplayName } from '../chart/geo'
-import { loadMapShapes } from './choropleth'
-import { applyGlow, bindTooltip, compact, formatValue, haloText, seriesFill, styleText, TRANSITION_MS, truncate } from './context'
-import { drawSmallMultiples } from './small-multiples'
+import { detectGeography, matchRegions, regionDisplayName } from '../chart/geo.js'
+import { loadMapShapes } from './choropleth.js'
+import { applyGlow, bindTooltip, compact, formatValue, haloText, seriesFill, styleText, TRANSITION_MS, truncate } from './context.js'
+import { drawSmallMultiples } from './small-multiples.js'
 
 function toNum(v: unknown): number | null {
   if (typeof v === 'number' && Number.isFinite(v))

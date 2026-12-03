@@ -4,8 +4,8 @@
  * On-demand filter of source rows for a clicked pivot cell.
  * No per-cell row storage — computed from the original data on demand.
  */
-import type { DrillThroughResult, PivotConfig } from '../types'
-import { aggregate, applyFieldFilters, formatAggregatedValue, stringifyPivotValue } from './index'
+import type { DrillThroughResult, PivotConfig } from '../types/index.js'
+import { aggregate, applyFieldFilters, formatAggregatedValue, stringifyPivotValue } from './index.js'
 
 /**
  * Return the source rows that correspond to a clicked pivot cell.

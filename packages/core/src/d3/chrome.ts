@@ -9,9 +9,9 @@
  *
  * Plain HTML, so it copies cleanly into a deck and wraps like text.
  */
-import type { D3ChartTheme } from '../chart/d3-theme'
-import type { ChartStory } from '../chart/story'
-import type { KeyEntry } from './context'
+import type { D3ChartTheme } from '../chart/d3-theme.js'
+import type { ChartStory } from '../chart/story.js'
+import type { KeyEntry } from './context.js'
 
 export interface ChartChrome {
   header: HTMLElement

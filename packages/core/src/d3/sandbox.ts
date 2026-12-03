@@ -9,7 +9,7 @@
  * Injects an offline D3-compatible SVG/scale/path helper toolkit (`d3`), the root
  * `<svg>` selection (`svg`), `data`, `width`, `height`, and full TinyPivot `theme` tokens.
  */
-import type { D3ChartTheme } from '../chart/d3-theme'
+import type { D3ChartTheme } from '../chart/d3-theme.js'
 
 export interface SandboxedD3Options {
   code: string

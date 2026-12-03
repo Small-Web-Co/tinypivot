@@ -37,8 +37,8 @@ export {
   stripSQLFromContent,
   trimConversation,
   validateSQLSafety,
-} from './ai'
-export type { DemoScenario, DemoTrigger } from './ai'
+} from './ai/index.js'
+export type { DemoScenario, DemoTrigger } from './ai/index.js'
 
 // Chart Utilities
 export {
@@ -126,7 +126,7 @@ export {
   shouldStartYAxisAtZero,
   sortCategoryEntries,
   US_STATE_ROWS,
-} from './chart'
+} from './chart/index.js'
 
 export type {
   BoxplotData,
@@ -170,8 +170,8 @@ export type {
   StreamgraphData,
   WaterfallData,
   WaterfallStep,
-} from './chart'
-export type { HeatmapSeriesData, ScatterPoint, ScatterSeriesData } from './chart'
+} from './chart/index.js'
+export type { HeatmapSeriesData, ScatterPoint, ScatterSeriesData } from './chart/index.js'
 
 // Export Utilities
 export {
@@ -190,13 +190,13 @@ export {
   isReadmeSheetName,
   readXlsxBuffer,
   resolveExcelJS,
-} from './export'
-export type { PivotExportData, SourceData, XlsxInspectResult, XlsxReadResult, XlsxSampleRow, XlsxSheetSummary } from './export'
+} from './export/index.js'
+export type { PivotExportData, SourceData, XlsxInspectResult, XlsxReadResult, XlsxSampleRow, XlsxSheetSummary } from './export/index.js'
 
 // Layout
-export { FILL_SNAP_PX, heightToFill, measureFill, snapToFill } from './layout'
+export { FILL_SNAP_PX, heightToFill, measureFill, snapToFill } from './layout/index.js'
 
-export type { FillGeometry } from './layout'
+export type { FillGeometry } from './layout/index.js'
 
 // License Management
 export {
@@ -216,8 +216,8 @@ export {
   parseLicenseKey,
   shouldShowWatermark,
   validateLicenseKey,
-} from './license'
-export type { ParsedLicenseKey } from './license'
+} from './license/index.js'
+export type { ParsedLicenseKey } from './license/index.js'
 
 // Pivot Table Logic
 export {
@@ -258,18 +258,18 @@ export {
   stringifyPivotValue,
   validateFormula,
   validateSimpleFormula,
-} from './pivot'
+} from './pivot/index.js'
 
-export type { ComputePivotOptions, FormulaFunction } from './pivot'
+export type { ComputePivotOptions, FormulaFunction } from './pivot/index.js'
 
 // Grouped pivot layout helpers
-export { computeRowSpans } from './pivot/rowspan'
-export type { RowSpanCell } from './pivot/rowspan'
+export { computeRowSpans } from './pivot/rowspan.js'
+export type { RowSpanCell } from './pivot/rowspan.js'
 
 // Selection
-export { isInSelection, selectionBounds, selectionCellClass } from './selection'
+export { isInSelection, selectionBounds, selectionCellClass } from './selection/index.js'
 
-export type { CellPosition } from './selection'
+export type { CellPosition } from './selection/index.js'
 
 // Unified themes
 export {
@@ -285,7 +285,7 @@ export {
   resolveChartTheme,
   TERMINAL_PALETTES,
   UNIFIED_THEME_IDS,
-} from './theme'
+} from './theme/index.js'
 export type {
   ChartFillMode,
   ChartGlow,
@@ -296,7 +296,7 @@ export type {
   Rgb,
   TerminalPalette,
   UnifiedThemeId,
-} from './theme'
+} from './theme/index.js'
 
 // Types
 export type {
@@ -405,9 +405,9 @@ export type {
   SortEvent,
   Theme,
   XlsxExportOptions,
-} from './types'
+} from './types/index.js'
 // Type Guards
-export { isDateRange, isNumericRange } from './types'
+export { isDateRange, isNumericRange } from './types/index.js'
 // Utility Functions
 export {
   clamp,
@@ -425,4 +425,4 @@ export {
   naturalSort,
   parseDateInput,
   parseKey,
-} from './utils'
+} from './utils/index.js'

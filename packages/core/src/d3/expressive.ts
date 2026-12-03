@@ -4,14 +4,14 @@
  * - `lollipop`: ranked Cleveland lollipops from 0 (and automatic dumbbell gap plot with target/2-series)
  * - `marimekko`: variable-width 100% stacked mosaic encoding volume (width) × mix (height).
  */
-import type { DrawContext } from './context'
+import type { DrawContext } from './context.js'
 import { scaleBand, scaleLinear } from 'd3-scale'
 import {
   processChartDataForLollipop,
   processChartDataForMarimekko,
   processChartDataForWaterfall,
-} from '../chart/d3-data'
-import { mixColor } from '../chart/d3-theme'
+} from '../chart/d3-data.js'
+import { mixColor } from '../chart/d3-theme.js'
 import {
   applyGlow,
   bindTooltip,
@@ -26,7 +26,7 @@ import {
   styleText,
   TRANSITION_MS,
   truncate,
-} from './context'
+} from './context.js'
 
 export function drawWaterfall(ctx: DrawContext): void {
   const wf = processChartDataForWaterfall(ctx.data, ctx.config)

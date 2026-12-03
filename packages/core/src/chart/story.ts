@@ -4,7 +4,7 @@
  * computed from the same aggregates the chart draws, so the words can be
  * checked against the picture (and the grid) — no model writes them.
  */
-import type { ChartConfig } from '../types'
+import type { ChartConfig } from '../types/index.js'
 import {
   processChartDataForBoxplot,
   processChartDataForBullet,
@@ -19,10 +19,10 @@ import {
   processChartDataForSlope,
   processChartDataForStreamgraph,
   processChartDataForWaterfall,
-} from './d3-data'
-import { formatCompactChartValue, inferChartValueFormat, resolveChartPercentScale } from './d3-theme'
-import { regionDisplayName } from './geo'
-import { formatFieldLabel, processChartData } from './index'
+} from './d3-data.js'
+import { formatCompactChartValue, inferChartValueFormat, resolveChartPercentScale } from './d3-theme.js'
+import { regionDisplayName } from './geo.js'
+import { formatFieldLabel, processChartData } from './index.js'
 
 export interface ChartStory {
   /** Small label above the headline naming what is measured: "Bookings by country" */
