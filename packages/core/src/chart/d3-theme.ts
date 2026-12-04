@@ -3,9 +3,9 @@
  * (surface from the grid theme, style from the chart preset) and palette that
  * drive the ApexCharts types, so both renderers read as one system.
  */
-import type { ChartLook, ChartPatternStyle } from '../theme'
-import type { ChartThemePreset } from '../types'
-import { getChartThemeColors } from './index'
+import type { ChartLook, ChartPatternStyle } from '../theme/index.js'
+import type { ChartThemePreset } from '../types/index.js'
+import { getChartThemeColors } from './index.js'
 
 export const CHART_FONT_MONO = 'ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace'
 export const CHART_FONT_SANS = 'var(--font-sans, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif)'

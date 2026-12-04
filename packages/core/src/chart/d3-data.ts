@@ -3,11 +3,11 @@
  * so they run in tests, on the MCP server and in the browser alike; the D3
  * renderer only draws what these return.
  */
-import type { ChartConfig } from '../types'
-import type { MatchedRegion, RegionMatchResult } from './geo'
-import { matchRegions } from './geo'
-import { aggregateByCategory, compareLabels, formatFieldLabel, processChartData, sortCategoryEntries } from './index'
-import { getEffectiveChartOptions } from './registry'
+import type { ChartConfig } from '../types/index.js'
+import type { MatchedRegion, RegionMatchResult } from './geo.js'
+import { matchRegions } from './geo.js'
+import { aggregateByCategory, compareLabels, formatFieldLabel, processChartData, sortCategoryEntries } from './index.js'
+import { getEffectiveChartOptions } from './registry.js'
 
 // ---------------------------------------------------------------------------
 // Bullet

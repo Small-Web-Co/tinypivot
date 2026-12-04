@@ -6,7 +6,7 @@
  * <th rowspan=N> for repeated parent values instead of repeating them.
  */
 
-export type { PivotLayout } from '../types'
+export type { PivotLayout } from '../types/index.js'
 
 export interface RowSpanCell {
   /** 0 = do not render (a previous cell spans over this position); ≥1 = actual rowspan */

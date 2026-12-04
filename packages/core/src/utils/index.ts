@@ -2,7 +2,7 @@
  * TinyPivot Core - Utility Functions
  * Pure utility functions with no framework dependencies
  */
-import type { ColumnStats, DateFormat, DateRange, FieldStats, NumberFormat, NumericRange } from '../types'
+import type { ColumnStats, DateFormat, DateRange, FieldStats, NumberFormat, NumericRange } from '../types/index.js'
 
 /** Three numeric parts split by -, / or . (2024-03-05, 3/5/2024, 05.03.2024), with an optional time. */
 const NUMERIC_DATE_RE = /^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}(?:[T ,]|$)/

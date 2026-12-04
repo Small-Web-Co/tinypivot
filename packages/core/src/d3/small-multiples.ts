@@ -5,11 +5,11 @@
  * Splits data by facet value and renders a crisp, responsive grid of panels sharing a common
  * zero-based Y-axis scale (by default) so every panel is directly visually comparable.
  */
-import type { DrawContext, Group } from './context'
+import type { DrawContext, Group } from './context.js'
 import { scaleBand, scaleLinear, scalePoint } from 'd3-scale'
 import { curveMonotoneX, area as d3Area, line as d3Line } from 'd3-shape'
-import { processChartData } from '../chart'
-import { applyGlow, bindTooltip, compact, formatValue, seriesFill, styleText, truncate } from './context'
+import { processChartData } from '../chart/index.js'
+import { applyGlow, bindTooltip, compact, formatValue, seriesFill, styleText, truncate } from './context.js'
 
 interface FacetPanel {
   facet: string

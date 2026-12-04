@@ -2,7 +2,7 @@
  * TinyPivot Core - AI Session Management
  * Utilities for managing AI conversation sessions
  */
-import type { AIConversation, AIMessage } from '../types'
+import type { AIConversation, AIMessage } from '../types/index.js'
 
 /**
  * Generate a unique session ID

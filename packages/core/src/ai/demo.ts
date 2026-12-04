@@ -2,7 +2,7 @@
  * TinyPivot Core - AI Demo Mode
  * Canned responses for public demo without requiring API keys
  */
-import type { AIDataSource, AITableSchema } from '../types'
+import type { AIDataSource, AITableSchema } from '../types/index.js'
 
 /**
  * Demo trigger matching a user query to a canned response

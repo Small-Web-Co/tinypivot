@@ -2,7 +2,7 @@
  * TinyPivot Core - Export Utilities
  * CSV export, clipboard operations - no framework dependencies
  */
-import type { ExportOptions, PivotValueField, SelectionBounds } from '../types'
+import type { ExportOptions, PivotValueField, SelectionBounds } from '../types/index.js'
 
 /**
  * Pivot table export interface
@@ -236,5 +236,5 @@ export {
   isReadmeSheetName,
   readXlsxBuffer,
   resolveExcelJS,
-} from './xlsx'
-export type { SourceData, XlsxInspectResult, XlsxReadResult, XlsxSampleRow, XlsxSheetSummary } from './xlsx'
+} from './xlsx.js'
+export type { SourceData, XlsxInspectResult, XlsxReadResult, XlsxSampleRow, XlsxSheetSummary } from './xlsx.js'

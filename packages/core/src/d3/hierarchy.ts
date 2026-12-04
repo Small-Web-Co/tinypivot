@@ -3,12 +3,12 @@
  * `processChartDataForHierarchy` (parent = series field, leaf = X field).
  */
 import type { HierarchyRectangularNode } from 'd3-hierarchy'
-import type { HierarchyNode as DataNode } from '../chart/d3-data'
-import type { DrawContext } from './context'
+import type { HierarchyNode as DataNode } from '../chart/d3-data.js'
+import type { DrawContext } from './context.js'
 import { hierarchy, partition, treemap, treemapSquarify } from 'd3-hierarchy'
 import { arc } from 'd3-shape'
-import { processChartDataForHierarchy } from '../chart/d3-data'
-import { applyGlow, bindTooltip, compact, emphasisFill, formatValue, labelColorOn, labelTrimmer, measureLabel, styleText, TRANSITION_MS, truncate } from './context'
+import { processChartDataForHierarchy } from '../chart/d3-data.js'
+import { applyGlow, bindTooltip, compact, emphasisFill, formatValue, labelColorOn, labelTrimmer, measureLabel, styleText, TRANSITION_MS, truncate } from './context.js'
 
 type Node = HierarchyRectangularNode<DataNode>
 

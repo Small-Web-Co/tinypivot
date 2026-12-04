@@ -2,7 +2,7 @@
  * TinyPivot Core - AI Prompt Engineering
  * System prompts and context builders for the AI Data Analyst
  */
-import type { AIColumnSchema, AIDataSource, AITableSchema } from '../types'
+import type { AIColumnSchema, AIDataSource, AITableSchema } from '../types/index.js'
 
 /**
  * Build the system prompt for the AI Data Analyst

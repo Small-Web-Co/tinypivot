@@ -5,16 +5,16 @@
  */
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type { GeometryCollection, Topology } from 'topojson-specification'
-import type { ChoroplethData } from '../chart/d3-data'
-import type { MatchedRegion, ResolvedGeography } from '../chart/geo'
-import type { DrawContext } from './context'
+import type { ChoroplethData } from '../chart/d3-data.js'
+import type { MatchedRegion, ResolvedGeography } from '../chart/geo.js'
+import type { DrawContext } from './context.js'
 import { geoEqualEarth, geoIdentity, geoPath } from 'd3-geo'
 import { scaleQuantize } from 'd3-scale'
 import { feature, mesh } from 'topojson-client'
-import { describeUnmatchedRegions, processChartDataForChoropleth } from '../chart/d3-data'
-import { mixColor } from '../chart/d3-theme'
-import { regionDisplayName, usStateShapeCode, worldShapeCode } from '../chart/geo'
-import { applyGlow, bindTooltip, compact, formatValue, haloText, measureLabel, sequentialFill, styleText, TRANSITION_MS } from './context'
+import { describeUnmatchedRegions, processChartDataForChoropleth } from '../chart/d3-data.js'
+import { mixColor } from '../chart/d3-theme.js'
+import { regionDisplayName, usStateShapeCode, worldShapeCode } from '../chart/geo.js'
+import { applyGlow, bindTooltip, compact, formatValue, haloText, measureLabel, sequentialFill, styleText, TRANSITION_MS } from './context.js'
 
 interface MapShapes {
   topology: Topology

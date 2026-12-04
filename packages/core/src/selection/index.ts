@@ -1,4 +1,4 @@
-import type { SelectionBounds } from '../types'
+import type { SelectionBounds } from '../types/index.js'
 
 /**
  * Cell range selection shared by the grid and the pivot table, in React and Vue: the bounds of a

@@ -2,11 +2,11 @@
  * Bullet chart (Stephen Few): one row per category with qualitative bands,
  * the actual as a bar, and the target as a tick.
  */
-import type { BulletRow } from '../chart/d3-data'
-import type { DrawContext, Group } from './context'
+import type { BulletRow } from '../chart/d3-data.js'
+import type { DrawContext, Group } from './context.js'
 import { scaleLinear } from 'd3-scale'
-import { processChartDataForBullet } from '../chart/d3-data'
-import { applyGlow, bindTooltip, compact, emphasisFill, emphasisInk, formatValue, isCallout, labelTrimmer, measureLabel, styleText, TRANSITION_MS, truncate } from './context'
+import { processChartDataForBullet } from '../chart/d3-data.js'
+import { applyGlow, bindTooltip, compact, emphasisFill, emphasisInk, formatValue, isCallout, labelTrimmer, measureLabel, styleText, TRANSITION_MS, truncate } from './context.js'
 
 const MARGIN = { top: 8, right: 92, bottom: 26, left: 12 }
 const MAX_ROW_HEIGHT = 44

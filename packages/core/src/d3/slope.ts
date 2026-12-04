@@ -3,11 +3,11 @@
  * its last-period value (right). Rising lines take the accent; the story's
  * biggest riser and faller are drawn heavier and labelled with their change.
  */
-import type { SlopeRow } from '../chart/d3-data'
-import type { DrawContext, Group } from './context'
+import type { SlopeRow } from '../chart/d3-data.js'
+import type { DrawContext, Group } from './context.js'
 import { scaleLinear } from 'd3-scale'
-import { processChartDataForSlope } from '../chart/d3-data'
-import { applyGlow, bindTooltip, compact, formatValue, isCallout, labelTrimmer, styleText, TRANSITION_MS, truncate } from './context'
+import { processChartDataForSlope } from '../chart/d3-data.js'
+import { applyGlow, bindTooltip, compact, formatValue, isCallout, labelTrimmer, styleText, TRANSITION_MS, truncate } from './context.js'
 
 const MARGIN = { top: 26, bottom: 12 }
 const MIN_LABEL_GAP = 15

@@ -3,8 +3,8 @@
  * "250", "CA", "California", "EMEA") into the shape codes the bundled maps use:
  * ISO 3166-1 alpha-2 for the world map, USPS postal codes for US states.
  */
-import type { ChartGeography } from '../types'
-import { COUNTRY_ROWS } from './geo-codes'
+import type { ChartGeography } from '../types/index.js'
+import { COUNTRY_ROWS } from './geo-codes.js'
 
 export type ResolvedGeography = Exclude<ChartGeography, 'auto'>
 

@@ -4,17 +4,17 @@
  * - `geoBubble`: area-proportional bubbles scaled cleanly from 0 (`scaleSqrt`) at each region's centroid.
  */
 import type { Feature, FeatureCollection } from 'geojson'
-import type { ChoroplethData } from '../chart/d3-data'
-import type { MatchedRegion } from '../chart/geo'
-import type { DrawContext } from './context'
+import type { ChoroplethData } from '../chart/d3-data.js'
+import type { MatchedRegion } from '../chart/geo.js'
+import type { DrawContext } from './context.js'
 import { geoEqualEarth, geoIdentity, geoPath } from 'd3-geo'
 import { scaleLinear, scaleSqrt } from 'd3-scale'
 import { mesh } from 'topojson-client'
-import { describeUnmatchedRegions, processChartDataForChoropleth } from '../chart/d3-data'
-import { mixColor } from '../chart/d3-theme'
-import { regionDisplayName } from '../chart/geo'
-import { loadMapShapes } from './choropleth'
-import { applyGlow, bindTooltip, compact, emphasisFill, formatValue, haloText, isCallout, measureLabel, styleText, TRANSITION_MS } from './context'
+import { describeUnmatchedRegions, processChartDataForChoropleth } from '../chart/d3-data.js'
+import { mixColor } from '../chart/d3-theme.js'
+import { regionDisplayName } from '../chart/geo.js'
+import { loadMapShapes } from './choropleth.js'
+import { applyGlow, bindTooltip, compact, emphasisFill, formatValue, haloText, isCallout, measureLabel, styleText, TRANSITION_MS } from './context.js'
 
 const LEGEND_HEIGHT = 34
 const TOP_SPIKE_HEADROOM = 28

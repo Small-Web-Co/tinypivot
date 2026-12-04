@@ -4,7 +4,7 @@
  * to know about chart types (Chart Builder, MCP tools, terminal cards) reads
  * from here, so adding a type is one entry.
  */
-import type { ChartCategory, ChartConfig, ChartRenderer, ChartType, ChartTypeInfo, ChartZoneLabels } from '../types'
+import type { ChartCategory, ChartConfig, ChartRenderer, ChartType, ChartTypeInfo, ChartZoneLabels } from '../types/index.js'
 
 const DIMENSION_X = { xAxis: 'X-Axis (dimension)', xAxisPlaceholder: 'Drop a dimension' }
 const MEASURE_Y = { yAxis: 'Y-Axis (measure)', yAxisPlaceholder: 'Drop a measure' }

@@ -1,4 +1,4 @@
-import type { ExtendedThemeId } from '../theme/extended-themes'
+import type { ExtendedThemeId } from '../theme/extended-themes.js'
 
 /**
  * TinyPivot Core - Type Definitions

@@ -4,19 +4,19 @@
  *   synced bottom volume bars, moving-average overlays, latest-close pill, period high/low
  *   annotations, and hover crosshair + OHLCV readout.
  */
-import type { ChartConfig } from '../types'
-import type { DrawContext, Group } from './context'
+import type { ChartConfig } from '../types/index.js'
+import type { DrawContext, Group } from './context.js'
 import { scaleBand, scaleLinear } from 'd3-scale'
 import { curveMonotoneX, line as d3Line } from 'd3-shape'
-import { formatChartValue, formatCompactChartValue } from '../chart/d3-theme'
-import { parseNumericCell } from '../chart/index'
+import { formatChartValue, formatCompactChartValue } from '../chart/d3-theme.js'
+import { parseNumericCell } from '../chart/index.js'
 import {
   applyGlow,
   bindTooltip,
   haloText,
   styleText,
   TRANSITION_MS,
-} from './context'
+} from './context.js'
 
 export interface OhlcBar {
   label: string
