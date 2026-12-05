@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 const DEFAULT_TELEMETRY_URL = 'https://tiny-pivot.com/api/telemetry'
-const PACKAGE_VERSION = '0.9.28'
+const PACKAGE_VERSION = '0.9.29'
 
 export function getPackageVersion(): string {
   return PACKAGE_VERSION
