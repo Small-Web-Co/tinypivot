@@ -169,8 +169,34 @@ describe('terminal chart kinds', () => {
     const dividerIdx = lines.findIndex(l => l.startsWith('├'))
     expect(dividerIdx).toBeGreaterThan(1)
     for (const line of lines.slice(1, dividerIdx)) {
-      expect(visualWidth(line)).toBeLessThanOrEqual(58)
+      expect(visualWidth(line)).toBeLessThanOrEqual(60)
     }
+  })
+
+  it('gives long bar labels room in open cards instead of ellipsizing them', () => {
+    const longDs = new DatasetStore().register({
+      name: 'Long Labels',
+      source: 'test',
+      rows: [
+        { model: 'Qwen4 Loop Test', score: 91.7 },
+        { model: 'Inkling 2 Medium', score: 85 },
+        { model: 'Inkling 2 Small', score: 100 },
+      ],
+    })
+    const card = formatTerminalChart(
+      longDs,
+      { type: 'bar', xAxis: { field: 'model', role: 'dimension' }, yAxis: { field: 'score', role: 'measure', aggregation: 'avg' } },
+      { showBranding: false },
+    )
+    expect(card).toContain('Qwen4 Loop Test')
+    expect(card).toContain('Inkling 2 Medium')
+
+    // Bar rows still fit the open card's 60-column budget; stats may run wider past the divider.
+    const fenced = card.match(/```text\n([\s\S]*?)\n```/)?.[1] ?? ''
+    const lines = fenced.split('\n')
+    const dividerIdx = lines.findIndex(l => l.startsWith('├'))
+    for (const line of lines.slice(1, dividerIdx))
+      expect(visualWidth(line)).toBeLessThanOrEqual(60)
   })
 
   it('scales decimal proportion columns (0..1) to 100% instead of 1% in terminal charts', () => {

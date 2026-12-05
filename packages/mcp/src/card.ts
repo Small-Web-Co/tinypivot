@@ -372,7 +372,10 @@ function wrapOpenCard(
       pastDivider = true
       return dividerLine
     }
-    const lineLimit = pastDivider ? 82 : maxWidth
+    // Stats/notes sit after the divider and may name peak/low categories ("cat · series"),
+    // so they get more room than the body; chat clients wrap them, native renderers parse
+    // them whole.
+    const lineLimit = pastDivider ? 120 : maxWidth
     const clipped = visualWidth(line) > lineLimit ? truncateVisual(line, lineLimit) : line
     const trimmed = clipped.trimEnd()
     return trimmed ? `${edge} ${trimmed}` : edge

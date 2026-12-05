@@ -122,6 +122,50 @@ describe('paseo plugin TinyPivot card parser', () => {
     }
   })
 
+  it('keeps long series names intact in open grouped bars so mobile shows full labels', () => {
+    // Regression: open cards capped bar labels at 14 columns, so Paseo rendered
+    // "Qwen4 Loop T…" even though its native layout had room for the full name.
+    const ds = new DatasetStore().register({
+      name: 'Private Bench',
+      source: 'test',
+      rows: [
+        { task: 'csv_query_cli', model: 'Qwen4 Loop Test', score: 91.7 },
+        { task: 'csv_query_cli', model: 'Inkling 2 Mini', score: 66.7 },
+        { task: 'csv_query_cli', model: 'Inkling 2 Small', score: 100 },
+        { task: 'wal_kv_store', model: 'Qwen4 Loop Test', score: 74.2 },
+        { task: 'wal_kv_store', model: 'Inkling 2 Mini', score: 81.3 },
+        { task: 'wal_kv_store', model: 'Inkling 2 Small', score: 88.9 },
+      ],
+    })
+    const card = formatTerminalChart(
+      ds,
+      {
+        type: 'bar',
+        xAxis: { field: 'task', role: 'dimension' },
+        yAxis: { field: 'score', role: 'measure', aggregation: 'avg' },
+        seriesField: { field: 'model', role: 'dimension' },
+      },
+      { companionUrl: 'http://127.0.0.1:47317/s/bench', showBranding: false },
+    )
+
+    // The card text is all Paseo ever sees: full names must survive truncation.
+    expect(card).toContain('Qwen4 Loop Test')
+    expect(card).toContain('Inkling 2 Mini')
+    expect(card).toContain('Inkling 2 Small')
+
+    const blocks = parseTinyPivotMessage(card)
+    const bars = blocks?.find(b => b.kind === 'bars')
+    expect(bars?.kind).toBe('bars')
+    if (bars?.kind === 'bars') {
+      const labels = bars.items.map(item => item.label)
+      expect(labels).toContain('Qwen4 Loop Test')
+      expect(labels).toContain('Inkling 2 Mini')
+      expect(labels).toContain('Inkling 2 Small')
+      expect(labels.some(label => label.includes('…'))).toBe(false)
+      expect(bars.items.every(item => item.ratio > 0)).toBe(true)
+    }
+  })
+
   it('parses Braille line charts into monospace blocks so mobile forces Menlo/monospace', () => {
     const ds = new DatasetStore().register({
       name: 'Monthly Revenue',

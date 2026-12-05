@@ -272,7 +272,7 @@ function frame(ctx: ChartContext, badge: string, body: string[], kind: string, s
   if (ctx.liveRow)
     body.push(ctx.liveRow)
   const footerRight = `${ctx.dataset.rows.length.toLocaleString()} rows · ${kind}`
-  const card = wrapInCard(ctx.title, badge, body, ctx.footerLeft, footerRight, ctx.framed ? 66 : 56, {
+  const card = wrapInCard(ctx.title, badge, body, ctx.footerLeft, footerRight, ctx.framed ? 66 : 60, {
     palette: ctx.pal,
     raw: ctx.raw,
     framed: ctx.framed,
@@ -361,7 +361,9 @@ function chartBarWidth(ctx: ChartContext): number {
 }
 
 function chartMaxLabel(ctx: ChartContext, framedMax = 20): number {
-  return ctx.framed ? framedMax : Math.min(framedMax, 14)
+  // Open cards give bar labels real room: the old 14-column cap ellipsized most model and
+  // category names even though the row had space left. 22 columns still fits the 60-wide body.
+  return ctx.framed ? framedMax : Math.min(framedMax + 4, 22)
 }
 
 function barRow(ctx: ChartContext, label: string, labelWidth: number, bar: string, barPlainWidth: number, value: number, valWidth: number, pct?: number): string {
@@ -372,11 +374,24 @@ function barRow(ctx: ChartContext, label: string, labelWidth: number, bar: strin
   return `${labelText} ${paint(ctx, 'border', '│')} ${bar}${' '.repeat(Math.max(0, barWidth - barPlainWidth))} ${ctx.pal ? ansiFgBold(ctx.pal.text, valueText) : valueText}${pctText}`
 }
 
+/**
+ * Legend names get as much room as the card body allows: more entries means a shorter name per
+ * entry, so every series stays identifiable instead of the line being clipped mid-name.
+ */
+function legendNameCap(ctx: ChartContext, entryCount: number, separator = 2): number {
+  const cardWidth = ctx.framed ? 66 : 60
+  const perEntry = Math.floor((cardWidth - separator * Math.max(0, entryCount - 1)) / Math.max(1, entryCount))
+  return Math.min(20, Math.max(8, perEntry - 2)) // glyph + space
+}
+
 function seriesLegend(ctx: ChartContext): string {
   const shown = ctx.processed.series.slice(0, SERIES_GLYPHS.length)
-    .map((s, i) => `${paintSeries(ctx, i, SERIES_GLYPHS[i])} ${paint(ctx, 'text', truncateVisual(s.name, 14))}`)
   const more = ctx.processed.series.length - SERIES_GLYPHS.length
-  return [...shown, ...(more > 0 ? [paint(ctx, 'muted', `+${more} more`)] : [])].join('  ')
+  const nameCap = legendNameCap(ctx, shown.length + (more > 0 ? 1 : 0))
+  const entries = shown.map((s, i) => `${paintSeries(ctx, i, SERIES_GLYPHS[i])} ${paint(ctx, 'text', truncateVisual(s.name, nameCap))}`)
+  if (more > 0)
+    entries.push(paint(ctx, 'muted', `+${more} more`))
+  return entries.join('  ')
 }
 
 function moreCategoriesNote(ctx: ChartContext, shown: number): string[] {
@@ -427,8 +442,8 @@ function groupedStats(ctx: ChartContext, bars: Array<{ label: string, value: num
   const badge = ctx.nonAdditive
     ? `Range ${fmt(ctx, Math.min(...values))}–${fmt(ctx, Math.max(...values))} · ${bars.length} bars`
     : `Total ${fmt(ctx, ctx.grandTotal)}`
-  const stats = `▲ Peak: ${truncateVisual(peak.label, 20)} (${fmt(ctx, peak.value)})`
-    + `  ·  ▼ Low: ${truncateVisual(low.label, 20)} (${fmt(ctx, low.value)})`
+  const stats = `▲ Peak: ${truncateVisual(peak.label, 32)} (${fmt(ctx, peak.value)})`
+    + `  ·  ▼ Low: ${truncateVisual(low.label, 32)} (${fmt(ctx, low.value)})`
     + `  ·  ◆ Avg: ${fmt(ctx, avg)}`
   return { badge, stats }
 }
@@ -494,7 +509,7 @@ function shareCard(ctx: ChartContext): string {
     return barRow(ctx, slice.label, labelWidth, paintSeries(ctx, i, plain), visualWidth(plain), slice.value, valWidth, (slice.value / total) * 100)
   })
   const top = shown[0]
-  const stats = `● Largest: ${truncateVisual(top.label, 16)} (${((top.value / total) * 100).toFixed(1)}%)  ·  ${slices.length} slices`
+  const stats = `● Largest: ${truncateVisual(top.label, 24)} (${((top.value / total) * 100).toFixed(1)}%)  ·  ${slices.length} slices`
   return frame(ctx, `Total ${fmt(ctx, total)}`, body, ctx.config.type === 'donut' ? 'Donut' : 'Pie', stats)
 }
 
@@ -546,7 +561,9 @@ function scatterCard(ctx: ChartContext): string | null {
   }
   const yWidth = Math.max(visualWidth(fmt(ctx, yMax)), visualWidth(fmt(ctx, yMin)), 6)
   const multi = data.series.length > 1
-  const body = multi ? [data.series.slice(0, 4).map((s, i) => paintSeries(ctx, i, `● ${truncateVisual(s.name, 14)}`)).join('   '), ''] : []
+  const body = multi
+    ? [data.series.slice(0, 4).map((s, i) => paintSeries(ctx, i, `● ${truncateVisual(s.name, legendNameCap(ctx, Math.min(4, data.series.length), 3))}`)).join('   '), '']
+    : []
   grid.forEach((cells, r) => {
     const tick = r === 0 ? fmt(ctx, yMax) : r === rows - 1 ? fmt(ctx, yMin) : ''
     const row = `${padStartVisual(tick, yWidth)} ┤${cells.map(mask => String.fromCharCode(0x2800 + mask)).join('')}`
@@ -641,7 +658,7 @@ export function formatTerminalChart(
     pal,
     liveRow: live && pal ? ansiFg(pal.accent, live) : live,
     companionUrl: options.companionUrl,
-    statsLine: `▲ Peak: ${truncateVisual(String(processed.categories[peak]), 14)} (${formatCompactNumber(totalsPerCat[peak], valueFormat, percentScale)})`
+    statsLine: `▲ Peak: ${truncateVisual(String(processed.categories[peak]), 20)} (${formatCompactNumber(totalsPerCat[peak], valueFormat, percentScale)})`
       + `  ·  ▼ Low: ${truncateVisual(String(processed.categories[low]), 14)} (${formatCompactNumber(totalsPerCat[low], valueFormat, percentScale)})`
       + `  ·  ◆ Avg: ${formatCompactNumber(grandTotal / totalsPerCat.length, valueFormat, percentScale)}`,
     note: fallback?.note,
