@@ -659,7 +659,7 @@ export function formatTerminalChart(
     liveRow: live && pal ? ansiFg(pal.accent, live) : live,
     companionUrl: options.companionUrl,
     statsLine: `▲ Peak: ${truncateVisual(String(processed.categories[peak]), 20)} (${formatCompactNumber(totalsPerCat[peak], valueFormat, percentScale)})`
-      + `  ·  ▼ Low: ${truncateVisual(String(processed.categories[low]), 14)} (${formatCompactNumber(totalsPerCat[low], valueFormat, percentScale)})`
+      + `  ·  ▼ Low: ${truncateVisual(String(processed.categories[low]), 20)} (${formatCompactNumber(totalsPerCat[low], valueFormat, percentScale)})`
       + `  ·  ◆ Avg: ${formatCompactNumber(grandTotal / totalsPerCat.length, valueFormat, percentScale)}`,
     note: fallback?.note,
     footerLeft: options.showBranding !== false ? 'tiny-pivot.com' : '',

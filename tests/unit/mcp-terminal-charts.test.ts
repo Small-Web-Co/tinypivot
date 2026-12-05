@@ -190,6 +190,8 @@ describe('terminal chart kinds', () => {
     )
     expect(card).toContain('Qwen4 Loop Test')
     expect(card).toContain('Inkling 2 Medium')
+    expect(card).toContain('▲ Peak: Inkling 2 Small (100)')
+    expect(card).toContain('▼ Low: Inkling 2 Medium (85)')
 
     // Bar rows still fit the open card's 60-column budget; stats may run wider past the divider.
     const fenced = card.match(/```text\n([\s\S]*?)\n```/)?.[1] ?? ''
