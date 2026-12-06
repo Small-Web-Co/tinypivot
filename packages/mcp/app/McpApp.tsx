@@ -1,6 +1,7 @@
 import type { ChartConfig, ChartSortOrder, ChartThemePreset, DataGridViewMode, DrillThroughResult, PivotConfig, Theme } from '@smallwebco/tinypivot-core'
 import type { NoteAttachment, StudioSnapshot } from '../src/studio-protocol'
 import type { SessionOutput, StudioStep } from './runs'
+import type { SocialCardSource } from './socialCard'
 import type { WorkbenchTable } from './SqlPane'
 import type { OuterAgentDock, WorkspacePaneId } from './workspaceLayout'
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps'
@@ -17,6 +18,8 @@ import { INTERACTIVE_ROW_LIMIT, ROW_PAGE_SIZE } from '../src/limits'
 import { rowAttachment, sliceAttachment, viewAttachment } from './attachments'
 import { postToStudio } from './companionApi'
 import { collectSessionOutputs, resolveActiveOutputIndex } from './runs'
+import { ShareCardModal } from './ShareCardModal'
+import { extractSocialCardSource } from './socialCard'
 import { shownSql } from './sqlFormat'
 import { starterSql } from './SqlPane'
 import { StudioNotebook } from './StudioNotebook'
@@ -1037,6 +1040,23 @@ export function McpApp() {
 
   const handleCopyMarkdown = useCallback(() => copyMarkdownFrom(mainRef.current), [copyMarkdownFrom])
 
+  const [inlineShareSource, setInlineShareSource] = useState<SocialCardSource | null>(null)
+  const handleOpenInlineShareCard = useCallback(() => {
+    try {
+      const mode: 'chart' | 'pivot' | 'grid' = viewMode === 'chart' ? 'chart' : viewMode === 'pivot' ? 'pivot' : 'grid'
+      const source = extractSocialCardSource(mainRef.current, {
+        mode,
+        datasetName,
+        totalRows,
+        chartTitle: chartConfig?.options?.title,
+      })
+      setInlineShareSource(source)
+    }
+    catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not prepare share card.')
+    }
+  }, [chartConfig?.options?.title, datasetName, showToast, totalRows, viewMode])
+
   // Derived Studio session state: tables for SQL autocomplete, browsable session outputs, active step SQL.
   const loadedIds = useMemo(() => new Set(studio?.loadedIds ?? []), [studio?.loadedIds])
   const sessionOutputs = useMemo(
@@ -1724,6 +1744,17 @@ export function McpApp() {
             </button>
           )}
 
+          {!studio && totalRows > 0 && (
+            <button
+              type="button"
+              className="tp-mcp-btn tp-share-trigger"
+              title="Create a shareable gradient social card PNG for X, Threads, LinkedIn, or Slack"
+              onClick={handleOpenInlineShareCard}
+            >
+              Share ✦
+            </button>
+          )}
+
           {!studio && viewMode !== 'grid' && (
             <button
               type="button"
@@ -2160,6 +2191,15 @@ export function McpApp() {
         <UpdatesOptInBar
           onSubscribe={handleSubscribeUpdates}
           onDismiss={handleDismissUpdates}
+        />
+      )}
+
+      {inlineShareSource && (
+        <ShareCardModal
+          source={inlineShareSource}
+          isPro={tier === 'pro'}
+          onClose={() => setInlineShareSource(null)}
+          onNotify={msg => showToast(msg)}
         />
       )}
 
