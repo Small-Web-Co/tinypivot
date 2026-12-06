@@ -2038,6 +2038,7 @@ export function McpApp() {
                         loading={loading}
                         busyLabel={statusNote ?? (studio.agent.busy ? 'Agent updating chart…' : loading ? 'Updating chart…' : undefined)}
                         licenseReady={licenseReady}
+                        isPro={tier === 'pro'}
                         visualTheme={visualTheme}
                         gridTheme={gridTheme}
                         visualMode={studioVisualMode}

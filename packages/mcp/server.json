@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Small-Web-Co/tinypivot",
   "title": "TinyPivot — Data Analysis Studio for AI Agents",
-  "description": "Interactive charts, pivot tables, terminal cards, live TUI, and Excel export inside AI agents.",
+  "description": "DuckDB SQL, charts & pivot tables for CSV, Excel, BigQuery, Snowflake & Postgres in AI agents.",
   "version": "0.9.31",
   "websiteUrl": "https://tiny-pivot.com",
   "repository": {
@@ -21,13 +21,13 @@
       "environmentVariables": [
         {
           "name": "TINYPIVOT_LICENSE_KEY",
-          "description": "Optional TinyPivot MCP Pro/Team license key (TP-MCPP-* or TP-MCPT-*) unlocking deep SQL & statistical guardrails, full Data Science shelf (SRM/Holm, regression, cohorts, anomalies), Recursive Data Memory, 10 editorial themes, drill-through, Excel export, and query_postgres. Free tier works out of the box with unlimited local rows.",
+          "description": "Optional TinyPivot MCP Pro/Team license key (TP-MCPP-* or TP-MCPT-*) unlocking deep SQL & statistical guardrails, full Data Science shelf (SRM/Holm, regression, cohorts, anomalies), Recursive Data Memory, 10 editorial themes, drill-through, and white-label HTML/Excel export. Free tier works out of the box with unlimited local rows and direct read-only warehouse connectors.",
           "isRequired": false,
           "isSecret": true
         },
         {
           "name": "DATABASE_URL",
-          "description": "Optional PostgreSQL connection string for direct AST-validated read-only query_postgres (Pro). Any other database (BigQuery, Snowflake, MySQL, DuckDB, Databricks) works without this via load_file or load_data.",
+          "description": "Optional PostgreSQL connection string for direct read-only query_postgres (included in Free). BigQuery, Snowflake, Databricks, ClickHouse, and MySQL are also supported directly via env vars or load_file / load_data.",
           "isRequired": false,
           "isSecret": true
         },

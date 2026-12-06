@@ -76,6 +76,41 @@ export const marketingGuides = [
     title: 'Next.js Data Grid with Pivot Table | TinyPivot',
     description: 'Add a data grid and pivot table to a Next.js app with TinyPivot React. Free tier includes sorting, filtering, CSV export, and Sum aggregation — no subscription.',
   },
+  {
+    slug: 'nuxt-3-data-grid-pivot-table',
+    title: 'Nuxt 3 Data Grid with Pivot Table | TinyPivot',
+    description: 'Add an interactive Vue 3 data grid and pivot table to a Nuxt 3 app with TinyPivot. SSR-safe ClientOnly setup, sorting, filtering, CSV export, and Sum pivot tables free.',
+  },
+  {
+    slug: 'bigquery-mcp-server',
+    title: 'BigQuery MCP Server for Claude Code & Cursor | TinyPivot',
+    description: 'Connect Claude Code, Claude Desktop, or Cursor directly to Google BigQuery with 0-scan schema search, read-only SQL guardrails, and an interactive local Studio.',
+  },
+  {
+    slug: 'snowflake-mcp-server',
+    title: 'Snowflake MCP Server for Claude Code & Cursor | TinyPivot',
+    description: 'Query Snowflake directly from Claude Code or Cursor with read-only SQL checks, join fan-out trap warnings, interactive pivot tables, and local chart exports.',
+  },
+  {
+    slug: 'postgres-mcp-server',
+    title: 'PostgreSQL MCP Server for Claude, Cursor & Local Agents | TinyPivot',
+    description: 'AST-validated read-only PostgreSQL MCP server with live SQL lineage, DuckDB post-processing, interactive charts, pivot tables, and zero raw rows dumped into chat.',
+  },
+  {
+    slug: 'duckdb-mcp-server',
+    title: 'DuckDB MCP Server for Local CSV, Parquet & Excel Analysis | TinyPivot',
+    description: 'Analyze CSV, Parquet, JSON, and multi-sheet Excel files locally in Claude Code, Cursor, and pi using DuckDB with SQL lineage, guardrails, and interactive charts.',
+  },
+  {
+    slug: 'excel-csv-mcp-claude',
+    title: 'Analyze Excel (.xlsx) & CSV Files in Claude Code Without Math Errors | TinyPivot',
+    description: 'Stop Claude from misreading preamble rows or hallucinating totals on Excel and CSV files. Local DuckDB MCP with schema detection, pivot tables, and SQL verification.',
+  },
+  {
+    slug: 'share-charts-tables-from-ai-agents',
+    title: 'Turn AI Agent Charts & Pivot Tables into Shareable Social Cards | TinyPivot',
+    description: 'Export charts, pivot tables, and data frames from TinyPivot Studio as 2x Retina gradient social cards ready to paste into X, LinkedIn, Slack, and Reddit.',
+  },
 ] as const
 
 /**

@@ -2,6 +2,7 @@ import type { ChartConfig, ChartSortOrder, ChartThemePreset, DataGridViewMode, D
 import type { LineageStep } from '../src/lineage'
 import type { SqlConnectorInfo, StepRevision } from '../src/studio-protocol'
 import type { SessionOutput } from './runs'
+import type { SocialCardSource } from './socialCard'
 import type { WorkbenchTable } from './SqlPane'
 import type { DropEdge, WorkspaceLayout, WorkspacePaneId } from './workspaceLayout'
 import { EXTENDED_THEMES, isExtendedTheme, isUnifiedTheme } from '@smallwebco/tinypivot-core'
@@ -9,6 +10,8 @@ import { DataGrid } from '@smallwebco/tinypivot-react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { extractSqlLineage } from '../src/lineage'
 import { exportChartElementToGif, exportChartElementToPng } from './exportChartImage'
+import { ShareCardModal } from './ShareCardModal'
+import { extractSocialCardSource } from './socialCard'
 import { SqlPane } from './SqlPane'
 import { isRowCollapsed, rowHeightWeight } from './workspaceLayout'
 
@@ -71,6 +74,7 @@ interface StudioWorkspaceProps {
   /** Optional status message shown in-place over the chart area while reloading or waiting on the agent. */
   busyLabel?: string
   licenseReady: boolean
+  isPro?: boolean
   visualTheme: ChartThemePreset
   gridTheme: Theme
 
@@ -313,6 +317,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     loading,
     busyLabel,
     licenseReady,
+    isPro = false,
     visualTheme,
     gridTheme,
     visualMode,
@@ -347,6 +352,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const [sortMenuOpen, setSortMenuOpen] = useState(false)
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const [exportingKind, setExportingKind] = useState<'png' | 'gif' | null>(null)
+  const [shareSource, setShareSource] = useState<SocialCardSource | null>(null)
   const [dragPane, setDragPane] = useState<WorkspacePaneId | null>(null)
   const [dropTarget, setDropTarget] = useState<{ pane: WorkspacePaneId, edge: DropEdge } | null>(null)
   const activeDragPane = externalDragPane ?? dragPane
@@ -362,6 +368,24 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     const filters = sqlText ? summarizeSqlFilters(sqlText) : []
     return { sourceLabel, filters }
   }, [activeStep?.file, activeStep?.sqlTool, activeStep?.tool, sqlText, sqlTool])
+
+  const handleOpenShareCard = useCallback((mode: 'chart' | 'pivot' | 'grid') => {
+    setExportMenuOpen(false)
+    try {
+      const container = mode === 'grid' ? dataPaneRef.current : visualPaneRef.current
+      const source = extractSocialCardSource(container, {
+        mode,
+        datasetName,
+        sourceLabel: chartMetaFooter.sourceLabel,
+        totalRows,
+        chartTitle: chartConfig?.options?.title,
+      })
+      setShareSource(source)
+    }
+    catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not prepare share card.')
+    }
+  }, [chartConfig?.options?.title, chartMetaFooter.sourceLabel, datasetName, notify, totalRows])
 
   const handleExportChart = useCallback(async (kind: 'png' | 'gif') => {
     setExportMenuOpen(false)
@@ -552,55 +576,86 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               </button>
             )}
             {!collapsed && rows.length > 0 && visualMode === 'pivot' && (
-              <button
-                type="button"
-                className="tp-mcp-btn"
-                title="Copy pivot as Markdown"
-                onClick={() => onCopyMarkdown(visualPaneRef.current)}
-              >
-                MD
-              </button>
-            )}
-            {!collapsed && rows.length > 0 && visualMode === 'chart' && (
-              <div className="tp-mcp-theme-wrap">
+              <>
                 <button
                   type="button"
-                  className={`tp-mcp-btn ${exportMenuOpen ? 'active' : ''}`}
-                  disabled={exportingKind !== null}
-                  aria-haspopup="menu"
-                  aria-expanded={exportMenuOpen}
-                  title="Export chart as PNG image or animated GIF"
-                  onClick={() => setExportMenuOpen(prev => !prev)}
+                  className="tp-mcp-btn"
+                  title="Copy pivot as Markdown"
+                  onClick={() => onCopyMarkdown(visualPaneRef.current)}
                 >
-                  {exportingKind === 'gif' ? 'GIF…' : exportingKind === 'png' ? 'PNG…' : 'Export ▾'}
+                  MD
                 </button>
-                {exportMenuOpen && (
-                  <div className="tp-mcp-theme-popover tp-mcp-sort-popover" role="menu" aria-label="Export chart">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="tp-mcp-theme-option"
-                      onClick={() => void handleExportChart('png')}
-                    >
-                      <span className="tp-mcp-theme-opt-text">
-                        <span className="tp-mcp-theme-opt-label">PNG image (2×)</span>
-                        <span className="tp-mcp-theme-opt-desc">High-res exhibit with header, source &amp; filters</span>
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="tp-mcp-theme-option"
-                      onClick={() => void handleExportChart('gif')}
-                    >
-                      <span className="tp-mcp-theme-opt-text">
-                        <span className="tp-mcp-theme-opt-label">Animated GIF</span>
-                        <span className="tp-mcp-theme-opt-desc">Captures motion or smooth reveal for decks &amp; Slack</span>
-                      </span>
-                    </button>
-                  </div>
-                )}
-              </div>
+                <button
+                  type="button"
+                  className="tp-mcp-btn tp-share-trigger"
+                  title="Create a shareable gradient social card PNG for X, LinkedIn, or Slack"
+                  onClick={() => handleOpenShareCard('pivot')}
+                >
+                  Share ✦
+                </button>
+              </>
+            )}
+            {!collapsed && rows.length > 0 && visualMode === 'chart' && (
+              <>
+                <button
+                  type="button"
+                  className="tp-mcp-btn tp-share-trigger"
+                  title="Create a shareable gradient social card PNG for X, LinkedIn, or Slack"
+                  onClick={() => handleOpenShareCard('chart')}
+                >
+                  Share ✦
+                </button>
+                <div className="tp-mcp-theme-wrap">
+                  <button
+                    type="button"
+                    className={`tp-mcp-btn ${exportMenuOpen ? 'active' : ''}`}
+                    disabled={exportingKind !== null}
+                    aria-haspopup="menu"
+                    aria-expanded={exportMenuOpen}
+                    title="Export chart as Social Card, PNG image, or animated GIF"
+                    onClick={() => setExportMenuOpen(prev => !prev)}
+                  >
+                    {exportingKind === 'gif' ? 'GIF…' : exportingKind === 'png' ? 'PNG…' : 'Export ▾'}
+                  </button>
+                  {exportMenuOpen && (
+                    <div className="tp-mcp-theme-popover tp-mcp-sort-popover" role="menu" aria-label="Export chart">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="tp-mcp-theme-option"
+                        onClick={() => handleOpenShareCard('chart')}
+                      >
+                        <span className="tp-mcp-theme-opt-text">
+                          <span className="tp-mcp-theme-opt-label">Social Card (2× PNG)…</span>
+                          <span className="tp-mcp-theme-opt-desc">Gradient backdrop &amp; frame for X, LinkedIn, Slack</span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="tp-mcp-theme-option"
+                        onClick={() => void handleExportChart('png')}
+                      >
+                        <span className="tp-mcp-theme-opt-text">
+                          <span className="tp-mcp-theme-opt-label">PNG image (2×)</span>
+                          <span className="tp-mcp-theme-opt-desc">High-res exhibit with header, source &amp; filters</span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="tp-mcp-theme-option"
+                        onClick={() => void handleExportChart('gif')}
+                      >
+                        <span className="tp-mcp-theme-opt-text">
+                          <span className="tp-mcp-theme-opt-label">Animated GIF</span>
+                          <span className="tp-mcp-theme-opt-desc">Captures motion or smooth reveal for decks &amp; Slack</span>
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
             {!collapsed && rows.length > 0 && (
               <button
@@ -730,14 +785,24 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
 
           <div className="tp-ws-pane-head-right">
             {!collapsed && rows.length > 0 && (
-              <button
-                type="button"
-                className="tp-mcp-btn"
-                title="Copy visible rows as Markdown table"
-                onClick={() => onCopyMarkdown(dataPaneRef.current)}
-              >
-                MD
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="tp-mcp-btn"
+                  title="Copy visible rows as Markdown table"
+                  onClick={() => onCopyMarkdown(dataPaneRef.current)}
+                >
+                  MD
+                </button>
+                <button
+                  type="button"
+                  className="tp-mcp-btn tp-share-trigger"
+                  title="Create a shareable gradient social card PNG for X, LinkedIn, or Slack"
+                  onClick={() => handleOpenShareCard('grid')}
+                >
+                  Share ✦
+                </button>
+              </>
             )}
           </div>
         </header>
@@ -959,6 +1024,14 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
           )
         })}
       </div>
+      {shareSource && (
+        <ShareCardModal
+          source={shareSource}
+          isPro={isPro}
+          onClose={() => setShareSource(null)}
+          onNotify={notify}
+        />
+      )}
     </div>
   )
 }

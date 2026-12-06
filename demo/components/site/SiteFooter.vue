@@ -15,6 +15,17 @@ const columns = [
     ],
   },
   {
+    title: 'MCP Guides',
+    links: [
+      { to: '/bigquery-mcp-server', label: 'BigQuery MCP' },
+      { to: '/snowflake-mcp-server', label: 'Snowflake MCP' },
+      { to: '/postgres-mcp-server', label: 'PostgreSQL MCP' },
+      { to: '/duckdb-mcp-server', label: 'DuckDB local MCP' },
+      { to: '/excel-csv-mcp-claude', label: 'Excel & CSV in Claude' },
+      { to: '/share-charts-tables-from-ai-agents', label: 'Share social cards' },
+    ],
+  },
+  {
     title: 'Compare',
     links: [
       { to: '/vs-ag-grid', label: 'vs AG Grid' },
@@ -22,6 +33,7 @@ const columns = [
       { to: '/ag-grid-alternatives', label: 'AG Grid alternatives' },
       { to: '/best-react-pivot-table-libraries', label: 'React pivot guide' },
       { to: '/best-vue-pivot-table-components', label: 'Vue pivot guide' },
+      { to: '/nuxt-3-data-grid-pivot-table', label: 'Nuxt 3 grid guide' },
     ],
   },
   {
@@ -134,9 +146,9 @@ const columns = [
   color: var(--win-muted);
 }
 
-@media (min-width: 768px) {
+@media (min-width: 900px) {
   .footer-grid {
-    grid-template-columns: 2fr 1fr 1fr 1fr;
+    grid-template-columns: 1.7fr 1fr 1fr 1fr 1fr;
   }
 
   .footer-brand {

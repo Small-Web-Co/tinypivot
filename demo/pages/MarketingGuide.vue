@@ -13,6 +13,7 @@ interface Guide {
   eyebrow: string
   description: string
   intro: string
+  product?: 'mcp' | 'ui'
   sections: GuideSection[]
 }
 
@@ -505,9 +506,195 @@ const guides: Record<string, Guide> = {
       },
     ],
   },
+  'nuxt-3-data-grid-pivot-table': {
+    title: 'Nuxt 3 Data Grid with Pivot Table',
+    eyebrow: 'Nuxt 3 Guide',
+    description: 'Add an interactive Vue 3 data grid and pivot table to a Nuxt 3 app with TinyPivot. SSR-safe ClientOnly setup, sorting, filtering, CSV export, and Sum pivot tables free.',
+    intro: 'Nuxt 3 runs Vue 3 under the hood, so @smallwebco/tinypivot-vue drops straight into Nuxt pages. Wrap the grid in Nuxt’s built-in ClientOnly component so interactive canvas charts, clipboard actions, and column resizing hydrate cleanly without SSR mismatches.',
+    sections: [
+      {
+        title: 'SSR-safe setup in Nuxt 3',
+        paragraphs: [
+          'Install @smallwebco/tinypivot-vue, import DataGrid and @smallwebco/tinypivot-vue/style.css inside a page or component, and wrap <DataGrid> in <ClientOnly>. Pass your server-fetched array from useFetch() or useAsyncData() directly to the data prop.',
+          'Columns are inferred automatically from your record keys, so you do not need a column schema to ship sorting, filtering, search, CSV export, and drag-and-drop pivot tables.',
+        ],
+        bullets: [
+          'Works cleanly with Nuxt 3 useFetch(), useAsyncData(), and Pinia stores',
+          'Free tier includes Sum pivot tables, row/column totals, calculated fields, and CSV export',
+          'Zero external runtime dependencies — small client bundle impact',
+        ],
+      },
+      {
+        title: 'Upgrade once when your Nuxt dashboard grows',
+        paragraphs: [
+          'TinyPivot Pro is a one-time license starting at $49 (1 app) or $149 (unlimited apps), adding styled multi-sheet Excel (.xlsx) export, pivot drill-through, 9+ aggregations, 6 chart types, watermark removal, and an optional BYOK AI Data Analyst.',
+        ],
+      },
+    ],
+  },
+  'bigquery-mcp-server': {
+    title: 'BigQuery MCP Server for Claude Code & Cursor',
+    eyebrow: 'MCP Warehouse Guide',
+    product: 'mcp',
+    description: 'Connect Claude Code, Claude Desktop, or Cursor directly to Google BigQuery with 0-scan schema search, read-only SQL guardrails, and an interactive local Studio.',
+    intro: 'Giving an AI agent raw access to Google BigQuery usually leads to expensive full-table scans, unverified SQL, and static walls of text in chat. TinyPivot MCP connects directly to BigQuery in read-only mode, searches your schema at zero bytes scanned, checks queries for silent math traps, and renders live charts and pivot tables in a local Studio.',
+    sections: [
+      {
+        title: 'Zero-scan catalog discovery and read-only safety',
+        paragraphs: [
+          'Before running a single query, TinyPivot discovers BigQuery datasets, tables, and column metadata via INFORMATION_SCHEMA and BM25 search so your agent finds the right table without scanning terabytes of production data.',
+          'Queries are validated as read-only before execution, and raw rows stay in your local TinyPivot workspace instead of being dumped into the LLM context window.',
+        ],
+        bullets: [
+          'Direct read-only BigQuery connection included in TinyPivot Free (uses standard ADC or service account credentials)',
+          'Live SQL Lineage in TinyPivot Studio lets you inspect, edit, and rerun any query yourself',
+          'Works across Claude Code, Claude Desktop, Cursor, Antigravity, OpenCode, Codex, and pi',
+        ],
+      },
+      {
+        title: 'Catch silent BigQuery SQL mistakes before stakeholders see them',
+        paragraphs: [
+          'Syntax errors are easy to spot; silent math bugs are not. TinyPivot flags non-additive rate/percentage columns, zero-row filter mismatches, and dialect issues automatically in Free, while Pro adds deep 1-call warehouse trap profiling for join fan-out double-counting, partial-period cliffs, NULL-dropped inequalities, and mixed currencies.',
+        ],
+      },
+    ],
+  },
+  'snowflake-mcp-server': {
+    title: 'Snowflake MCP Server for Claude Code & Cursor',
+    eyebrow: 'MCP Warehouse Guide',
+    product: 'mcp',
+    description: 'Query Snowflake directly from Claude Code or Cursor with read-only SQL checks, join fan-out trap warnings, interactive pivot tables, and local chart exports.',
+    intro: 'TinyPivot MCP turns Claude Code, Claude Desktop, and Cursor into an auditable Snowflake workbench. Your agent queries Snowflake through a read-only connector, renders interactive charts and pivot tables locally, and exposes every SQL query in TinyPivot Studio so you can verify and tweak results without burning another prompt.',
+    sections: [
+      {
+        title: 'Audit every Snowflake query in a local Studio',
+        paragraphs: [
+          'Instead of squinting at markdown tables in terminal output, every Snowflake query opens in TinyPivot Studio on localhost with the exact SQL, filter summary, interactive data grid, pivot builder, and D3 charts.',
+          'You can adjust filters, pivot dimensions, or export 2× social cards and HTML reports locally at $0 in extra LLM tokens.',
+        ],
+        bullets: [
+          'Direct read-only Snowflake support included in TinyPivot Free',
+          'Automatic schema search and dialect repair hints keep agent turns short',
+          'Export interactive HTML notebooks, 2× Retina PNG social cards, or styled Excel (.xlsx with Pro)',
+        ],
+      },
+      {
+        title: 'Trust Layer for Snowflake analytics',
+        paragraphs: [
+          'TinyPivot Pro adds Recursive Data Memory (remembering verified table joins and gotchas across sessions to cut repeat schema tokens by 47%), deep relational audits for join fan-out and partial periods, and one-step statistical analyses (SRM/Holm A/B testing, multivariate regression, cohort retention, and anomaly detection).',
+        ],
+      },
+    ],
+  },
+  'postgres-mcp-server': {
+    title: 'PostgreSQL MCP Server for Claude, Cursor & Local Agents',
+    eyebrow: 'MCP Warehouse Guide',
+    product: 'mcp',
+    description: 'AST-validated read-only PostgreSQL MCP server with live SQL lineage, DuckDB post-processing, interactive charts, pivot tables, and zero raw rows dumped into chat.',
+    intro: 'Most Postgres MCP servers stop at returning raw JSON rows into your LLM context window. TinyPivot combines an AST-validated read-only PostgreSQL connector with local DuckDB post-processing, interactive pivot tables, D3 charts, and a live SQL trace in TinyPivot Studio.',
+    sections: [
+      {
+        title: 'Read-only Postgres without context bloat',
+        paragraphs: [
+          'Set DATABASE_URL (or configure via npx @smallwebco/tinypivot-mcp@latest init) and ask your agent business questions in plain English. TinyPivot executes read-only SQL against Postgres, keeps the full result set locally on your machine, and sends only compact verified summaries back to the model.',
+        ],
+        bullets: [
+          'AST-validated read-only execution protects production replicas',
+          'Click any pivot cell or row in Studio to inspect or send a follow-up slice back to your agent',
+          'Works alongside BigQuery, Snowflake, Databricks, ClickHouse, MySQL, and local CSV/Excel files',
+        ],
+      },
+      {
+        title: 'When teams upgrade to Pro',
+        paragraphs: [
+          'Free has no row cap and no trial clock. Upgrade to Pro ($149/yr or $399 lifetime) when outputs go to executives or clients and you need deep SQL trap audits, Recursive Data Memory across sessions, drill-through, 10 editorial themes, and white-label HTML / styled Excel exports.',
+        ],
+      },
+    ],
+  },
+  'duckdb-mcp-server': {
+    title: 'DuckDB MCP Server for Local CSV, Parquet & Excel Analysis',
+    eyebrow: 'MCP Local Analytics',
+    product: 'mcp',
+    description: 'Analyze CSV, Parquet, JSON, and multi-sheet Excel files locally in Claude Code, Cursor, and pi using DuckDB with SQL lineage, guardrails, and interactive charts.',
+    intro: 'TinyPivot MCP pairs an embedded read-only DuckDB engine with an interactive local Studio so AI agents can analyze 50,000+ rows of CSV, Parquet, JSON, and Excel data in milliseconds — without uploading raw data to any cloud or stuffing rows into the context window.',
+    sections: [
+      {
+        title: 'Why local DuckDB beats throwaway agent Python scripts',
+        paragraphs: [
+          'When agents write ad-hoc Python scripts to inspect local files, every re-sort, pivot, or follow-up filter forces another LLM round-trip and leaves you with static text. With TinyPivot, DuckDB executes deterministic SQL locally, caches the dataset in memory, and gives you a live Studio where you can edit SQL, drag pivot fields, and explore at $0 token cost.',
+        ],
+        bullets: [
+          'Unlimited local rows in Free — CSV, TSV, JSON, JSONL, Parquet, and multi-sheet .xlsx',
+          'Measured benchmark gains on small & local models: Inkling 2 Mini went from 78% → 100% and DeepSeek V4.1 hit 100% with 30% fewer turns',
+          'Zero cloud uploads — raw rows stay strictly on your machine',
+        ],
+      },
+      {
+        title: 'Inspect, edit, and share in one workflow',
+        paragraphs: [
+          'Every DuckDB query is recorded in the Studio lineage graph with the agent’s explanation. Edit any SQL query directly to rerun it locally, or click Share to turn any chart or pivot table into a 2× Retina PNG social card.',
+        ],
+      },
+    ],
+  },
+  'excel-csv-mcp-claude': {
+    title: 'Analyze Excel (.xlsx) & CSV Files in Claude Code Without Math Errors',
+    eyebrow: 'Claude Code Guide',
+    product: 'mcp',
+    description: 'Stop Claude from misreading preamble rows or hallucinating totals on Excel and CSV files. Local DuckDB MCP with schema detection, pivot tables, and SQL verification.',
+    intro: 'Real-world Excel workbooks rarely start on row 1. They have title banners, notes rows, multiple sheets, and rate columns that break if summed naively. TinyPivot MCP detects real headers automatically, runs aggregations in DuckDB instead of the LLM, and opens an interactive Studio so you can verify every figure.',
+    sections: [
+      {
+        title: 'Built for messy multi-sheet Excel workbooks',
+        paragraphs: [
+          'TinyPivot streams workbook sheets, automatically detects preamble banners and true header rows, lists sibling tabs, and loads clean typed tables into DuckDB. In our MIT KramaBench evaluation, Claude Haiku improved by +22 percentage points on multi-sheet .xlsx tasks when paired with TinyPivot.',
+        ],
+        bullets: [
+          'Automatic Excel preamble & header detection across multi-sheet workbooks',
+          'Deterministic pivot & aggregation math — zero LLM arithmetic drift',
+          'Renders Unicode charts & sparkline pivot cards right in Claude Code, plus interactive MCP App widgets in Claude Desktop',
+        ],
+      },
+      {
+        title: '10-second setup for Claude Code & Claude Desktop',
+        paragraphs: [
+          'Run npx @smallwebco/tinypivot-mcp@latest init to wire Claude Code, Claude Desktop, Cursor, and other local agents in one step — or install directly as a Claude Code plugin with /plugin marketplace add Small-Web-Co/tinypivot.',
+        ],
+      },
+    ],
+  },
+  'share-charts-tables-from-ai-agents': {
+    title: 'Turn AI Agent Charts & Pivot Tables into Shareable Social Cards',
+    eyebrow: 'Studio Feature Guide',
+    product: 'mcp',
+    description: 'Export charts, pivot tables, and data frames from TinyPivot Studio as 2x Retina gradient social cards ready to paste into X, LinkedIn, Slack, and Reddit.',
+    intro: 'Code snippet tools like Carbon and Ray.so made sharing code on X and LinkedIn effortless. TinyPivot Studio brings the same studio-grade polish to data: click Share on any chart, pivot table, or data frame to frame it over a curated gradient backdrop and copy a crisp 2× Retina PNG straight to your clipboard.',
+    sections: [
+      {
+        title: 'Designed for X, LinkedIn, Slack, and executive decks',
+        paragraphs: [
+          'Raw terminal screenshots and cramped spreadsheets get scrolled past. TinyPivot’s Share Card Studio automatically formats your chart or pivot table with tabular numerals, highlighted peak cells, bold totals, editable headline & takeaway lines, and six curated studio backdrops.',
+        ],
+        bullets: [
+          'Works on D3 charts, grouped pivot tables, and raw data tables',
+          'Six curated backdrops (Sunlit Linen, Nordic Slate, Terracotta Dusk, Botanical Pine, Obsidian, Gallery Stone) with subtle film grain',
+          'Aspect presets for 16:9 X/LinkedIn feeds, 1:1 Square, or tight Auto framing',
+          '1-click Copy Image (⌘V straight into X, LinkedIn, or Slack) and 2× PNG download',
+        ],
+      },
+      {
+        title: 'Back every chart with verifiable SQL',
+        paragraphs: [
+          'Because every card is generated directly from TinyPivot Studio’s verified dataset and SQL trace, your takeaway headline and source line match the exact query behind the chart — no manual re-typing into slide tools.',
+        ],
+      },
+    ],
+  },
 }
 
 const guide = computed(() => guides[props.slug] ?? guides['ag-grid-alternatives'])
+const isMcpGuide = computed(() => guide.value.product === 'mcp')
 </script>
 
 <template>
@@ -518,7 +705,15 @@ const guide = computed(() => guides[props.slug] ?? guides['ag-grid-alternatives'
       </div>
       <h1>{{ guide.title }}</h1>
       <p>{{ guide.intro }}</p>
-      <div class="hero-actions">
+      <div v-if="isMcpGuide" class="hero-actions">
+        <RouterLink to="/docs#setup" class="btn btn-solid">
+          Install TinyPivot MCP
+        </RouterLink>
+        <RouterLink to="/whitepaper" class="btn btn-ghost">
+          Read the Benchmarks
+        </RouterLink>
+      </div>
+      <div v-else class="hero-actions">
         <RouterLink to="/ui#demo" class="btn btn-solid">
           Try the Live Demo
         </RouterLink>
@@ -542,7 +737,21 @@ const guide = computed(() => guides[props.slug] ?? guides['ag-grid-alternatives'
           </ul>
         </section>
 
-        <section class="install-section">
+        <section v-if="isMcpGuide" class="install-section">
+          <h2>Start locally in one command</h2>
+          <p>Free tier includes unlimited local rows, all 6 read-only warehouse connectors, and TinyPivot Studio — no signup or API key.</p>
+          <div class="install-grid">
+            <div>
+              <h3>One-command setup (Claude, Cursor, pi, Antigravity)</h3>
+              <code>npx @smallwebco/tinypivot-mcp@latest init</code>
+            </div>
+            <div>
+              <h3>Claude Code plugin</h3>
+              <code>/plugin marketplace add Small-Web-Co/tinypivot</code>
+            </div>
+          </div>
+        </section>
+        <section v-else class="install-section">
           <h2>Try TinyPivot in your framework</h2>
           <p>Both packages expose the same product behavior and include TypeScript support.</p>
           <div class="install-grid">
@@ -558,7 +767,34 @@ const guide = computed(() => guides[props.slug] ?? guides['ag-grid-alternatives'
         </section>
       </article>
 
-      <aside>
+      <aside v-if="isMcpGuide">
+        <h2>MCP Guides</h2>
+        <RouterLink to="/bigquery-mcp-server">
+          BigQuery MCP server
+        </RouterLink>
+        <RouterLink to="/snowflake-mcp-server">
+          Snowflake MCP server
+        </RouterLink>
+        <RouterLink to="/postgres-mcp-server">
+          PostgreSQL MCP server
+        </RouterLink>
+        <RouterLink to="/duckdb-mcp-server">
+          DuckDB local MCP server
+        </RouterLink>
+        <RouterLink to="/excel-csv-mcp-claude">
+          Excel &amp; CSV in Claude Code
+        </RouterLink>
+        <RouterLink to="/share-charts-tables-from-ai-agents">
+          Shareable social cards
+        </RouterLink>
+        <RouterLink to="/whitepaper">
+          Benchmark white paper
+        </RouterLink>
+        <RouterLink to="/pricing">
+          TinyPivot MCP pricing
+        </RouterLink>
+      </aside>
+      <aside v-else>
         <h2>Explore TinyPivot</h2>
         <RouterLink to="/vs-ag-grid">
           TinyPivot vs AG Grid
@@ -572,6 +808,9 @@ const guide = computed(() => guides[props.slug] ?? guides['ag-grid-alternatives'
         <RouterLink to="/best-vue-pivot-table-components">
           Vue 3 pivot table guide
         </RouterLink>
+        <RouterLink to="/nuxt-3-data-grid-pivot-table">
+          Nuxt 3 data grid guide
+        </RouterLink>
         <RouterLink to="/vs-tanstack-table">
           TinyPivot vs TanStack Table
         </RouterLink>
@@ -579,7 +818,14 @@ const guide = computed(() => guides[props.slug] ?? guides['ag-grid-alternatives'
       </aside>
     </section>
 
-    <section class="cta">
+    <section v-if="isMcpGuide" class="cta">
+      <h2>Verify every number. Share polished visuals in one click.</h2>
+      <p>TinyPivot MCP Free runs 100% locally with no row limit. Upgrade to Pro for deep SQL trap audits, full statistics, and white-label exports.</p>
+      <RouterLink to="/docs#setup" class="btn btn-solid">
+        Get Started Free
+      </RouterLink>
+    </section>
+    <section v-else class="cta">
       <h2>Start free. Upgrade when your analytics surface grows.</h2>
       <p>Free pivot tables for React and Vue 3, with lifetime Pro licensing for advanced features.</p>
       <RouterLink to="/ui#demo" class="btn btn-solid">

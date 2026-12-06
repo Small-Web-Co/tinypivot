@@ -7,12 +7,12 @@ import { encodeGif89a } from './gifEncoder'
  * or generating a smooth reveal animation for static exhibits).
  */
 
-function slugFilename(name: string, ext: 'png' | 'gif'): string {
+export function slugFilename(name: string, ext: 'png' | 'gif'): string {
   const clean = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
   return `${clean || 'tinypivot-chart'}.${ext}`
 }
 
-function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const words = text.split(/\s+/).filter(Boolean)
   if (words.length === 0)
     return []
@@ -32,7 +32,7 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number)
   return lines
 }
 
-function resolveBackground(container: HTMLElement): string {
+export function resolveBackground(container: HTMLElement): string {
   let node: HTMLElement | null = container
   while (node) {
     const bg = window.getComputedStyle(node).backgroundColor
@@ -43,7 +43,12 @@ function resolveBackground(container: HTMLElement): string {
   return '#ffffff'
 }
 
-function prepareSvgDataUrl(svg: SVGSVGElement, width: number, height: number): string {
+export function prepareSvgDataUrl(
+  svg: SVGSVGElement,
+  width: number,
+  height: number,
+  options: { stripEmbeddedTitle?: boolean } = {},
+): string {
   const clone = svg.cloneNode(true) as SVGSVGElement
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
@@ -65,11 +70,15 @@ function prepareSvgDataUrl(svg: SVGSVGElement, width: number, height: number): s
       target.setAttribute('fill', style.fill)
   }
 
+  if (options.stripEmbeddedTitle) {
+    clone.querySelectorAll('.apexcharts-title-text, .apexcharts-subtitle-text').forEach(el => el.remove())
+  }
+
   const xml = new XMLSerializer().serializeToString(clone)
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`
 }
 
-function loadImage(src: string): Promise<HTMLImageElement> {
+export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => resolve(img)
@@ -78,7 +87,13 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   })
 }
 
-interface ExhibitLayout {
+export interface ExhibitLegendItem {
+  label: string
+  swatchColor: string
+  textColor: string
+}
+
+export interface ExhibitLayout {
   svg: SVGSVGElement
   svgW: number
   svgH: number
@@ -88,10 +103,15 @@ interface ExhibitLayout {
   padY: number
   bg: string
   chartY: number
+  kickerText: string
+  headlineText: string
+  dekText: string
+  footerLines: string[]
+  keyMeta: ExhibitLegendItem[]
   drawChrome: (ctx: CanvasRenderingContext2D) => void
 }
 
-function measureExhibit(container: HTMLElement): ExhibitLayout {
+export function measureExhibit(container: HTMLElement): ExhibitLayout {
   const svg = (container.querySelector('.vpg-d3-host svg') ?? container.querySelector('.apexcharts-svg') ?? container.querySelector('svg')) as SVGSVGElement | null
   if (!svg)
     throw new Error('No SVG chart found to export.')
@@ -162,7 +182,7 @@ function measureExhibit(container: HTMLElement): ExhibitLayout {
   const chartY = padY + headerH
   const totalH = chartY + svgH + footerH + padY
 
-  const keyMeta = keyItems
+  const d3KeyMeta: ExhibitLegendItem[] = keyItems
     .map((item) => {
       const label = item.textContent?.trim() ?? ''
       const swatch = item.querySelector<HTMLElement>('.vpg-d3-swatch')
@@ -173,6 +193,37 @@ function measureExhibit(container: HTMLElement): ExhibitLayout {
       }
     })
     .filter(k => k.label.length > 0)
+
+  const apexSeriesFills = [...svg.querySelectorAll<SVGElement>('.apexcharts-series')]
+    .map((g) => {
+      const shape = g.querySelector<SVGElement>('path, rect, circle')
+      const attr = shape?.getAttribute('fill')
+      if (attr && attr !== 'none' && attr !== 'transparent')
+        return attr
+      const comp = shape ? window.getComputedStyle(shape).fill : ''
+      return comp && comp !== 'none' && comp !== 'rgba(0, 0, 0, 0)' ? comp : ''
+    })
+
+  const apexKeyMeta: ExhibitLegendItem[] = d3KeyMeta.length > 0
+    ? []
+    : [...container.querySelectorAll<HTMLElement>('.apexcharts-legend-series')]
+        .map((item, idx) => {
+          const textEl = item.querySelector<HTMLElement>('.apexcharts-legend-text')
+          const marker = item.querySelector<HTMLElement>('.apexcharts-legend-marker')
+          const markerSvgFill = marker?.querySelector<SVGElement>('path, rect, circle')?.getAttribute('fill')
+          const markerBg = marker ? window.getComputedStyle(marker).backgroundColor : ''
+          const markerStyleColor = marker?.style.color || ''
+          const validColor = [markerSvgFill, markerBg, markerStyleColor, apexSeriesFills[idx]]
+            .find(c => Boolean(c && c !== 'none' && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)'))
+          return {
+            label: (textEl?.textContent ?? item.textContent ?? '').trim(),
+            swatchColor: validColor || '#38bdf8',
+            textColor: textEl ? window.getComputedStyle(textEl).color || '#334155' : '#334155',
+          }
+        })
+        .filter(k => k.label.length > 0)
+
+  const keyMeta = d3KeyMeta.length > 0 ? d3KeyMeta : apexKeyMeta
 
   const drawChrome = (ctx: CanvasRenderingContext2D) => {
     ctx.fillStyle = bg
@@ -250,10 +301,26 @@ function measureExhibit(container: HTMLElement): ExhibitLayout {
     }
   }
 
-  return { svg, svgW, svgH, canvasW, totalH, padX, padY, bg, chartY, drawChrome }
+  return {
+    svg,
+    svgW,
+    svgH,
+    canvasW,
+    totalH,
+    padX,
+    padY,
+    bg,
+    chartY,
+    kickerText,
+    headlineText,
+    dekText,
+    footerLines,
+    keyMeta,
+    drawChrome,
+  }
 }
 
-function triggerDownload(url: string, filename: string): void {
+export function triggerDownload(url: string, filename: string): void {
   const a = document.createElement('a')
   a.href = url
   a.download = filename

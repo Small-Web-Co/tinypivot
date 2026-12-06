@@ -1,6 +1,6 @@
 # TinyPivot
 
-> The neuro-symbolic trust layer and data analysis studio for AI agents (MCP), plus a lightweight React & Vue 3 data grid. Free includes unlimited local rows, charts, pivots, DuckDB SQL, Studio IDE + lineage, and basic SQL guardrails; Pro unlocks deep relational & statistical audits, the full Data Science shelf, Recursive Data Memory, white-label exports, and read-only PostgreSQL.
+> The neuro-symbolic trust layer and data analysis studio for AI agents (MCP), plus a lightweight React & Vue 3 data grid. Free includes unlimited local rows, direct read-only warehouse connectors (BigQuery, Snowflake, Databricks, ClickHouse, MySQL, Postgres), charts, pivots, DuckDB SQL, Studio IDE + lineage, 2x gradient social card exports, and basic SQL guardrails; Pro unlocks deep relational & statistical audits, the full Data Science shelf, Recursive Data Memory, 10 themes, drill-through, and white-label HTML / Excel exports.
 
 ## Install in one command
 
@@ -49,8 +49,15 @@ TinyPivot is the **Trust Layer & In-Agent Analytics Studio** (`@smallwebco/tinyp
 
 ## Examples
 
+- [BigQuery MCP server for Claude Code & Cursor](https://tiny-pivot.com/bigquery-mcp-server): Direct read-only BigQuery with 0-scan schema search and SQL guardrails
+- [Snowflake MCP server for Claude Code & Cursor](https://tiny-pivot.com/snowflake-mcp-server): Query Snowflake with local SQL lineage, pivot tables, and chart exports
+- [PostgreSQL MCP server](https://tiny-pivot.com/postgres-mcp-server): AST-validated read-only Postgres with local DuckDB post-processing
+- [DuckDB local MCP server](https://tiny-pivot.com/duckdb-mcp-server): Analyze local CSV, Parquet, and Excel files without cloud uploads
+- [Analyze Excel (.xlsx) & CSV files in Claude Code](https://tiny-pivot.com/excel-csv-mcp-claude): Automatic header detection and deterministic DuckDB math
+- [Share AI agent charts & pivot tables as social cards](https://tiny-pivot.com/share-charts-tables-from-ai-agents): Export 2x Retina gradient PNG social cards for X, LinkedIn, and Slack
 - [Add a data grid with pivot tables to React](https://tiny-pivot.com/react-data-grid-with-pivot-table): Step-by-step guide for React integration
 - [Add a data grid with pivot tables to Vue 3](https://tiny-pivot.com/vue-data-grid-with-pivot-table): Step-by-step guide for Vue 3 integration
+- [Add a data grid with pivot tables to Nuxt 3](https://tiny-pivot.com/nuxt-3-data-grid-pivot-table): SSR-safe ClientOnly Nuxt 3 integration
 - [Embed an AI Data Analyst in a React or Vue app](https://tiny-pivot.com/embedded-ai-data-analyst-component): Natural-language data exploration with BYOK
 
 ## Optional
