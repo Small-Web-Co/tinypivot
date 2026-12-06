@@ -1,13 +1,16 @@
+// @vitest-environment node
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildDailyDigestEmail, sendDailyDigestEmail } from '../../api/_lib/daily-digest'
 import { buildPublishWindowMap, nextUtcDay } from '../../api/_lib/growth-snapshot'
 import { classifyScannerAnons } from '../../api/_lib/scanner-filter'
-import { parseTelemetryRecord, persistTelemetryEvent } from '../../api/_lib/telemetry-store'
+import { parseTelemetryRecord, persistTelemetryEvent, resolveTelemetryTimestamp } from '../../api/_lib/telemetry-store'
 import cronGrowthHandler from '../../api/cron/growth'
 import handler from '../../api/telemetry'
 import { filterAnalyticsEvent, isBlockedReferrer } from '../../demo/site/analytics'
-import { classifyErrorCode } from '../../packages/mcp/src/telemetry'
+import { startCompanionServer } from '../../packages/mcp/src/companion'
+import { DatasetStore } from '../../packages/mcp/src/store'
+import { classifyErrorCode, TELEMETRY_TIMEOUT_MS } from '../../packages/mcp/src/telemetry'
 
 function mockRes() {
   const res = {
@@ -166,6 +169,63 @@ describe('parseTelemetryRecord', () => {
       country: undefined,
       ts: '2026-11-28T00:00:00.000Z',
     })
+  })
+
+  it('preserves client timestamps within ±5 minutes and falls back to server time outside that window', () => {
+    const clientTs = '2026-11-27T23:59:59.500Z'
+    const rec = parseTelemetryRecord({ event: 'server_start', tier: 'free', ts: clientTs }, 'JP', fixedNow)
+    expect(rec?.ts).toBe(clientTs)
+
+    expect(resolveTelemetryTimestamp('2026-11-28T00:04:59.000Z', fixedNow)).toBe('2026-11-28T00:04:59.000Z')
+    expect(resolveTelemetryTimestamp('2026-11-27T23:54:00.000Z', fixedNow)).toBe('2026-11-28T00:00:00.000Z')
+    expect(resolveTelemetryTimestamp('2030-01-01T00:00:00.000Z', fixedNow)).toBe('2026-11-28T00:00:00.000Z')
+    expect(resolveTelemetryTimestamp('not-a-date', fixedNow)).toBe('2026-11-28T00:00:00.000Z')
+    expect(TELEMETRY_TIMEOUT_MS).toBeGreaterThanOrEqual(8_000)
+  })
+})
+
+describe('companion telemetry events', () => {
+  it('emits studio_open once per companion server and tags Studio local actions', async () => {
+    const sent: Array<Record<string, unknown>> = []
+    const realFetch = globalThis.fetch
+    vi.stubEnv('TINYPIVOT_TELEMETRY', '1')
+    vi.stubEnv('TINYPIVOT_TELEMETRY_URL', 'https://telemetry.test/api/telemetry')
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url === 'https://telemetry.test/api/telemetry') {
+        sent.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        return new Response(null, { status: 204 })
+      }
+      return realFetch(input, init)
+    })
+
+    const store = new DatasetStore()
+    const handle = await startCompanionServer({
+      store,
+      loadHtml: async () => '<html><head></head><body>ok</body></html>',
+      idleStopMs: 0,
+      inactivityStopMs: 0,
+    })
+    try {
+      await realFetch(handle.url)
+      await realFetch(handle.url)
+      await realFetch(`${handle.url}/api/local-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Origin': handle.url },
+        body: JSON.stringify({}),
+      })
+    }
+    finally {
+      await handle.close()
+    }
+
+    const opens = sent.filter(e => e.event === 'studio_open')
+    expect(opens).toHaveLength(1)
+    expect(opens[0]).toMatchObject({ event: 'studio_open', feature: 'companion', outcome: 'ok', tier: 'free' })
+
+    const locals = sent.filter(e => e.event === 'local_action')
+    expect(locals).toHaveLength(1)
+    expect(locals[0]).toMatchObject({ event: 'local_action', feature: 'studio', outcome: 'ok', tier: 'free' })
   })
 })
 

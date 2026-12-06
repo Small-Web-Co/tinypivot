@@ -279,6 +279,7 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
 
   /** Every connected SSE tab is scoped strictly to a single sessionId (zero cross-session event bleed). */
   const sseClients = new Map<http.ServerResponse, string>()
+  let recordedStudioOpen = false
 
   /**
    * Isolated Studio instances for archived sessions opened in the browser.
@@ -611,7 +612,17 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
     }
 
     if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || linkSession)) {
-      const html = withThemeMeta(await options.loadHtml(), isProCompanion(options) ? options.store.getVisualTheme() : 'code')
+      const isPro = isProCompanion(options)
+      if (!recordedStudioOpen) {
+        recordedStudioOpen = true
+        recordTelemetry({
+          event: 'studio_open',
+          tier: isPro ? 'pro' : 'free',
+          feature: options.standalone ? 'standalone' : 'companion',
+          outcome: 'ok',
+        })
+      }
+      const html = withThemeMeta(await options.loadHtml(), isPro ? options.store.getVisualTheme() : 'code')
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
       res.end(html)
       return
@@ -805,6 +816,7 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       recordTelemetry({
         event: 'local_action',
         tier: isProCompanion(options) ? 'pro' : 'free',
+        feature: 'studio',
         model: result.session.modelSource !== 'default' ? result.session.model.id : undefined,
         tokensSaved: result.addedTokens,
         usdSaved: tokensToUsd(result.addedTokens, result.session.model.ratePerMillion),

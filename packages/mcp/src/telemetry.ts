@@ -5,6 +5,8 @@ import path from 'node:path'
 
 const DEFAULT_TELEMETRY_URL = 'https://tiny-pivot.com/api/telemetry'
 const PACKAGE_VERSION = '0.9.30'
+/** Survive serverless cold starts + international RTT without blocking exit (`timer.unref()`). */
+export const TELEMETRY_TIMEOUT_MS = 8_000
 
 export function getPackageVersion(): string {
   return PACKAGE_VERSION
@@ -148,7 +150,7 @@ export function recordTelemetry(ev: TelemetryEvent): void {
   }
 
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 2500)
+  const timer = setTimeout(() => controller.abort(), TELEMETRY_TIMEOUT_MS)
   if (typeof timer.unref === 'function')
     timer.unref()
 

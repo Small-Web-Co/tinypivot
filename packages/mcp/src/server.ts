@@ -961,6 +961,8 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         client: getClientName(),
         tier,
         truncated: ds.truncatedForFreeTier,
+        outcome: 'ok',
+        model: telemetryModel(),
       })
       notifyCompanion()
       return dataToolResult(summaryText, payload, liveCompanionUrl)
@@ -2182,6 +2184,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         event: 'local_action',
         client: getClientName(),
         tier,
+        feature: 'widget',
         model: telemetryModel(),
         tokensSaved: addedTokens,
         usdSaved: addedUsd,

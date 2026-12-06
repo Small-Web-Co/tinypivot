@@ -102,6 +102,17 @@ export const TELEMETRY_SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_telemetry_events_event_ts ON telemetry_events (event, ts DESC)`,
 ] as const
 
+const MAX_CLIENT_TS_SKEW_MS = 5 * 60 * 1000
+
+export function resolveTelemetryTimestamp(rawTs: unknown, now: Date): string {
+  if (typeof rawTs === 'string' && rawTs.trim()) {
+    const parsed = Date.parse(rawTs)
+    if (Number.isFinite(parsed) && Math.abs(parsed - now.getTime()) <= MAX_CLIENT_TS_SKEW_MS)
+      return new Date(parsed).toISOString()
+  }
+  return now.toISOString()
+}
+
 export function cleanToken(val: unknown, maxLen = 48): string | undefined {
   if (typeof val !== 'string')
     return undefined
@@ -163,7 +174,7 @@ export function parseTelemetryRecord(
     os: cleanToken(body.os, 20),
     anonId: cleanToken(body.anonId, 48),
     country: cleanToken(countryHeader, 8),
-    ts: now.toISOString(),
+    ts: resolveTelemetryTimestamp(body.ts, now),
   }
 }
 
