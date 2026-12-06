@@ -505,6 +505,52 @@ const guides: Record<string, Guide> = {
       },
     ],
   },
+  'nuxt-datagrid-pivot-table': {
+    title: 'Nuxt 3 Data Grid with Pivot Table',
+    eyebrow: 'Nuxt 3 Feature Guide',
+    description: 'Add a data grid and pivot table to a Nuxt 3 app with TinyPivot Vue. Free tier includes sorting, filtering, CSV export, and Sum aggregation, no subscription.',
+    intro: 'TinyPivot for Vue works in Nuxt 3 projects. The free tier gives your Nuxt application a data grid with filtering, sorting, CSV export, and a pivot table, with no account or subscription required.',
+    sections: [
+      {
+        title: 'Using TinyPivot in a Nuxt 3 app',
+        paragraphs: [
+          'TinyPivot renders client-side. In Nuxt 3, install @smallwebco/tinypivot-vue, import DataGrid and its stylesheet, and wrap the grid in a <ClientOnly> tag so it only renders in the browser and avoids SSR hydration issues.',
+          'Because all data operations happen in the browser, you can load records with useFetch or useAsyncData and pass the resulting array of plain objects to the data prop.',
+        ],
+        bullets: [
+          'Wrap DataGrid in <ClientOnly> (or use a .client.vue component)',
+          'Pass an array of flat objects to the data prop',
+          'Columns are derived from your object keys automatically',
+          'No server routes or Nitro changes are required for the grid itself',
+        ],
+      },
+      {
+        title: 'What the free tier includes',
+        paragraphs: [
+          'The free tier is a working data grid and pivot workflow. It includes sorting, filtering, search, pagination, column resize, CSV export, calculated fields, Sum aggregation, and 22 themes. A small watermark is shown in the free tier.',
+        ],
+        bullets: [
+          'Sort, filter, search, and paginate any array of records',
+          'Pivot table with Sum aggregation, free',
+          'Calculated fields for derived metrics such as margin',
+          'CSV export and 22 built-in themes',
+        ],
+      },
+      {
+        title: 'Bundle size',
+        paragraphs: [
+          'The Vue package is approximately 50 KB gzipped. Since the grid is client-only, it adds no server-side rendering cost to your Nuxt pages.',
+        ],
+      },
+      {
+        title: 'Upgrade to Pro for advanced analytics',
+        paragraphs: [
+          'TinyPivot Pro adds all aggregations, a chart builder, pivot drill-through, styled XLSX export, session persistence, and watermark removal. It also includes an optional BYOK AI Data Analyst that works with OpenAI, Anthropic, or OpenRouter using your own key.',
+          'Pro is a one-time perpetual purchase: Single ($49), Unlimited ($149), or Team ($399). One license covers both the Vue and React packages.',
+        ],
+      },
+    ],
+  },
 }
 
 const guide = computed(() => guides[props.slug] ?? guides['ag-grid-alternatives'])
