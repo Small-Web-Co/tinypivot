@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 const DEFAULT_TELEMETRY_URL = 'https://tiny-pivot.com/api/telemetry'
-const PACKAGE_VERSION = '0.9.32'
+const PACKAGE_VERSION = '0.9.33'
 /** Survive serverless cold starts + international RTT without blocking exit (`timer.unref()`). */
 export const TELEMETRY_TIMEOUT_MS = 8_000
 

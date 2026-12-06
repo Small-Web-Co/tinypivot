@@ -3,7 +3,7 @@
   "name": "io.github.Small-Web-Co/tinypivot",
   "title": "TinyPivot — Data Analysis Studio for AI Agents",
   "description": "DuckDB SQL, charts & pivot tables for CSV, Excel, BigQuery, Snowflake & Postgres in AI agents.",
-  "version": "0.9.32",
+  "version": "0.9.33",
   "websiteUrl": "https://tiny-pivot.com",
   "repository": {
     "url": "https://github.com/Small-Web-Co/tinypivot",
@@ -14,7 +14,7 @@
     {
       "registryType": "npm",
       "identifier": "@smallwebco/tinypivot-mcp",
-      "version": "0.9.32",
+      "version": "0.9.33",
       "transport": {
         "type": "stdio"
       },
