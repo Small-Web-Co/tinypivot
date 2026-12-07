@@ -21,7 +21,7 @@
       "environmentVariables": [
         {
           "name": "TINYPIVOT_LICENSE_KEY",
-          "description": "Optional TinyPivot MCP Pro/Team license key (TP-MCPP-* or TP-MCPT-*) unlocking deep SQL & statistical guardrails, full Data Science shelf (SRM/Holm, regression, cohorts, anomalies), Recursive Data Memory, 10 editorial themes, drill-through, and white-label HTML/Excel export. Free tier works out of the box with unlimited local rows and direct read-only warehouse connectors.",
+          "description": "Optional TinyPivot MCP Pro/Team license key (TP-MCPP-* or TP-MCPT-*) unlocking deep SQL & statistical guardrails, full Data Science shelf (SRM/Holm, regression, cohorts, anomalies), Recursive Data Memory, all 13 visual themes, drill-through, and white-label HTML/Excel export. Free tier works out of the box with unlimited local rows and direct read-only warehouse connectors.",
           "isRequired": false,
           "isSecret": true
         },
