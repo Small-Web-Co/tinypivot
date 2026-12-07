@@ -68,7 +68,7 @@ export const plans: Record<Product, Plan[]> = {
         'The full statistics shelf in one step each: trustworthy A/B tests, regressions that control for other factors, cohort retention, seasonal anomalies',
         'Memory that learns your data between sessions, cutting repeat schema tokens by 47%',
         'Drill into the rows behind any cell, plus 9+ aggregations (median, std dev, % of total…)',
-        'Formatted Excel and white-label HTML exports, all 10 themes',
+        'Formatted Excel and white-label HTML exports, all 13 themes',
         '1-call deep warehouse trap profiling (join fan-out, NULLs, mixed currencies, partial periods)',
       ],
       proof: { text: 'In our tests, every model reached 100% correct with Pro', to: '/whitepaper#internal' },

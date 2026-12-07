@@ -2,10 +2,17 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 
+interface GuideTable {
+  caption?: string
+  columns: string[]
+  rows: string[][]
+}
+
 interface GuideSection {
   title: string
   paragraphs: string[]
   bullets?: string[]
+  table?: GuideTable
 }
 
 interface Guide {
@@ -607,7 +614,7 @@ const guides: Record<string, Guide> = {
       {
         title: 'When teams upgrade to Pro',
         paragraphs: [
-          'Free has no row cap and no trial clock. Upgrade to Pro ($149/yr or $399 lifetime) when outputs go to executives or clients and you need deep SQL trap audits, Recursive Data Memory across sessions, drill-through, 10 editorial themes, and white-label HTML / styled Excel exports.',
+          'Free has no row cap and no trial clock. Upgrade to Pro ($149/yr or $399 lifetime) when outputs go to executives or clients and you need deep SQL trap audits, Recursive Data Memory across sessions, drill-through, all 13 themes, and white-label HTML / styled Excel exports.',
         ],
       },
     ],
@@ -691,6 +698,161 @@ const guides: Record<string, Guide> = {
       },
     ],
   },
+  'vs-duckdb-mcp': {
+    title: 'TinyPivot vs MotherDuck mcp-server-duckdb (2026)',
+    eyebrow: 'MCP Comparison',
+    product: 'mcp',
+    description: 'Honest 2026 comparison of TinyPivot MCP and MotherDuck mcp-server-duckdb for Claude Code and Cursor: Excel handling, local Studio charts, cloud warehouses, pricing, and when to pick each.',
+    intro: 'Both TinyPivot MCP and MotherDuck’s mcp-server-duckdb give AI coding agents fast local DuckDB SQL over CSV, Parquet, and JSON files. Disclosure: we build TinyPivot. Below is a side-by-side breakdown of where each tool shines — including when mcp-server-duckdb is the simpler, better choice.',
+    sections: [
+      {
+        title: 'Side-by-side comparison (December 2026)',
+        paragraphs: [
+          'Both servers run DuckDB locally with no cloud upload required for local files. The main difference is scope: mcp-server-duckdb is a focused SQL query bridge to DuckDB and MotherDuck, while TinyPivot adds an interactive local Studio (charts, pivot tables, SQL lineage), Excel preamble detection, 6 direct cloud warehouse connectors, and deterministic SQL trap auditing.',
+        ],
+        table: {
+          caption: 'Feature and pricing comparison as of December 2026',
+          columns: ['Dimension', 'TinyPivot MCP (@smallwebco/tinypivot-mcp)', 'MotherDuck mcp-server-duckdb'],
+          rows: [
+            ['Price & license', 'Free ($0 forever, unlimited local rows, 6 read-only warehouses); Pro $149/yr or $399 lifetime; Team $699/yr (5 seats)', 'Free & open source (MIT); optional paid MotherDuck cloud account for hosted databases'],
+            ['Install & runtime', '1-command Node/npx setup (npx @smallwebco/tinypivot-mcp@latest init); downloads DuckDB automatically', 'Python / uvx (uvx mcp-server-duckdb) pointed at a local .duckdb file or MotherDuck token'],
+            ['Excel (.xlsx) & messy files', 'Native multi-sheet .xlsx loader with automatic preamble/header detection and workbook notes', 'Relies on DuckDB extensions/SQL; messy title banners and multi-sheet headers need manual SQL or Python prep'],
+            ['Charts, pivots & UI', 'Built-in localhost Studio (D3 charts, pivot tables, SQL lineage, 2× social cards) + Unicode terminal charts & Ghostty TUI', 'SQL text/table output only — pair with Python/matplotlib or Streamlit for charts'],
+            ['Cloud warehouses', 'Direct read-only BigQuery, Snowflake, Databricks, ClickHouse, MySQL, and Postgres included in Free', 'MotherDuck cloud DuckDB databases (plus DuckDB attach extensions configured manually)'],
+            ['Read/write & persistence', 'Read-only SQL over files & warehouses (named views persist per session); never mutates source databases', 'Supports persistent local .duckdb files and optional read/write mode when configured'],
+            ['SQL guardrails & stats', 'Basic rate/empty-filter checks + explain_change & ab_test on Free; deep join fan-out, partial-period, SRM, regression & cohort checks on Pro', 'None built in — relies on the LLM to spot SQL logic or statistical traps'],
+            ['Best for', 'Ad-hoc business & data analysis in Claude Code/Cursor where you want visual charts, pivots, Excel support, and verified numbers', 'MotherDuck users or developers who want a minimal, pure-SQL DuckDB MCP with read/write .duckdb database support'],
+          ],
+        },
+      },
+      {
+        title: 'When MotherDuck mcp-server-duckdb is the better pick',
+        paragraphs: [
+          'Choose mcp-server-duckdb if you want the lightest possible SQL-only MCP server with zero UI layer, or if your team already stores analytics tables in MotherDuck.',
+        ],
+        bullets: [
+          'You already host data in MotherDuck and want native cloud DuckDB access from Claude or Cursor',
+          'You need to create, mutate, or maintain a persistent local .duckdb database file rather than strictly read-only analysis',
+          'You prefer a minimal open-source Python/uvx server and already have your own visualization stack',
+        ],
+      },
+      {
+        title: 'When TinyPivot MCP is the better pick',
+        paragraphs: [
+          'Choose TinyPivot MCP when your workflow goes beyond returning raw SQL rows into chat — especially when working with messy multi-sheet Excel workbooks, cloud warehouses, or stakeholders who need charts and verifiable numbers.',
+        ],
+        bullets: [
+          'You analyze multi-sheet .xlsx workbooks or CSV folders (in our MIT KramaBench evaluation, Claude Haiku gained +22.2 percentage points on multi-sheet .xlsx tasks with TinyPivot)',
+          'You want interactive pivot tables, D3 charts, and editable SQL lineage locally at $0 extra LLM tokens per click',
+          'You query BigQuery, Snowflake, Databricks, ClickHouse, MySQL, or Postgres alongside local files in one read-only tool',
+          'You want automated guardrails for silent traps like join fan-out, partial trailing months, and non-additive rates (lifting our 5-model benchmark from 91.1% to 100% on Pro)',
+        ],
+      },
+    ],
+  },
+  'vs-google-mcp-toolbox': {
+    title: 'TinyPivot vs Google MCP Toolbox for Databases (2026)',
+    eyebrow: 'MCP Comparison',
+    product: 'mcp',
+    description: 'Compare TinyPivot MCP and Google MCP Toolbox for BigQuery, Snowflake, and Postgres in Claude and Cursor: ad-hoc analytics Studio vs YAML-configured production database tools.',
+    intro: 'Google’s MCP Toolbox for Databases (googleapis/genai-toolbox) and TinyPivot MCP both show up when teams connect Claude or Cursor to BigQuery, Snowflake, and PostgreSQL — but they solve two different jobs. Disclosure: we build TinyPivot. Here is how they compare honestly and when to use each.',
+    sections: [
+      {
+        title: 'Side-by-side comparison (December 2026)',
+        paragraphs: [
+          'Google MCP Toolbox is production infrastructure for giving AI apps curated, parameterized database tools defined in tools.yaml. TinyPivot MCP is a zero-YAML local analytics sidecar and visual Studio for ad-hoc exploration by engineers and analysts.',
+        ],
+        table: {
+          caption: 'Architecture, connectors, and workflow comparison as of December 2026',
+          columns: ['Dimension', 'TinyPivot MCP (@smallwebco/tinypivot-mcp)', 'Google MCP Toolbox (genai-toolbox)'],
+          rows: [
+            ['Price & license', 'Free ($0 forever for all 6 direct read-only warehouses + unlimited local files); Pro $149/yr or $399 lifetime', 'Free & open source (Apache-2.0); pay only for cloud hosting if deployed remotely'],
+            ['Primary job', 'Ad-hoc data analysis, schema exploration, visual charts, pivot tables, and SQL trap auditing inside coding agents', 'Serving curated, parameterized database tools (read or write) to production AI agents and IDE workflows'],
+            ['Setup effort', 'npx @smallwebco/tinypivot-mcp@latest init --connect reuses existing gcloud, Snowflake, Databricks, MySQL, and ClickHouse sign-ins; no YAML required', 'Install Go binary or container, define sources and parameterized SQL tools in tools.yaml, and configure auth/connection pools'],
+            ['Database coverage', 'BigQuery, Snowflake, Databricks, ClickHouse, MySQL, PostgreSQL + local CSV, Parquet, JSON, and Excel (.xlsx) via DuckDB', 'Broad 30+ database catalog: BigQuery, AlloyDB, Cloud SQL, Spanner, Postgres, MySQL, Snowflake, SQL Server, Firestore, Neo4j, Redis, and more'],
+            ['Safety & write support', 'Strictly read-only by design: dry-run/EXPLAIN checks, byte scan caps, statement timeouts, and table allowlists', 'Supports both read and parameterized write/DDL tools with OAuth2/IAM, OpenTelemetry, and server-side pooling'],
+            ['Interactive charts & lineage', 'Localhost TinyPivot Studio (D3 charts, pivot tables, editable SQL lineage, HTML/Excel/2× PNG exports) + terminal charts', 'Returns structured tool JSON to the host LLM — no built-in charting, pivoting, or lineage UI'],
+            ['Best for', 'Engineers and analysts asking open-ended questions across warehouses and spreadsheets in Claude Code, Cursor, or Antigravity', 'Platform teams deploying shared, governed, read/write database MCP endpoints for production agent apps or GCP-native databases'],
+          ],
+        },
+      },
+      {
+        title: 'When Google MCP Toolbox is the better pick',
+        paragraphs: [
+          'Use Google MCP Toolbox when you are building a production AI application or need centralized, team-governed database endpoints rather than a personal local analysis sidecar.',
+        ],
+        bullets: [
+          'You need parameterized write operations, transactions, or tightly locked-down canned SQL queries defined in tools.yaml',
+          'Your data lives in databases TinyPivot does not directly connect to — such as Cloud Spanner, AlloyDB, Firestore, Neo4j, or SQL Server',
+          'You want a centralized Go server deployed on Cloud Run or Kubernetes with connection pooling and OpenTelemetry observability',
+        ],
+      },
+      {
+        title: 'When TinyPivot MCP is the better pick',
+        paragraphs: [
+          'Use TinyPivot MCP when you want an AI coding agent to explore schemas and answer open-ended analytical questions right now — without authoring YAML tool definitions first — and you want to visually audit every query.',
+        ],
+        bullets: [
+          'You want 1-command setup (init --connect) that reuses existing local gcloud, Snowflake, or Databricks CLI credentials with zero secrets copied',
+          'You want built-in BigQuery dry-run scan caps, Snowflake/Databricks EXPLAIN write checks, and 0-scan catalog search out of the box',
+          'You combine warehouse pulls with local CSV, Parquet, or Excel files and want interactive charts, pivots, and verifiable SQL lineage locally',
+          'In our 4-model BigQuery benchmark (192 runs over 2.7M orders), TinyPivot direct ran 46% faster and 20–25% cheaper than the bq CLI on Claude Haiku and Sonnet',
+        ],
+      },
+    ],
+  },
+  'vs-python-pandas-claude-code': {
+    title: 'TinyPivot MCP vs Claude Code + Python/Pandas Scripts (2026)',
+    eyebrow: 'Workflow Comparison',
+    product: 'mcp',
+    description: 'When to let Claude Code write ad-hoc Python and pandas scripts vs using TinyPivot MCP for CSV, Excel, and warehouse data analysis: accuracy benchmarks, token cost, and tradeoffs.',
+    intro: 'The default advice when Claude Code hallucinates spreadsheet totals is: "just tell Claude to write a Python/pandas script." That advice is right — deterministic execution beats LLM mental math every time. Disclosure: we build TinyPivot. Here is an honest look at when plain Python scripts in Bash are enough and where TinyPivot MCP saves time, tokens, and silent mistakes.',
+    sections: [
+      {
+        title: 'Side-by-side comparison (December 2026)',
+        paragraphs: [
+          'Both approaches move arithmetic out of the LLM and into deterministic code. The tradeoff is between infinite scripting flexibility (Python/pandas) and a purpose-built analytical loop with guardrails, zero-token local exploration, and visual proof (TinyPivot MCP).',
+        ],
+        table: {
+          caption: 'Ad-hoc Python/pandas in Claude Code vs TinyPivot MCP (December 2026)',
+          columns: ['Dimension', 'TinyPivot MCP (@smallwebco/tinypivot-mcp)', 'Claude Code + Python / pandas in Bash'],
+          rows: [
+            ['Price & setup', 'Free forever for unlimited local rows & 6 warehouses (npx @smallwebco/tinypivot-mcp@latest init); Pro $149/yr or $399 lifetime', '$0 extra software cost; uses your existing Python venv (pandas, openpyxl, duckdb, matplotlib)'],
+            ['Follow-up slicing & pivoting', '$0 in LLM tokens — filter, sort, switch chart types, drag pivot fields, or edit SQL directly in localhost Studio', 'Every new slice, sort, or chart variation requires another agent turn, script rewrite, and token spend'],
+            ['Silent analytical traps', 'Automated SQL & statistical guardrails catch join fan-out, partial trailing periods, NULL drops, non-additive rates, and SRM', 'Python faithfully executes whatever bug the LLM wrote (e.g., fan-out joins or averaging pre-computed rates) with zero warning'],
+            ['Measured benchmark accuracy', '93.3% Free → 100% Pro (90/90) across 5 models on 18 trap-laden tasks; 25% faster overall & 2.1× faster on Hard DS', '91.1% baseline (82/90) with full Bash + Python access; small/local models dropped to 78% (Inkling 2 Mini) on trap tasks'],
+            ['Multi-sheet Excel (.xlsx)', 'Automatic preamble/title-row detection, sheet listing, and instant DuckDB SQL querying', 'Agent frequently guesses wrong skiprows or sheet names on the first 1–2 turns before inspecting raw cells'],
+            ['Visuals & sharing', 'Instant interactive D3 charts, Unicode terminal cards, offline HTML notebooks, and 2× Retina social cards', 'Static matplotlib/seaborn PNGs unless you ask Claude to build and run a separate Streamlit or Plotly app'],
+            ['Custom ML & ETL pipelines', 'Not a general-purpose scripting runtime — focused on SQL, pivots, charts, and deterministic BI/DS checks', 'Unmatched flexibility: scikit-learn, PyTorch, custom regex/API scraping, and reusable scripts committed to Git'],
+            ['Best for', 'Iterative business/BI analysis, multi-sheet Excel & warehouse exploration, and executive numbers you must verify quickly', 'Custom ML modeling, repeatable ETL pipelines checked into source control, or bespoke publication graphics'],
+          ],
+        },
+      },
+      {
+        title: 'When plain Python/pandas in Claude Code is the better pick',
+        paragraphs: [
+          'Do not install an extra MCP server if your job is really software engineering, custom modeling, or building a permanent data pipeline.',
+        ],
+        bullets: [
+          'You are training models, running custom scikit-learn/scipy/PyTorch code, or writing non-SQL simulations',
+          'You want a committed, version-controlled Python script in your repository that CI or cron will run later',
+          'You need highly bespoke matplotlib or D3 visual layouts with custom annotations that standard chart types do not cover',
+        ],
+      },
+      {
+        title: 'When TinyPivot MCP is the better pick',
+        paragraphs: [
+          'Python solves arithmetic errors, but it does not solve analytical traps or slow terminal iteration. TinyPivot is built for the 80% of daily data questions where you want fast, auditable answers and interactive charts.',
+        ],
+        bullets: [
+          'You are inspecting unfamiliar CSVs, Parquet dumps, messy Excel workbooks, or live BigQuery/Snowflake/Postgres tables',
+          'You want automated warnings when an agent’s query silently double-counts rows from a many-to-many join or compares a partial current month to full prior months',
+          'You want to inspect every SQL query in a lineage graph, click through charts and pivot tables locally at $0 tokens, and export clean HTML, Excel, or 2× PNG cards',
+          'You use fast/cheaper models (Claude Haiku, DeepSeek V4.1, or local Mac models) — in our MIT KramaBench A/B test, TinyPivot lifted Claude Haiku by +6.1 points overall and +22.2 points on multi-sheet .xlsx tasks',
+        ],
+      },
+    ],
+  },
 }
 
 const guide = computed(() => guides[props.slug] ?? guides['ag-grid-alternatives'])
@@ -730,6 +892,30 @@ const isMcpGuide = computed(() => guide.value.product === 'mcp')
           <p v-for="paragraph in section.paragraphs" :key="paragraph">
             {{ paragraph }}
           </p>
+          <div v-if="section.table" class="comparison-table-wrap">
+            <table class="comparison-table">
+              <caption v-if="section.table.caption">
+                {{ section.table.caption }}
+              </caption>
+              <thead>
+                <tr>
+                  <th v-for="col in section.table.columns" :key="col" scope="col">
+                    {{ col }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, rowIdx) in section.table.rows" :key="rowIdx">
+                  <th scope="row">
+                    {{ row[0] }}
+                  </th>
+                  <td v-for="(cell, cellIdx) in row.slice(1)" :key="cellIdx">
+                    {{ cell }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           <ul v-if="section.bullets">
             <li v-for="bullet in section.bullets" :key="bullet">
               {{ bullet }}
@@ -786,6 +972,15 @@ const isMcpGuide = computed(() => guide.value.product === 'mcp')
         </RouterLink>
         <RouterLink to="/share-charts-tables-from-ai-agents">
           Shareable social cards
+        </RouterLink>
+        <RouterLink to="/vs-duckdb-mcp">
+          TinyPivot vs DuckDB MCP
+        </RouterLink>
+        <RouterLink to="/vs-google-mcp-toolbox">
+          TinyPivot vs Google MCP Toolbox
+        </RouterLink>
+        <RouterLink to="/vs-python-pandas-claude-code">
+          TinyPivot vs Python/Pandas
         </RouterLink>
         <RouterLink to="/whitepaper">
           Benchmark white paper
@@ -870,6 +1065,57 @@ const isMcpGuide = computed(() => guide.value.product === 'mcp')
 .content-section + .content-section,
 .install-section {
   margin-top: 40px;
+}
+
+.comparison-table-wrap {
+  margin: 20px 0;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+}
+
+.comparison-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.comparison-table caption {
+  padding: 10px 14px;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  border-bottom: 1px solid var(--rule);
+}
+
+.comparison-table th,
+.comparison-table td {
+  padding: 12px 14px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--rule);
+}
+
+.comparison-table thead th {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--win);
+  color: var(--win-ink);
+}
+
+.comparison-table tbody th {
+  font-weight: 600;
+  white-space: nowrap;
+  width: 180px;
+}
+
+.comparison-table tbody tr:last-child th,
+.comparison-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .install-grid {

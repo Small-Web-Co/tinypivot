@@ -111,6 +111,21 @@ export const marketingGuides = [
     title: 'Turn AI Agent Charts & Pivot Tables into Shareable Social Cards | TinyPivot',
     description: 'Export charts, pivot tables, and data frames from TinyPivot Studio as 2x Retina gradient social cards ready to paste into X, LinkedIn, Slack, and Reddit.',
   },
+  {
+    slug: 'vs-duckdb-mcp',
+    title: 'TinyPivot vs MotherDuck mcp-server-duckdb (2026 Comparison) | TinyPivot',
+    description: 'Honest 2026 comparison of TinyPivot MCP and MotherDuck mcp-server-duckdb for Claude Code and Cursor: Excel handling, local Studio charts, cloud warehouses, pricing, and when to pick each.',
+  },
+  {
+    slug: 'vs-google-mcp-toolbox',
+    title: 'TinyPivot vs Google MCP Toolbox for Databases (2026) | TinyPivot',
+    description: 'Compare TinyPivot MCP and Google MCP Toolbox for BigQuery, Snowflake, and Postgres in Claude and Cursor: ad-hoc analytics Studio vs YAML-configured production database tools.',
+  },
+  {
+    slug: 'vs-python-pandas-claude-code',
+    title: 'TinyPivot MCP vs Claude Code + Python/Pandas Scripts (2026) | TinyPivot',
+    description: 'When to let Claude Code write ad-hoc Python and pandas scripts vs using TinyPivot MCP for CSV, Excel, and warehouse data analysis: accuracy benchmarks, token cost, and tradeoffs.',
+  },
 ] as const
 
 /**

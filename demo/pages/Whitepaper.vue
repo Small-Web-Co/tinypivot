@@ -438,7 +438,7 @@ const takeaways = [
             <span class="proc-badge mono">TINYPIVOT PRO · FROM $149/YR</span>
             <p>
               Everything in Free, plus the deep checks (double-counting joins, half-finished periods, dropped missing values, outliers),
-              the full statistics shelf, cross-file join discovery, memory between sessions, answer verification, 10 themes,
+              the full statistics shelf, cross-file join discovery, memory between sessions, answer verification, 13 themes,
               white-label HTML and Excel export, and direct read-only queries to {{ WAREHOUSES.join(', ') }}.
             </p>
           </article>

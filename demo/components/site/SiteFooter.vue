@@ -28,12 +28,12 @@ const columns = [
   {
     title: 'Compare',
     links: [
+      { to: '/vs-duckdb-mcp', label: 'vs DuckDB MCP' },
+      { to: '/vs-google-mcp-toolbox', label: 'vs Google MCP Toolbox' },
+      { to: '/vs-python-pandas-claude-code', label: 'vs Python/Pandas' },
       { to: '/vs-ag-grid', label: 'vs AG Grid' },
       { to: '/vs-tanstack-table', label: 'vs TanStack Table' },
       { to: '/ag-grid-alternatives', label: 'AG Grid alternatives' },
-      { to: '/best-react-pivot-table-libraries', label: 'React pivot guide' },
-      { to: '/best-vue-pivot-table-components', label: 'Vue pivot guide' },
-      { to: '/nuxt-3-data-grid-pivot-table', label: 'Nuxt 3 grid guide' },
     ],
   },
   {

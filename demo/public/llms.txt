@@ -1,6 +1,6 @@
 # TinyPivot
 
-> The neuro-symbolic trust layer and data analysis studio for AI agents (MCP), plus a lightweight React & Vue 3 data grid. Free includes unlimited local rows, direct read-only warehouse connectors (BigQuery, Snowflake, Databricks, ClickHouse, MySQL, Postgres), charts, pivots, DuckDB SQL, Studio IDE + lineage, 2x gradient social card exports, and basic SQL guardrails; Pro unlocks deep relational & statistical audits, the full Data Science shelf, Recursive Data Memory, 10 themes, drill-through, and white-label HTML / Excel exports.
+> The neuro-symbolic trust layer and data analysis studio for AI agents (MCP), plus a lightweight React & Vue 3 data grid. Free includes unlimited local rows, direct read-only warehouse connectors (BigQuery, Snowflake, Databricks, ClickHouse, MySQL, Postgres), charts, pivots, DuckDB SQL, Studio IDE + lineage, 2x gradient social card exports, and basic SQL guardrails; Pro unlocks deep relational & statistical audits, the full Data Science shelf, Recursive Data Memory, all 13 themes, drill-through, and white-label HTML / Excel exports.
 
 ## Install in one command
 
@@ -10,7 +10,7 @@
 - Gemini CLI extension: `gemini extensions install https://github.com/Small-Web-Co/tinypivot`
 - Plugin repository: https://github.com/Small-Web-Co/tinypivot-plugin
 
-TinyPivot is the **Trust Layer & In-Agent Analytics Studio** (`@smallwebco/tinypivot-mcp`) plus a batteries-included analytics DataGrid for Vue 3 and React. The MCP server streams CSV, TSV, JSON, Parquet, inline MCP tool outputs, and read-only PostgreSQL results straight into local DuckDB + an interactive Chart, Pivot Table, and Data Grid without stuffing raw rows into LLM context. Every SQL query, chart, and pivot is automatically audited for silent analytical traps (join fan-out, non-additive rates, partial trailing periods, Simpson's Paradox, SRM, confounding, and outliers) and logged with Proof-of-Work Lineage in TinyPivot Studio on localhost. Free includes **unlimited local rows**, core charts, basic pivot, Studio IDE + lineage, offline HTML export, basic SQL guardrails, and `analyze(explain_change, ab_test)` with no signup; MCP Pro ($149/yr or $399 local v1.x lifetime) and MCP Team ($699/yr for 5 seats) unlock deep relational & statistical guardrails, the full Data Science shelf (`analyze` with SRM + Holm-Bonferroni, controlled regression, right-censored cohorts, seasonal anomalies), Recursive Data Memory, 10 themes, drill-through, white-label HTML & Excel export, and read-only Postgres via dedicated offline-verified `TP-MCP*` keys. UI Library perpetual licenses ($49–$399, `TP-PRO*` keys) remain separate for React & Vue web apps.
+TinyPivot is the **Trust Layer & In-Agent Analytics Studio** (`@smallwebco/tinypivot-mcp`) plus a batteries-included analytics DataGrid for Vue 3 and React. The MCP server streams CSV, TSV, JSON, Parquet, Excel (`.xlsx`), inline MCP tool outputs, and direct read-only warehouse results (BigQuery, Snowflake, Databricks, ClickHouse, MySQL, PostgreSQL) straight into local DuckDB + an interactive Chart, Pivot Table, and Data Grid without stuffing raw rows into LLM context. Every SQL query, chart, and pivot is automatically audited for silent analytical traps (join fan-out, non-additive rates, partial trailing periods, Simpson's Paradox, SRM, confounding, and outliers) and logged with Proof-of-Work Lineage in TinyPivot Studio on localhost. Free includes **unlimited local rows**, all 6 direct read-only warehouse connectors, core charts, basic pivot, Studio IDE + lineage, offline HTML export, basic SQL guardrails, and `analyze(explain_change, ab_test)` with no signup; MCP Pro ($149/yr or $399 local v1.x lifetime) and MCP Team ($699/yr for 5 seats) unlock 1-call deep warehouse & folder trap profiling, deep relational & statistical guardrails, the full Data Science shelf (`analyze` with SRM + Holm-Bonferroni, controlled regression, right-censored cohorts, seasonal anomalies), Recursive Data Memory, all 13 themes, drill-through, and white-label HTML & Excel export via dedicated offline-verified `TP-MCP*` keys. UI Library perpetual licenses ($49–$399, `TP-PRO*` keys) remain separate for React & Vue web apps.
 
 ## Verified Benchmarks — 5-Model BI/DS + MIT KramaBench (ICLR 2026) + Official 450-Task Adyen DABstep (2026-11-26)
 
@@ -62,6 +62,9 @@ TinyPivot is the **Trust Layer & In-Agent Analytics Studio** (`@smallwebco/tinyp
 
 ## Optional
 
+- [TinyPivot vs MotherDuck mcp-server-duckdb (2026)](https://tiny-pivot.com/vs-duckdb-mcp): Honest comparison of local DuckDB SQL, Excel handling, charts, warehouses, and pricing
+- [TinyPivot vs Google MCP Toolbox for Databases (2026)](https://tiny-pivot.com/vs-google-mcp-toolbox): Ad-hoc local analytics Studio vs YAML-configured production database tools
+- [TinyPivot MCP vs Claude Code + Python/Pandas (2026)](https://tiny-pivot.com/vs-python-pandas-claude-code): When ad-hoc Python scripts are enough vs when TinyPivot's guardrails and Studio win
 - [TinyPivot vs AG Grid](https://tiny-pivot.com/vs-ag-grid): Side-by-side comparison on size, features, and licensing
 - [TinyPivot vs TanStack Table](https://tiny-pivot.com/vs-tanstack-table): Batteries-included analytics grid vs headless table
 - [Best React pivot table libraries](https://tiny-pivot.com/best-react-pivot-table-libraries): How to choose the right approach for React

@@ -256,7 +256,7 @@ Data tools take an optional `why`: one sentence the agent writes about each step
 - `--no-studio` / `TINYPIVOT_NO_STUDIO=1` (alias: `--no-companion` / `TINYPIVOT_NO_COMPANION=1`) — Disable the localhost Studio HTTP server completely (zero ports bound, zero browser windows — ideal for CI, SSH, and automated benchmarks)
 - `--no-open` / `TINYPIVOT_OPEN_STUDIO=0` (alias: `TINYPIVOT_NO_OPEN=1`) — Keep the localhost Studio server running so you can open its URL manually, without auto-popping a browser tab on the first tool call
 - `TINYPIVOT_LICENSE_KEY` — TinyPivot MCP Pro/Team license key (`TP-MCPP-...` or `TP-MCPT-...`; note that UI Library `TP-PRO*` keys apply to `@smallwebco/tinypivot-react`/`-vue` only)
-- `DATABASE_URL` — Optional PostgreSQL connection string for direct read-only `query_postgres` (Pro). The tool is only offered to the model when this is set
+- `DATABASE_URL` — Optional PostgreSQL connection string for direct read-only `query_postgres` (included in Free). The tool is only offered to the model when this is set
 - `TINYPIVOT_ALLOWED_TABLES` — Comma-separated table allowlist for `query_postgres`
 - `TINYPIVOT_SNOWFLAKE_ACCOUNT`, `TINYPIVOT_SNOWFLAKE_USER` — Optional Snowflake account for direct read-only `query_snowflake`; sign-in, session and limit settings are under [Direct connections](#direct-connections)
 - `TINYPIVOT_DATABRICKS_PROFILE` or `TINYPIVOT_DATABRICKS_HOST` — Optional Databricks workspace for direct read-only `query_databricks`; see [Direct connections](#direct-connections)

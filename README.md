@@ -31,12 +31,12 @@
 
 **Watch your agent work the data, and check every step.** Your agent loads files, runs SQL and builds charts and pivot tables through **`@smallwebco/tinypivot-mcp`**. Each step appears live in **TinyPivot Studio** on localhost, with the agent's reason and the exact SQL behind it: edit and rerun that SQL, reopen any earlier result, and send the agent notes it picks up on its next step. In the chat, compact chart and table cards show progress. Totals come from `@smallwebco/tinypivot-core`, not from model arithmetic, and file rows stay out of the model's context.
 
-- **1-Command Multi-Harness Setup + Native Claude Plugin:** Run `npx @smallwebco/tinypivot-mcp@latest init` to auto-detect and configure all installed AI harnesses, or install the bundled Claude Code / Desktop plugin (`.claude-plugin/plugin.json` + `.mcp.json` + `skills/tinypivot/SKILL.md`).
+- **1-Command Multi-Harness Setup + Native Claude Plugin:** Run `npx @smallwebco/tinypivot-mcp@latest init` to auto-detect and configure all installed AI harnesses, or install the Claude Code plugin via `/plugin marketplace add Small-Web-Co/tinypivot` then `/plugin install tinypivot@tinypivot`.
 - **Screenshot-Ready Terminal Cards & Live Ghostty TUI:** In terminal harnesses (Claude Code, Ghostty, OpenCode, pi, Codex CLI), TinyPivot prints crisp rounded-border Unicode charts (sub-block bars, stacked legends, 2x4 Braille line charts) and sparkline pivot tables directly in scrollback, supports direct stdin piping, and includes a live SSE-updating split-pane TUI (`npx @smallwebco/tinypivot-mcp@latest tui`) plus localhost TinyPivot Studio.
-- **Generous Free Tier (Core Charts Included):** Free includes Core Charts (`bar`, `stackedBar`, `line`, `area`, `pie`, `donut`), Basic Pivot (`sum`), `Code` theme, Terminal Cards, Live Ghostty TUI, TinyPivot Studio, and up to **2,500 rows** (with unmistakable UI + LLM warnings whenever a larger dataset is truncated — never silent truncation).
-- **Real, Cache-Aware Token Savings:** `load_file` (and optional direct `query_postgres`) send only a short summary (a few hundred tokens: the chart card plus column notes) to the LLM and stream full rows locally to the UI at 0 tokens — and every local click (Chart ↔ Pivot ↔ Data, sort, filter, drill-through) costs `$0`.
-- **Works With Any Database (Not Postgres-Only):** Query **BigQuery, Snowflake, MySQL, DuckDB, Databricks, SQLite, ClickHouse, or PostgreSQL** via CLI export to `load_file`, stdin pipe (`... | tinypivot-mcp --open`), or MCP/API piping to `load_data` (zero intermediate CSV needed for `<500` in-memory rows) — plus an optional AST-validated read-only direct PostgreSQL connector (`query_postgres` on Pro).
-- **Pro / Team (`$149/yr`, `$399` Local Lifetime, or `$699/yr` Team 5-Seat):** Unlocks unlimited rows, all 10 visual themes (`Code`, `Phosphor`, `Nord`, `Thermal`, `Mono`, `Paper`, `Greenbar`, `1-Bit`, `Amber CRT`, `Green CRT`), double-click Drill-Through, all 9+ aggregations, styled `.xlsx` exports, watermark-free UI/terminal cards, and optional direct `query_postgres` (uses dedicated `TP-MCP*` keys).
+- **Generous Free Tier (Unlimited Local Rows + Direct Warehouses):** Free includes **unlimited local rows** (CSV, TSV, JSON, JSONL, Parquet, and Excel `.xlsx` up to DuckDB memory), direct read-only connections to **BigQuery, Snowflake, Databricks, ClickHouse, MySQL, and PostgreSQL** (`init --connect`, 0-scan schema search), Core Charts (`bar`, `stackedBar`, `line`, `area`, `pie`, `donut`), Basic Pivot (`sum`), `Code` theme, Terminal Cards, Live Ghostty TUI, TinyPivot Studio + Proof-of-Work Lineage, offline HTML export, basic SQL guardrails, and `analyze(explain_change, ab_test)` — no signup, no API key, no trial clock.
+- **Real, Cache-Aware Token Savings:** `load_file`, `query`, and direct warehouse tools (`query_bigquery`, `query_snowflake`, `query_databricks`, `query_clickhouse`, `query_mysql`, `query_postgres`) send only a short summary (a few hundred tokens: the chart card plus column notes) to the LLM and stream full rows locally to the UI at 0 tokens — and every local click (Chart ↔ Pivot ↔ Data, sort, filter, drill-through) costs `$0`.
+- **Works With Any Database (Direct Read-Only Connectors Included in Free):** Run read-only SQL directly in **BigQuery, Snowflake, Databricks, ClickHouse, MySQL, or PostgreSQL** (scan-capped, read-only validated) via `npx @smallwebco/tinypivot-mcp@latest init --connect` — or query **DuckDB, SQLite, or any CLI/API** via `load_file`, stdin pipe (`... | tinypivot-mcp --open`), or `load_data`.
+- **Pro / Team (`$149/yr`, `$399` Local Lifetime, or `$699/yr` Team 5-Seat):** Unlocks 1-call deep warehouse & folder trap profiling, deep relational & statistical SQL guardrails (join fan-out, partial periods, NULL drops, mixed currencies, outliers), the full 1-call Data Science shelf (`ab_test` SRM + Holm-Bonferroni, controlled `regression`, right-censored `cohort_retention`, seasonal `anomalies`), **Recursive Data Memory**, all 13 visual themes (`Code`, `Daylight`, `Sand`, `Graphite`, `Phosphor`, `Nord`, `Thermal`, `Mono`, `Paper`, `Greenbar`, `1-Bit`, `Amber CRT`, `Green CRT`), double-click Drill-Through, all 9+ aggregations, styled `.xlsx` & white-label HTML exports, and watermark-free UI/terminal cards (uses dedicated offline-verified `TP-MCP*` keys).
 
 ### Quick Setup for AI Harnesses
 
@@ -44,14 +44,17 @@
 # 1. Auto-detect & wire Claude Code, Claude Desktop, Cursor, Antigravity, OpenCode, Codex CLI, and pi
 npx @smallwebco/tinypivot-mcp@latest init
 
-# 2. Or install as a native Claude Code plugin (includes .claude-plugin/plugin.json, .mcp.json & SKILL.md)
-claude plugin install ./packages/mcp
-# (or test for a single session without installing: claude --plugin-dir ./packages/mcp)
+# 2. Optionally detect existing warehouse sign-ins (gcloud, Snowflake, Databricks, MySQL, ClickHouse)
+npx @smallwebco/tinypivot-mcp@latest init --connect
 
-# 3. Attach the live Ghostty / split-pane TUI alongside your running AI agent
+# 3. Or install as a native Claude Code plugin (inside Claude Code)
+/plugin marketplace add Small-Web-Co/tinypivot
+/plugin install tinypivot@tinypivot
+
+# 4. Attach the live Ghostty / split-pane TUI alongside your running AI agent
 npx @smallwebco/tinypivot-mcp@latest tui
 
-# 4. Or pipe any SQL CLI / CSV / JSON directly from stdin
+# 5. Or pipe any SQL CLI / CSV / JSON directly from stdin
 duckdb -csv -c "SELECT * FROM 'sales.parquet'" | npx @smallwebco/tinypivot-mcp@latest --open
 ```
 
@@ -1104,7 +1107,7 @@ import type {
 
 TinyPivot is **source-available (dual-licensed)**:
 
-- **Free Tier**: MIT License (core UI grid & basic pivots; TinyPivot Studio / MCP up to 2,500 rows)
+- **Free Tier**: MIT License (core UI grid & basic pivots; TinyPivot Studio / MCP with unlimited local rows & all 6 direct read-only warehouse connectors)
 - **Pro & Team Features**: Commercial license required (removing or bypassing license checks is not permitted)
 
 See [LICENSE.md](./LICENSE.md) for full terms.
