@@ -28,6 +28,7 @@ import {
   computeCategoryAxisLayout,
   createDefaultChartConfig,
   extractSeriesYValues,
+  formatCategoryAxisLabel,
   formatChartValue,
   formatCompactChartValue,
   formatFieldLabel,
@@ -524,6 +525,7 @@ export function ChartBuilder({
     const patternFill = chartPatternFill(look, MAX_PATTERNED_SERIES)
     const isLineOrArea = config.type === 'line' || config.type === 'area'
     const isBarLike = config.type === 'bar' || config.type === 'stackedBar'
+    const isScatterLike = config.type === 'scatter' || config.type === 'bubble'
     const isStacked = config.type === 'stackedBar' || (Boolean(options.stacked) && ['bar', 'area'].includes(config.type))
     const prefersReducedMotion = typeof window !== 'undefined'
       && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -591,9 +593,9 @@ export function ChartBuilder({
         show: options.showGrid ?? true,
         borderColor: hairlineColor,
         strokeDashArray: look.gridDash,
-        xaxis: { lines: { show: false } },
+        xaxis: { lines: { show: isScatterLike } },
         yaxis: { lines: { show: true } },
-        padding: { top: 4, right: 12, bottom: 10, left: 6 },
+        padding: { top: 4, right: isScatterLike ? 28 : 12, bottom: 10, left: 6 },
       },
       legend: {
         show: options.showLegend ?? true,
@@ -637,6 +639,17 @@ export function ChartBuilder({
         },
         cssClass: isDark ? '' : 'apexcharts-tooltip-light',
         marker: { show: true },
+        ...(scatterXFormat
+          ? {
+              x: {
+                formatter: (val: number) => (
+                  Number.isFinite(val)
+                    ? formatChartValue(val, scatterXFormat.fmt, options.decimals, scatterXFormat.scale)
+                    : String(val ?? '')
+                ),
+              },
+            }
+          : {}),
         y: {
           formatter: (val: number) => formatChartValue(val, resolvedValueFormat, options.decimals, percentScale),
         },
@@ -651,7 +664,7 @@ export function ChartBuilder({
             : {}),
         ...(isLineOrArea && look.lineDashes.length > 0 ? { dashArray: look.lineDashes } : {}),
       },
-      fill: patternFill && config.type !== 'line'
+      fill: patternFill && config.type !== 'line' && config.type !== 'scatter'
         ? {
             type: patternFill.types,
             opacity: 1,
@@ -693,6 +706,7 @@ export function ChartBuilder({
     if (config.xAxis) {
       baseOptions.xaxis = {
         ...baseOptions.xaxis,
+        ...(isScatterLike ? { type: 'numeric' as const, tickAmount: 5 } : {}),
         axisBorder: { show: true, color: hairlineColor },
         axisTicks: { show: false },
         title: {
@@ -846,7 +860,15 @@ export function ChartBuilder({
   const chartOptionsWithCategories = useMemo<ApexOptions>(() => {
     const options = { ...chartOptions }
     const config = chartConfig
-    options.markers = chartMarkers(config.type, chartLabels.length, config.options?.markers, getChartLook(theme, activeChartTheme ?? config.options?.chartTheme ?? 'code').surfaceColor)
+    let markerPointCount = chartLabels.length
+    if (config.type === 'scatter' && Array.isArray(chartSeries)) {
+      markerPointCount = 0
+      for (const s of chartSeries) {
+        if (typeof s === 'object' && s && 'data' in s && Array.isArray(s.data))
+          markerPointCount += s.data.length
+      }
+    }
+    options.markers = chartMarkers(config.type, markerPointCount, config.options?.markers, getChartLook(theme, activeChartTheme ?? config.options?.chartTheme ?? 'code').surfaceColor)
 
     // Heatmap, scatter, bubble have x values in data itself
     if (!['pie', 'donut', 'scatter', 'bubble', 'heatmap'].includes(config.type)) {
@@ -861,8 +883,35 @@ export function ChartBuilder({
           rotateAlways: axisLayout.rotateAlways,
           hideOverlappingLabels: axisLayout.hideOverlappingLabels,
           trim: axisLayout.trim,
+          ...(axisLayout.minHeight !== undefined ? { minHeight: axisLayout.minHeight } : {}),
           maxHeight: axisLayout.maxHeight,
+          ...(axisLayout.maxLabelChars !== undefined
+            ? { formatter: (val: string) => formatCategoryAxisLabel(val, axisLayout.maxLabelChars) }
+            : {}),
         },
+      }
+      if (axisLayout.leftPadding > 6) {
+        options.grid = {
+          ...options.grid,
+          padding: {
+            ...options.grid?.padding,
+            left: Math.max(options.grid?.padding?.left ?? 6, axisLayout.leftPadding),
+          },
+        }
+      }
+      if (axisLayout.maxLabelChars !== undefined) {
+        options.tooltip = {
+          ...options.tooltip,
+          x: {
+            ...options.tooltip?.x,
+            formatter: (val: number, opts?: { dataPointIndex?: number }) => {
+              const idx = opts?.dataPointIndex
+              if (typeof idx === 'number' && idx >= 0 && idx < chartLabels.length)
+                return chartLabels[idx]
+              return String(val ?? '')
+            },
+          },
+        }
       }
     }
 

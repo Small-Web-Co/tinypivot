@@ -43,6 +43,111 @@ export function resolveBackground(container: HTMLElement): string {
   return '#ffffff'
 }
 
+const TRANSIENT_SVG_SELECTORS = [
+  '.apexcharts-xcrosshairs',
+  '.apexcharts-ycrosshairs',
+  '.apexcharts-ycrosshairs-hidden',
+  '.apexcharts-zoom-rect',
+  '.apexcharts-selection-rect',
+  '.svg_select_shape',
+  '.svg_select_handle',
+  '.apexcharts-tooltip',
+  '.apexcharts-xaxistooltip',
+  '.apexcharts-yaxistooltip',
+  '.apexcharts-toolbar',
+  '.apexcharts-element-hidden',
+  '.apexcharts-series-collapsed',
+  '.apexcharts-hide .apexcharts-series-points',
+  '.vpg-d3-crosshair',
+].join(', ')
+
+const IDENTITY_COLOR_MATRIX = '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0'
+
+/**
+ * Clears transient hover, crosshair, focus, and tooltip state on a chart
+ * container before capturing or exporting an image so cursor movement toward
+ * Export/Share buttons never leaves a column highlighted in the output.
+ */
+export function unfocusChart(container: HTMLElement | null): void {
+  if (!container || typeof document === 'undefined')
+    return
+
+  const active = document.activeElement
+  if (active && container.contains(active) && typeof (active as HTMLElement).blur === 'function')
+    (active as HTMLElement).blur()
+
+  // ApexCharts: dispatch mouseout/mouseleave on chart + any hover-filtered marks
+  // so ApexCharts resets hover filters, enlarged markers, and active crosshairs.
+  const apexLeaveTargets = container.querySelectorAll(
+    '.apexcharts-svg, .apexcharts-inner, .apexcharts-grid, .apexcharts-legend-series',
+  )
+  for (const el of apexLeaveTargets) {
+    el.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
+    el.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }))
+  }
+
+  const apexFilteredMarks = container.querySelectorAll(
+    '.apexcharts-bar-area[filter], .apexcharts-pie-area[filter], .apexcharts-area[filter], .apexcharts-marker[filter]',
+  )
+  for (const el of apexFilteredMarks)
+    el.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }))
+
+  container
+    .querySelectorAll('.apexcharts-xcrosshairs, .apexcharts-ycrosshairs, .apexcharts-tooltip, .apexcharts-xaxistooltip, .apexcharts-yaxistooltip')
+    .forEach(el => el.classList.remove('apexcharts-active'))
+  container
+    .querySelectorAll('.apexcharts-canvas')
+    .forEach(el => el.classList.remove('apexcharts-tooltip-active'))
+  container
+    .querySelectorAll('.legend-mouseover-inactive')
+    .forEach(el => el.classList.remove('legend-mouseover-inactive'))
+
+  // D3 exhibits: clear focus-dimming, hover crosshairs, and floating tooltips.
+  const d3Targets = container.querySelectorAll('.vpg-d3-mark, .vpg-d3-host svg, .vpg-d3-host rect[style*="crosshair"]')
+  for (const el of d3Targets) {
+    if (typeof PointerEvent !== 'undefined')
+      el.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false }))
+    el.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }))
+    el.dispatchEvent(new FocusEvent('blur', { bubbles: false }))
+  }
+  container.querySelectorAll('.vpg-d3-host svg').forEach(el => el.classList.remove('vpg-d3-focus'))
+  container.querySelectorAll('.vpg-d3-mark').forEach(el => el.classList.remove('vpg-d3-on'))
+  container.querySelectorAll('.vpg-d3-crosshair').forEach(el => el.setAttribute('opacity', '0'))
+  container.querySelectorAll<HTMLElement>('.vpg-d3-tooltip').forEach((el) => {
+    el.hidden = true
+  })
+}
+
+/**
+ * Strips interactive hover/crosshair/selection overlays and neutralizes hover
+ * brightness filters on a cloned chart SVG before serialization.
+ */
+export function sanitizeSvgCloneForExport(
+  clone: SVGSVGElement,
+  options: { stripEmbeddedTitle?: boolean } = {},
+): void {
+  clone.querySelectorAll(TRANSIENT_SVG_SELECTORS).forEach(el => el.remove())
+
+  // Neutralize ApexCharts hover/active lighten/darken feColorMatrix while preserving
+  // any theme drop-shadow/glow filters chained after it.
+  clone.querySelectorAll('filter feColorMatrix[result="brightness"]').forEach((matrix) => {
+    matrix.setAttribute('values', IDENTITY_COLOR_MATRIX)
+  })
+
+  clone.querySelectorAll('[selected]').forEach(el => el.removeAttribute('selected'))
+  clone.querySelectorAll('.legend-mouseover-inactive').forEach(el => el.classList.remove('legend-mouseover-inactive'))
+
+  // Remove dynamic hover-only markers (line/area charts with default-marker-size="0").
+  clone.querySelectorAll('.apexcharts-marker[default-marker-size="0"]').forEach(el => el.remove())
+
+  // Remove D3 focus-dimming state if any lingered on the clone.
+  clone.classList.remove('vpg-d3-focus')
+  clone.querySelectorAll('.vpg-d3-on').forEach(el => el.classList.remove('vpg-d3-on'))
+
+  if (options.stripEmbeddedTitle)
+    clone.querySelectorAll('.apexcharts-title-text, .apexcharts-subtitle-text').forEach(el => el.remove())
+}
+
 export function prepareSvgDataUrl(
   svg: SVGSVGElement,
   width: number,
@@ -70,9 +175,7 @@ export function prepareSvgDataUrl(
       target.setAttribute('fill', style.fill)
   }
 
-  if (options.stripEmbeddedTitle) {
-    clone.querySelectorAll('.apexcharts-title-text, .apexcharts-subtitle-text').forEach(el => el.remove())
-  }
+  sanitizeSvgCloneForExport(clone, options)
 
   const xml = new XMLSerializer().serializeToString(clone)
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`
@@ -112,6 +215,7 @@ export interface ExhibitLayout {
 }
 
 export function measureExhibit(container: HTMLElement): ExhibitLayout {
+  unfocusChart(container)
   const svg = (container.querySelector('.vpg-d3-host svg') ?? container.querySelector('.apexcharts-svg') ?? container.querySelector('svg')) as SVGSVGElement | null
   if (!svg)
     throw new Error('No SVG chart found to export.')

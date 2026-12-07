@@ -358,13 +358,29 @@ export const CHART_MARKER_OPTIONS: Array<{ value: ChartMarkers, label: string }>
   { value: 'all', label: 'Points: on' },
 ]
 
-/** ApexCharts `markers` for a chart: points on line and area charts per the `markers` setting. */
+/** ApexCharts `markers` for a chart: points on scatter, radar, line, and area charts. */
 export function chartMarkers(
   type: ChartType,
   pointCount: number,
   setting: ChartMarkers = 'auto',
   surfaceColor = '#ffffff',
-): { size: number, strokeWidth?: number, strokeColors?: string, hover?: { size: number } } {
+): { size: number, strokeWidth?: number, strokeColors?: string, hover?: { size?: number, sizeOffset?: number } } {
+  if (type === 'scatter') {
+    return {
+      size: pointCount > 120 ? 4 : 6,
+      strokeWidth: 1.5,
+      strokeColors: surfaceColor,
+      hover: { sizeOffset: 2 },
+    }
+  }
+  if (type === 'radar') {
+    return {
+      size: setting === 'none' ? 0 : 4,
+      strokeWidth: 1.5,
+      strokeColors: surfaceColor,
+      hover: { size: setting === 'none' ? 0 : 6 },
+    }
+  }
   if (type !== 'line' && type !== 'area')
     return { size: 0 }
   const show = setting === 'all' || (setting === 'auto' && pointCount <= AUTO_MARKER_MAX_POINTS)
@@ -1233,25 +1249,78 @@ export interface CategoryAxisLayout {
   rotateAlways: boolean
   hideOverlappingLabels: boolean
   trim: boolean
+  minHeight?: number
   maxHeight: number
+  /** Extra left grid padding (px) so the leftmost slanted label is never clipped. */
+  leftPadding: number
+  /** Maximum characters to display on a rotated axis label before graceful ellipsis. */
+  maxLabelChars?: number
+}
+
+const ROTATED_MAX_LABEL_CHARS = 28
+
+/**
+ * Gracefully caps a category X-axis label without chopping bucket ranges mid-token.
+ * Full category text remains intact in tooltips and `<title>` attributes.
+ */
+export function formatCategoryAxisLabel(label: unknown, maxChars = ROTATED_MAX_LABEL_CHARS): string {
+  const text = String(label ?? '').trim()
+  if (!maxChars || text.length <= maxChars)
+    return text
+  const slice = text.slice(0, maxChars - 1)
+  // Prefer breaking at a clean space/delimiter when it preserves at least 65% of the budget.
+  const lastSpace = slice.lastIndexOf(' ')
+  if (lastSpace >= Math.floor(maxChars * 0.65))
+    return `${slice.slice(0, lastSpace).trimEnd()}…`
+  return `${slice.trimEnd()}…`
 }
 
 /**
  * Computes anti-crowding X-axis label settings for category charts so dense time series
- * or long category names never render overlapping text.
+ * or long bucket/category names never overlap or get prematurely chopped by ApexCharts'
+ * height-based rotated trim bug.
  */
 export function computeCategoryAxisLayout(categories: readonly string[]): CategoryAxisLayout {
   const count = categories.length
   const maxLen = categories.reduce((acc, label) => Math.max(acc, String(label ?? '').trim().length), 0)
   const shouldRotate = (count >= 5 && maxLen > 14) || (count >= 8 && maxLen > 9) || count > 10
   const tickAmount = count > 12 ? Math.min(count, maxLen > 10 ? 8 : 10) : undefined
+
+  if (!shouldRotate) {
+    return {
+      ...(tickAmount !== undefined ? { tickAmount } : {}),
+      rotate: 0,
+      rotateAlways: false,
+      hideOverlappingLabels: true,
+      trim: true,
+      maxHeight: 60,
+      leftPadding: 6,
+    }
+  }
+
+  // ApexCharts applies `trim: true` on rotated labels using vertical `xAxisLabelsHeight - 10`
+  // as a horizontal pixel limit, chopping 20-char buckets down to ~8 chars, and divides
+  // rotated label bbox height by 1.5. Disable ApexCharts' trim on rotated labels, reserve
+  // real geometric height via `minHeight`/`maxHeight`, and pad left for the first label.
+  const angleRad = (35 * Math.PI) / 180
+  const effectiveMaxChars = Math.min(maxLen, ROTATED_MAX_LABEL_CHARS)
+  const firstChars = Math.min(String(categories[0] ?? '').trim().length, ROTATED_MAX_LABEL_CHARS)
+  const approxCharPx = 6.6
+  const neededHeight = Math.ceil(effectiveMaxChars * approxCharPx * Math.sin(angleRad) + 28)
+  const minHeight = Math.min(136, Math.max(68, neededHeight))
+  const leftProjection = firstChars * approxCharPx * Math.cos(angleRad)
+  const leftPadding = Math.max(6, Math.min(72, Math.ceil(leftProjection - 42)))
+
   return {
     ...(tickAmount !== undefined ? { tickAmount } : {}),
-    rotate: shouldRotate ? -35 : 0,
+    rotate: -35,
     rotateAlways: false,
     hideOverlappingLabels: true,
-    trim: true,
-    maxHeight: shouldRotate ? 92 : 60,
+    trim: false,
+    minHeight,
+    maxHeight: 152,
+    leftPadding,
+    maxLabelChars: ROTATED_MAX_LABEL_CHARS,
   }
 }
 

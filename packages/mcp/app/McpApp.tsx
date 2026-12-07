@@ -17,6 +17,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { INTERACTIVE_ROW_LIMIT, ROW_PAGE_SIZE } from '../src/limits'
 import { rowAttachment, sliceAttachment, viewAttachment } from './attachments'
 import { postToStudio } from './companionApi'
+import { sanitizeSvgCloneForExport, unfocusChart } from './exportChartImage'
 import { collectSessionOutputs, resolveActiveOutputIndex } from './runs'
 import { ShareCardModal } from './ShareCardModal'
 import { extractSocialCardSource } from './socialCard'
@@ -1044,6 +1045,8 @@ export function McpApp() {
   const handleOpenInlineShareCard = useCallback(() => {
     try {
       const mode: 'chart' | 'pivot' | 'grid' = viewMode === 'chart' ? 'chart' : viewMode === 'pivot' ? 'pivot' : 'grid'
+      if (mode === 'chart')
+        unfocusChart(mainRef.current)
       const source = extractSocialCardSource(mainRef.current, {
         mode,
         datasetName,
@@ -1158,6 +1161,8 @@ export function McpApp() {
     const capturedSvgs: Record<string, string> = {}
     const activeStepId = activeOutput?.step.id
     if (activeStepId && targetSession === studio?.sessionId) {
+      const visualPane = document.querySelector<HTMLElement>('.tp-ws-pane-visual')
+      unfocusChart(visualPane)
       const svg = document.querySelector<SVGSVGElement>('.tp-ws-pane-visual .vpg-d3-host svg, .tp-ws-pane-visual .apexcharts-svg')
       if (svg) {
         const clone = svg.cloneNode(true) as SVGSVGElement
@@ -1165,6 +1170,7 @@ export function McpApp() {
         const rect = svg.getBoundingClientRect()
         if (!clone.getAttribute('viewBox') && rect.width > 0 && rect.height > 0)
           clone.setAttribute('viewBox', `0 0 ${Math.round(rect.width)} ${Math.round(rect.height)}`)
+        sanitizeSvgCloneForExport(clone)
         capturedSvgs[activeStepId] = new XMLSerializer().serializeToString(clone)
       }
     }

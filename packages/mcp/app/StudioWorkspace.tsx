@@ -9,7 +9,7 @@ import { EXTENDED_THEMES, isExtendedTheme, isUnifiedTheme } from '@smallwebco/ti
 import { DataGrid } from '@smallwebco/tinypivot-react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { extractSqlLineage } from '../src/lineage'
-import { exportChartElementToGif, exportChartElementToPng } from './exportChartImage'
+import { exportChartElementToGif, exportChartElementToPng, unfocusChart } from './exportChartImage'
 import { ShareCardModal } from './ShareCardModal'
 import { extractSocialCardSource } from './socialCard'
 import { SqlPane } from './SqlPane'
@@ -373,6 +373,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     setExportMenuOpen(false)
     try {
       const container = mode === 'grid' ? dataPaneRef.current : visualPaneRef.current
+      if (mode === 'chart')
+        unfocusChart(container)
       const source = extractSocialCardSource(container, {
         mode,
         datasetName,
@@ -720,6 +722,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                     onChartThemeChange={onChartThemeChange}
                     onCellClick={onCellClick}
                     onDrillThrough={onDrillThrough}
+                    onExport={({ filename }) => notify(`Exported ${filename}`)}
                   />
                 )
               : loading
@@ -834,6 +837,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                     initialHeight={220}
                     exportFilename={`${datasetId || 'tinypivot'}.csv`}
                     onCellClick={onCellClick}
+                    onExport={({ filename }) => notify(`Exported ${filename}`)}
                   />
                 )
               : (

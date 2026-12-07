@@ -485,6 +485,7 @@ export function drawCandlestick(ctx: DrawContext): void {
 
   // Hover crosshair + OHLCV tooltip hit strips
   const crosshair = root.append('line')
+    .attr('class', 'vpg-d3-crosshair')
     .attr('y1', 0)
     .attr('y2', innerH)
     .attr('stroke', ctx.theme.muted)

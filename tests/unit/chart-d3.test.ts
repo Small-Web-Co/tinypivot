@@ -15,6 +15,7 @@ import {
   detectGeography,
   detectPercentScale,
   EXTENDED_THEMES,
+  formatCategoryAxisLabel,
   formatChartValue,
   formatCompactChartValue,
   formatFieldLabel,
@@ -591,12 +592,13 @@ describe('house style', () => {
     ])
   })
 
-  it('computes anti-overlap X-axis label layout for dense series and long category names', () => {
+  it('computes anti-overlap X-axis label layout without chopping slanted bucket labels', () => {
     const short = computeCategoryAxisLayout(['Q1', 'Q2', 'Q3', 'Q4'])
     expect(short.hideOverlappingLabels).toBe(true)
     expect(short.trim).toBe(true)
     expect(short.rotate).toBe(0)
     expect(short.tickAmount).toBeUndefined()
+    expect(short.leftPadding).toBe(6)
 
     const longNames = computeCategoryAxisLayout([
       'Enterprise Annual Subscription',
@@ -607,13 +609,22 @@ describe('house style', () => {
     ])
     expect(longNames.rotate).toBe(-35)
     expect(longNames.hideOverlappingLabels).toBe(true)
-    expect(longNames.trim).toBe(true)
+    // Rotated labels disable ApexCharts' broken height-based `trim` and reserve geometric space.
+    expect(longNames.trim).toBe(false)
+    expect(longNames.minHeight).toBeGreaterThanOrEqual(90)
+    expect(longNames.maxHeight).toBeGreaterThanOrEqual(140)
+    expect(longNames.leftPadding).toBeGreaterThan(6)
+    expect(longNames.maxLabelChars).toBe(28)
 
     const denseDates = Array.from({ length: 36 }, (_, i) => `2024-${String((i % 12) + 1).padStart(2, '0')}`)
     const dense = computeCategoryAxisLayout(denseDates)
     expect(dense.tickAmount).toBeLessThanOrEqual(10)
     expect(dense.rotate).toBe(-35)
+    expect(dense.trim).toBe(false)
     expect(dense.hideOverlappingLabels).toBe(true)
+
+    expect(formatCategoryAxisLabel('$100K – $250K (Commercial)')).toBe('$100K – $250K (Commercial)')
+    expect(formatCategoryAxisLabel('Extremely Long Bucket Name That Exceeds Twenty Eight Chars', 28)).toBe('Extremely Long Bucket Name…')
   })
 
   it('gives every theme muted context colours between surface and ink', () => {

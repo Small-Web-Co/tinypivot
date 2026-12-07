@@ -77,6 +77,7 @@ export {
   detectPercentScale,
   expandDistinctPalette,
   extractSeriesYValues,
+  formatCategoryAxisLabel,
   formatChartValue,
   formatCompactChartValue,
   formatFieldLabel,

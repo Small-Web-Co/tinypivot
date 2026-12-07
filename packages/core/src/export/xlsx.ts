@@ -859,5 +859,5 @@ function downloadBuffer(buffer: ArrayBuffer | SharedArrayBuffer | Buffer, filena
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 5000)
 }

@@ -384,13 +384,16 @@ describe('missing values in category charts', () => {
 })
 
 describe('chartMarkers', () => {
-  it('draws points only on short line and area series by default', async () => {
+  it('draws points on scatter, radar, and short line/area series by default', async () => {
     const { chartMarkers, AUTO_MARKER_MAX_POINTS } = await import('../../packages/core/src/chart')
     expect(chartMarkers('line', AUTO_MARKER_MAX_POINTS).size).toBe(3)
     expect(chartMarkers('line', 22).size).toBe(0)
     expect(chartMarkers('line', 22).hover?.size).toBe(5)
     expect(chartMarkers('area', 22, 'all').size).toBe(3)
     expect(chartMarkers('line', 4, 'none')).toMatchObject({ size: 0, hover: { size: 0 } })
+    expect(chartMarkers('scatter', 25)).toMatchObject({ size: 6, hover: { sizeOffset: 2 } })
+    expect(chartMarkers('scatter', 250)).toMatchObject({ size: 4, hover: { sizeOffset: 2 } })
+    expect(chartMarkers('radar', 6)).toMatchObject({ size: 4 })
     expect(chartMarkers('bar', 4, 'all')).toEqual({ size: 0 })
   })
 })
