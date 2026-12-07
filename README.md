@@ -9,6 +9,7 @@
 [![Live on Product Hunt](https://img.shields.io/badge/Product%20Hunt-TinyPivot%20Studio%20is%20live%20today-da552f?logo=producthunt&logoColor=white)](https://www.producthunt.com/products/tinypivot-studio?launch=tinypivot-studio)
 [![Star on GitHub](https://img.shields.io/github/stars/Small-Web-Co/tinypivot?style=social)](https://github.com/Small-Web-Co/tinypivot)
 [![MCP Package](https://img.shields.io/badge/npm-@smallwebco%2Ftinypivot--mcp-10b981)](https://www.npmjs.com/package/@smallwebco/tinypivot-mcp)
+[![Glama MCP Server](https://glama.ai/mcp/servers/Small-Web-Co/tinypivot/badges/score.svg)](https://glama.ai/mcp/servers/Small-Web-Co/tinypivot)
 [![React Package](https://img.shields.io/badge/npm-React-61dafb)](https://www.npmjs.com/package/@smallwebco/tinypivot-react)
 [![Vue Package](https://img.shields.io/badge/npm-Vue%203-42b883)](https://www.npmjs.com/package/@smallwebco/tinypivot-vue)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue)](https://www.typescriptlang.org/)
