@@ -539,6 +539,48 @@ const guides: Record<string, Guide> = {
       },
     ],
   },
+  'react-pivot-table-charts': {
+    title: 'React Pivot Table with Charts',
+    eyebrow: 'React Feature Guide',
+    description: 'Add charts to a React pivot table with TinyPivot Pro. A drag-and-drop chart builder sits on top of your pivot, with a free pivot table and data grid to start.',
+    intro: 'Charts are a common next step once users can pivot data in a React app. TinyPivot gives you a free pivot table first, then adds a chart builder in Pro so the same component covers both the table and the visualization.',
+    sections: [
+      {
+        title: 'Start with the free pivot table',
+        paragraphs: [
+          'Install @smallwebco/tinypivot-react, import the DataGrid component and its stylesheet, and pass an array of flat objects. The free tier includes sorting, filtering, search, pagination, column resize, calculated fields, CSV export, 22 themes, and a pivot table with Sum aggregation and totals. A small watermark is shown in the free tier.',
+          'This is enough to validate that pivoting fits your users before you decide whether charts are worth adding.',
+        ],
+      },
+      {
+        title: 'The chart builder is a Pro feature',
+        paragraphs: [
+          'The drag-and-drop chart builder is part of TinyPivot Pro, not the free tier. It lets users turn data in the grid into charts without you wiring up a separate charting library or writing chart configuration by hand.',
+          'Being upfront about this matters: if you only need a pivot table and CSV export, the free tier covers it. Charts are the point at which Pro becomes relevant.',
+        ],
+      },
+      {
+        title: 'What else Pro adds for analytics',
+        paragraphs: [
+          'Pro also unlocks the full aggregation set (Count, Count Distinct, Average, Min, Max, Median, Standard Deviation), pivot drill-through to underlying rows, styled XLSX export, session persistence, and watermark removal. Charts built on richer aggregations are usually more useful than Sum alone.',
+          'An optional AI Data Analyst is included too. It is bring-your-own-key: you configure OpenAI, Anthropic, or OpenRouter and queries run through your own API key.',
+        ],
+        bullets: [
+          'All aggregations, not just Sum',
+          'Drill-through from a pivot cell to its source rows',
+          'Styled XLSX export alongside CSV',
+          'Session persistence for column widths and pivot configuration',
+        ],
+      },
+      {
+        title: 'Bundle size and licensing',
+        paragraphs: [
+          'The React package is approximately 40 KB gzipped, with no mandatory runtime dependencies beyond React itself.',
+          'Pro is a one-time perpetual purchase rather than a subscription: Single ($49), Unlimited ($149), or Team ($399). One license covers both @smallwebco/tinypivot-react and @smallwebco/tinypivot-vue.',
+        ],
+      },
+    ],
+  },
   'bigquery-mcp-server': {
     title: 'BigQuery MCP Server for Claude Code & Cursor',
     eyebrow: 'MCP Warehouse Guide',
