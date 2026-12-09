@@ -545,4 +545,69 @@ describe('proof-of-work lineage & aggregation tracing', () => {
     expect(pyNode?.code).toContain('pd.read_parquet')
     expect(pyNode?.language).toBe('python')
   })
+
+  it('retroactively unwraps legacy { "code": "..." } trace steps and promotes recovered SQL into the SQL Pane workup', () => {
+    const legacyWrappedCode = JSON.stringify({
+      code: `const res = await tools.mcp__snowflake__run_query({ sql: "WITH clean_orders AS (SELECT region, SUM(net_arr) AS net_arr FROM PROD.SALES.ORDERS WHERE fiscal_year = 2026 AND is_test = FALSE GROUP BY 1) SELECT region, net_arr FROM clean_orders ORDER BY net_arr DESC" }); fs.writeFileSync('/tmp/sales_2026.csv', res.csv);`,
+    }, null, 2)
+
+    const legacySavedStep = {
+      id: 'step-legacy-csv',
+      at: '2026-12-09T10:00:00Z',
+      actor: 'agent' as const,
+      tool: 'load_file',
+      datasetId: 'sales_2026',
+      datasetName: '2026 Sales',
+      rows: 12,
+      columns: ['region', 'net_arr'],
+      file: '/tmp/sales_2026.csv',
+      editableSql: `SELECT * FROM read_csv_auto('/tmp/sales_2026.csv')`,
+      formattedSql: `SELECT *\nFROM read_csv_auto('/tmp/sales_2026.csv')`,
+      agentTrace: [
+        {
+          id: 'trace-mcp-0',
+          category: 'export' as const,
+          badge: 'MCP → CSV',
+          tool: 'codemode',
+          title: 'Exported dataset via codemode → sales_2026.csv',
+          outputFile: '/tmp/sales_2026.csv',
+          code: legacyWrappedCode,
+          language: 'json',
+        },
+      ],
+    }
+
+    const workup = composeFullWorkupSql(legacySavedStep, [legacySavedStep], {
+      viewMode: 'chart',
+      chartConfig: {
+        type: 'bar',
+        xAxis: { field: 'region' },
+        yAxis: { field: 'net_arr', aggregation: 'sum' },
+      },
+    })
+
+    // SQL Pane now shows the real upstream CTE workup instead of bare read_csv_auto!
+    expect(workup.isLocalFileOnly).toBe(false)
+    expect(workup.fullSql).toContain('WITH clean_orders AS')
+    expect(workup.fullSql).toContain('FROM PROD.SALES.ORDERS')
+    expect(workup.stepSql).toContain(`read_csv_auto('/tmp/sales_2026.csv')`)
+    expect(workup.stages.some(s => s.badge === 'CTE' && s.label === 'clean_orders')).toBe(true)
+
+    const traceItems = collectDataAndFilterTrace(legacySavedStep, [legacySavedStep])
+    const sqlItem = traceItems.find(i => i.sql?.includes('PROD.SALES.ORDERS'))
+    expect(sqlItem).toBeDefined()
+    expect(sqlItem?.sources).toContain('PROD.SALES.ORDERS')
+    expect(sqlItem?.filters).toEqual(['fiscal_year = 2026', 'is_test = FALSE'])
+    // Attached wrapper code is formatted JS, never `{ "code": "..." }`
+    expect(sqlItem?.code).not.toMatch(/^\s*\{\s*"code"\s*:/)
+    expect(sqlItem?.language).toBe('javascript')
+    expect((sqlItem?.code ?? '').split('\n').length).toBeGreaterThan(2)
+
+    // Repeated normalization (e.g. server snapshot -> browser render) is strictly idempotent
+    const secondPass = composeFullWorkupSql(
+      { ...legacySavedStep, agentTrace: traceItems, sql: workup.fullSql },
+      [{ ...legacySavedStep, agentTrace: traceItems, sql: workup.fullSql }],
+    )
+    expect(secondPass.stages.filter(s => s.badge.includes('SNOWFLAKE')).length).toBe(1)
+  })
 })

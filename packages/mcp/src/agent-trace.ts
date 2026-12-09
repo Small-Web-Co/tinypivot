@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import { extractCodeWorkup, formatCodeForDisplay } from './code-trace.js'
 import { extractSqlLineage } from './lineage.js'
 
 /**
@@ -404,6 +405,99 @@ function buildSqlTraceItem(params: {
   }
 }
 
+function analyzeWrappedCodeMcpCall(
+  input: Record<string, unknown>,
+  rawToolName: string,
+  toolShort: string,
+  outputFile: string | undefined,
+  output: string | undefined,
+  index: number,
+): AgentTraceItem[] | null {
+  const hasCodeKey = ['code', 'script', 'source_code', 'python', 'python_code', 'js', 'javascript', 'typescript', 'ts', 'command', 'cmd']
+    .some(k => typeof input[k] === 'string' && String(input[k]).trim().length > 0)
+  if (!hasCodeKey)
+    return null
+
+  const workup = extractCodeWorkup(input, { toolHint: rawToolName, fallbackOutputFile: outputFile })
+  if (!workup)
+    return null
+
+  if (workup.language === 'python') {
+    return analyzePythonScript(workup.formattedCode, `trace-mcp-py-${index}`, toolShort, outputFile, output)
+  }
+
+  const finalOut = workup.writeFiles.at(-1) ?? outputFile
+  const cleanCode = redactTraceSecrets(workup.formattedCode).slice(0, 8000)
+
+  if (workup.sqlQueries.length > 0) {
+    const items = workup.sqlQueries
+      .map((q, qIdx) => {
+        const isLast = qIdx === workup.sqlQueries.length - 1
+        const item = buildSqlTraceItem({
+          id: `trace-mcp-code-${index}-${qIdx}`,
+          tool: normalizeToolName(q.toolHint || rawToolName),
+          hint: `${q.toolHint} ${rawToolName}`,
+          rawSql: q.sql,
+          fallbackOutputFile: !workup.hasPostSqlTransform && isLast ? (q.outputFile ?? finalOut) : q.outputFile,
+          output: isLast ? output : undefined,
+        })
+        if (item && isLast && !workup.hasPostSqlTransform && workup.hasNonSqlDataLogic && workup.language !== 'sql') {
+          item.code = cleanCode
+          item.language = workup.language
+        }
+        return item
+      })
+      .filter((item): item is AgentTraceItem => Boolean(item))
+
+    if (workup.hasPostSqlTransform) {
+      const langUpper = workup.language === 'typescript' ? 'TS' : 'JS'
+      items.push({
+        id: `trace-mcp-code-${index}-post`,
+        category: finalOut ? 'export' : workup.filters.length > 0 ? 'filter' : 'transform',
+        badge: finalOut ? `${langUpper} → CSV` : workup.filters.length > 0 ? `${langUpper} FILTER` : langUpper,
+        tool: toolShort,
+        title: finalOut
+          ? `Filtered & exported in ${workup.language === 'typescript' ? 'TypeScript' : 'JavaScript'} → ${shortBase(finalOut)}`
+          : `Post-SQL filtering & shaping in ${workup.language === 'typescript' ? 'TypeScript' : 'JavaScript'}`,
+        ...(workup.readFiles.length > 0 ? { sources: workup.readFiles } : {}),
+        ...(workup.filters.length > 0 ? { filters: workup.filters } : {}),
+        ...(finalOut ? { outputFile: finalOut } : {}),
+        code: cleanCode,
+        language: workup.language,
+        ...(extractOutcomeSummary(output) ? { outcome: extractOutcomeSummary(output) } : {}),
+      })
+    }
+    return items
+  }
+
+  const touchesData = workup.readFiles.length > 0
+    || workup.writeFiles.length > 0
+    || workup.filters.length > 0
+    || Boolean(finalOut)
+  if (!touchesData)
+    return []
+
+  const langBadge = workup.language === 'bash' ? 'SHELL' : workup.language === 'typescript' ? 'TS' : 'JS'
+  const srcShort = workup.readFiles.slice(0, 2).map(shortBase).join(', ')
+  const title = finalOut
+    ? (srcShort ? `Filtered ${srcShort} → ${shortBase(finalOut)}` : `Developed ${shortBase(finalOut)} in ${workup.language === 'bash' ? 'shell' : 'JavaScript'}`)
+    : (srcShort ? `Filtered ${srcShort}` : `Data transformation via ${toolShort}`)
+
+  return [{
+    id: `trace-mcp-code-${index}`,
+    category: finalOut ? 'export' : workup.filters.length > 0 ? 'filter' : 'transform',
+    badge: finalOut ? `${langBadge} → CSV` : workup.filters.length > 0 ? `${langBadge} FILTER` : langBadge,
+    tool: toolShort,
+    title,
+    ...(workup.readFiles.length > 0 ? { sources: workup.readFiles } : {}),
+    ...(workup.filters.length > 0 ? { filters: workup.filters } : {}),
+    ...(finalOut ? { outputFile: finalOut } : {}),
+    code: cleanCode,
+    language: workup.language,
+    ...(extractOutcomeSummary(output) ? { outcome: extractOutcomeSummary(output) } : {}),
+  }]
+}
+
 function analyzeMcpToolCall(call: RawAgentToolCall, index: number): AgentTraceItem[] {
   const input = parseInputObject(call.input)
   const rawToolName = call.name ?? call.tool ?? 'tool'
@@ -440,6 +534,11 @@ function analyzeMcpToolCall(call: RawAgentToolCall, index: number): AgentTraceIt
       }))
       .filter((item): item is AgentTraceItem => Boolean(item))
   }
+
+  // Unwrap `{ code: "..." }` / `codemode` / code-interpreter MCP calls (extracting SQL + formatted script)
+  const codeItems = analyzeWrappedCodeMcpCall(input, rawToolName, toolShort, outputFile, call.output, index)
+  if (codeItems !== null)
+    return codeItems
 
   // Non-SQL external data MCP call (e.g. table/catalog fetch or filtered dataset export)
   const tableArg = ['table', 'table_name', 'dataset', 'source', 'view']
@@ -594,7 +693,7 @@ function analyzePythonScript(
   fallbackOutFile: string | undefined,
   output: string | undefined,
 ): AgentTraceItem[] {
-  const cleanScript = redactTraceSecrets(script.trim())
+  const cleanScript = formatCodeForDisplay(redactTraceSecrets(script.trim()), 'python')
   const readFiles: string[] = []
   const writeFiles: string[] = []
 

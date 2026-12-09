@@ -398,4 +398,66 @@ out.to_csv('${csvOut}', index=False)
       await handle.close()
     }
   })
+
+  it('unwraps { code: "..." } codemode & sandbox MCP payloads to extract SQL and format wrapper scripts cleanly', () => {
+    const csvOut = path.join(tmpDir, 'enterprise_mrr.csv')
+    const codemodeJs = `const sql = \`WITH active_subs AS (SELECT region, account_id, mrr FROM PROD_DW.BILLING.SUBSCRIPTIONS WHERE status = 'ACTIVE' AND mrr > 0) SELECT region, COUNT(*) AS accounts, SUM(mrr) AS total_mrr FROM active_subs GROUP BY 1 ORDER BY 3 DESC\`; const res = await tools.mcp__snowflake__execute_query({ sql }); const top = res.rows.filter(r => r.total_mrr >= 10000); fs.writeFileSync('${csvOut}', toCsv(top)); return top.length;`
+
+    const trace = extractAgentTraceFromCalls(
+      [
+        {
+          name: 'codemode',
+          input: { code: codemodeJs },
+          output: `Wrote 4 rows to ${csvOut}`,
+        },
+        {
+          name: 'codemode',
+          input: {
+            code: `await tools.bash({ command: "psql \\"$DATABASE_URL\\" -c \\"SELECT DISTINCT plan_tier FROM billing.plans WHERE is_public = true\\"" })`,
+          },
+          output: '3 rows',
+        },
+        {
+          name: 'mcp__sandbox__run_python',
+          input: {
+            script: `import pandas as pd; df = pd.read_csv('${csvOut}'); df = df[df['accounts'] >= 5]; df.to_csv('${csvOut}.filtered.csv', index=False)`,
+          },
+          output: '3 rows',
+        },
+      ],
+      {
+        targetFile: csvOut,
+        datasetColumns: ['region', 'accounts', 'total_mrr'],
+      },
+    )
+
+    // Primary producing SQL is extracted directly from inside `{ code: "..." }`!
+    expect(trace.producingSql?.sql).toContain('WITH active_subs AS')
+    expect(trace.producingSql?.sql).toContain('FROM PROD_DW.BILLING.SUBSCRIPTIONS')
+    expect(trace.producingSql?.dialect).toBe('Snowflake SQL')
+
+    // Never leaves raw `{ "code": "..." }` JSON wrappers in any trace item
+    for (const item of trace.items) {
+      expect(item.code ?? '').not.toMatch(/^\s*\{\s*"code"\s*:/)
+      expect(item.language).not.toBe('json')
+    }
+
+    const sfItem = trace.items.find(i => i.sql?.includes('PROD_DW.BILLING.SUBSCRIPTIONS'))
+    expect(sfItem?.sources).toContain('PROD_DW.BILLING.SUBSCRIPTIONS')
+    expect(sfItem?.filters).toEqual([`status = 'ACTIVE'`, 'mrr > 0'])
+
+    const jsPostItem = trace.items.find(i => i.badge === 'JS → CSV')
+    expect(jsPostItem?.filters).toEqual(['total_mrr >= 10000'])
+    expect(jsPostItem?.language).toBe('javascript')
+    // Single-line codemode JS was formatted onto multiple clean lines
+    expect((jsPostItem?.code ?? '').split('\n').length).toBeGreaterThan(3)
+
+    const psqlItem = trace.items.find(i => i.sql?.includes('billing.plans'))
+    expect(psqlItem?.dialect).toBe('PostgreSQL SQL')
+    expect(psqlItem?.filters).toEqual(['is_public = true'])
+
+    const pyItem = trace.items.find(i => i.language === 'python')
+    expect(pyItem?.filters).toEqual(['accounts >= 5'])
+    expect((pyItem?.code ?? '').split('\n').length).toBeGreaterThanOrEqual(4)
+  })
 })

@@ -8,6 +8,7 @@ import { keymap } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { basicSetup, EditorView } from 'codemirror'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { formatCodeForDisplay } from '../src/code-trace'
 import { buildStepLineage, collectDataAndFilterTrace, composeFullWorkupSql, summarizeTraceOverview } from '../src/lineage'
 import { buildReactSnippet } from './chartTransform'
 import { postToStudio } from './companionApi'
@@ -446,20 +447,113 @@ function dialectKeyFromLabel(label?: string): string | undefined {
 interface DataFilterTracePanelProps {
   items: AgentTraceItem[]
   defaultOpen?: boolean
+  autoCollapseOnInspect?: boolean
   resetKey?: string
   sqlFontSize?: number
   activeTraceId?: string | null
+  activeCodeTraceId?: string | null
   onInspectSql?: (sql: string, dialect?: string, item?: AgentTraceItem) => void
+  onInspectCode?: (code: string, item: AgentTraceItem) => void
   notify: (message: string) => void
+}
+
+function formatEmbeddedSqlLiterals(formattedScript: string, language?: string): string {
+  if (language === 'javascript' || language === 'typescript') {
+    return formattedScript.replace(/`(\s*(?:WITH|SELECT)\b[^`$]{60,})`/gi, (_full, innerSql: string) => {
+      const pretty = formatSql(innerSql.trim())
+      const indented = pretty.split('\n').map(l => `  ${l}`).join('\n')
+      return `\`\n${indented}\n\``
+    })
+  }
+  if (language === 'python') {
+    return formattedScript.replace(/("""|''')(\s*(?:WITH|SELECT)\b[\s\S]{60,}?)\1/gi, (_full, quote: string, innerSql: string) => {
+      const pretty = formatSql(innerSql.trim())
+      const indented = pretty.split('\n').map(l => `  ${l}`).join('\n')
+      return `${quote}\n${indented}\n${quote}`
+    })
+  }
+  return formattedScript
+}
+
+function formatTraceCode(code: string, language?: string): string {
+  if (language === 'sql')
+    return formatSql(code)
+  const base = formatCodeForDisplay(code, language)
+  return formatEmbeddedSqlLiterals(base, language)
+}
+
+function SpaciousStageCodeViewer({
+  badge,
+  label,
+  code,
+  language,
+  fontSize,
+  onClose,
+  notify,
+}: {
+  badge: string
+  label: string
+  code: string
+  language?: string
+  fontSize: number
+  onClose: () => void
+  notify: (message: string) => void
+}) {
+  const formattedCode = useMemo(() => formatTraceCode(code, language), [code, language])
+  const lines = useMemo(() => formattedCode.split('\n'), [formattedCode])
+
+  return (
+    <div className="tp-sql-code-viewer" role="region" aria-label={`Formatted code for ${label}`}>
+      <div className="tp-sql-code-viewer-bar">
+        <div className="tp-sql-code-viewer-meta">
+          <span className="tp-trace-badge is-transform">{badge}</span>
+          <span className="tp-sql-code-viewer-title" title={label}>{label}</span>
+          {language && <span className="tp-sql-code-lang-pill">{language.toUpperCase()}</span>}
+        </div>
+        <div className="tp-trace-actions">
+          <button
+            type="button"
+            className="tp-mcp-btn"
+            onClick={() => {
+              void navigator.clipboard.writeText(formattedCode)
+                .then(() => notify('Copied formatted code'))
+                .catch(() => notify('Could not copy to clipboard'))
+            }}
+          >
+            Copy code
+          </button>
+          <button
+            type="button"
+            className="tp-mcp-btn tp-mcp-btn-primary"
+            onClick={onClose}
+            title="Return to formatted SQL in the editor"
+          >
+            ← Back to SQL
+          </button>
+        </div>
+      </div>
+      <div className="tp-sql-code-viewer-body" style={{ fontSize: `${fontSize}px` }}>
+        {lines.map((line, idx) => (
+          <div key={idx} className="tp-sql-code-row">
+            <span className="tp-sql-code-ln" aria-hidden="true">{idx + 1}</span>
+            <code className="tp-sql-code-line">{line || ' '}</code>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 export function DataFilterTracePanel({
   items,
   defaultOpen = true,
+  autoCollapseOnInspect = false,
   resetKey,
   sqlFontSize = SQL_FONT_DEFAULT,
   activeTraceId,
+  activeCodeTraceId,
   onInspectSql,
+  onInspectCode,
   notify,
 }: DataFilterTracePanelProps) {
   const [open, setOpen] = useState(defaultOpen)
@@ -516,11 +610,14 @@ export function DataFilterTracePanel({
       {open && (
         <ol className="tp-trace-list">
           {items.map((item, idx) => {
-            const isActive = activeTraceId === item.id
-            const isCodeOpen = openCodeId === item.id
+            const isSqlActive = activeTraceId === item.id && activeCodeTraceId !== item.id
+            const isCodeActive = onInspectCode ? activeCodeTraceId === item.id : openCodeId === item.id
+            const isRowActive = isSqlActive || isCodeActive
+            const isInlineCodeOpen = !onInspectCode && openCodeId === item.id
+            const formattedItemCode = item.code ? formatTraceCode(item.code, item.language) : undefined
             const outFile = item.outputFile ? shortSourceLabel(item.outputFile) : undefined
             return (
-              <li key={item.id} className={`tp-trace-row is-${item.category} ${isActive ? 'is-active' : ''}`}>
+              <li key={item.id} className={`tp-trace-row is-${item.category} ${isRowActive ? 'is-active' : ''}`}>
                 <div className="tp-trace-row-main">
                   <span className="tp-trace-num">{`${idx + 1}.`}</span>
                   <span className={`tp-trace-badge is-${item.category}`}>{item.badge}</span>
@@ -535,21 +632,34 @@ export function DataFilterTracePanel({
                     {item.sql && onInspectSql && (
                       <button
                         type="button"
-                        className={`tp-trace-act-btn ${isActive ? 'is-active' : ''}`}
-                        title="Load this step's SQL into the editor"
-                        onClick={() => onInspectSql(item.sql!, dialectKeyFromLabel(item.dialect), item)}
+                        className={`tp-trace-act-btn ${isSqlActive ? 'is-active' : ''}`}
+                        title="Load this step's formatted SQL into the SQL pane"
+                        onClick={() => {
+                          onInspectSql(item.sql!, dialectKeyFromLabel(item.dialect), item)
+                          if (autoCollapseOnInspect && !isSqlActive)
+                            setOpen(false)
+                        }}
                       >
-                        {isActive ? 'Viewing SQL' : 'SQL'}
+                        {isSqlActive ? 'Viewing SQL' : 'SQL'}
                       </button>
                     )}
-                    {item.code && (
+                    {formattedItemCode && (
                       <button
                         type="button"
-                        className={`tp-trace-act-btn ${isCodeOpen ? 'is-active' : ''}`}
-                        title="Inspect upstream script or filter code"
-                        onClick={() => setOpenCodeId(prev => (prev === item.id ? null : item.id))}
+                        className={`tp-trace-act-btn ${isCodeActive ? 'is-active' : ''}`}
+                        title={onInspectCode ? 'Open formatted code in the SQL pane' : 'Inspect formatted upstream code'}
+                        onClick={() => {
+                          if (onInspectCode) {
+                            onInspectCode(formattedItemCode, item)
+                            if (autoCollapseOnInspect && !isCodeActive)
+                              setOpen(false)
+                          }
+                          else {
+                            setOpenCodeId(prev => (prev === item.id ? null : item.id))
+                          }
+                        }}
                       >
-                        {isCodeOpen ? 'Hide code' : 'Code'}
+                        {isCodeActive ? (onInspectCode ? 'Viewing code' : 'Hide code') : 'Code'}
                       </button>
                     )}
                   </span>
@@ -572,20 +682,20 @@ export function DataFilterTracePanel({
                   </div>
                 )}
 
-                {isCodeOpen && item.code && (
+                {isInlineCodeOpen && formattedItemCode && (
                   <div className="tp-trace-code-box">
                     <div className="tp-trace-code-bar">
                       <span>{item.language ? item.language.toUpperCase() : item.badge}</span>
                       <button
                         type="button"
                         className="tp-run-link"
-                        onClick={() => void copySnippet(item.code!, item.title)}
+                        onClick={() => void copySnippet(formattedItemCode, item.title)}
                       >
                         Copy
                       </button>
                     </div>
                     <pre className="tp-transform-code" style={{ fontSize: `${Math.max(11, sqlFontSize - 1)}px` }}>
-                      <code>{item.code}</code>
+                      <code>{formattedItemCode}</code>
                     </pre>
                   </div>
                 )}
@@ -615,6 +725,7 @@ export function LineageProofPanel({
   sqlFontSize = SQL_FONT_DEFAULT,
   onJumpToStep,
   onOpenSql,
+  onOpenCode,
   notify,
 }: {
   step?: LineageStep
@@ -629,6 +740,7 @@ export function LineageProofPanel({
   sqlFontSize?: number
   onJumpToStep?: (stepId: string) => void
   onOpenSql?: (sql?: string, dialect?: string) => void
+  onOpenCode?: (code: string, item: AgentTraceItem) => void
   notify: (message: string) => void
 }) {
   const [tsOpen, setTsOpen] = useState(false)
@@ -690,6 +802,7 @@ export function LineageProofPanel({
         resetKey={step?.id}
         sqlFontSize={sqlFontSize}
         onInspectSql={onOpenSql ? (stepSql, dialect) => onOpenSql(stepSql, dialect) : undefined}
+        onInspectCode={onOpenCode}
         notify={notify}
       />
 
@@ -1073,7 +1186,7 @@ export function SqlPane({
         id: stage.id,
         label: stage.label,
         badge: stage.badge,
-        code: stage.code,
+        code: formatTraceCode(stage.code, stage.language),
         language: stage.language,
         stepId: stage.stepId,
       })
@@ -1091,7 +1204,7 @@ export function SqlPane({
   }, [applySqlToEditor, inspectedStage?.id, resetToFullWorkup])
 
   const inspectTraceItemSql = useCallback((stepSql: string, dialect?: string, item?: AgentTraceItem) => {
-    if (item && inspectedStage?.traceId === item.id) {
+    if (item && inspectedStage?.traceId === item.id && !inspectedStage.code) {
       resetToFullWorkup()
       return
     }
@@ -1105,7 +1218,25 @@ export function SqlPane({
       })
     }
     applySqlToEditor(stepSql, dialect, true)
-  }, [applySqlToEditor, inspectedStage?.traceId, resetToFullWorkup])
+  }, [applySqlToEditor, inspectedStage?.code, inspectedStage?.traceId, resetToFullWorkup])
+
+  const inspectTraceItemCode = useCallback((code: string, item: AgentTraceItem) => {
+    setCodeTab('sql')
+    if (collapsed)
+      onExpand()
+    if (inspectedStage?.traceId === item.id && Boolean(inspectedStage.code)) {
+      resetToFullWorkup()
+      return
+    }
+    setInspectedStage({
+      id: `trace-code:${item.id}`,
+      label: item.title,
+      badge: item.badge,
+      code: formatTraceCode(code, item.language),
+      language: item.language,
+      traceId: item.id,
+    })
+  }, [collapsed, inspectedStage?.code, inspectedStage?.traceId, onExpand, resetToFullWorkup])
 
   const inspectGraphNode = useCallback((node: LineageGraphNode | null) => {
     if (!node) {
@@ -1117,7 +1248,7 @@ export function SqlPane({
         id: `graph:${node.id}`,
         label: node.title,
         badge: node.badge,
-        code: node.code,
+        code: formatTraceCode(node.code, node.language),
         language: node.language,
         stepId: node.stepId,
         graphNodeId: node.id,
@@ -1771,42 +1902,28 @@ export function SqlPane({
               <DataFilterTracePanel
                 items={dataFilterTrace}
                 defaultOpen={false}
+                autoCollapseOnInspect={true}
                 resetKey={activeStep?.id ?? syncKey}
                 sqlFontSize={sqlFontSize}
                 activeTraceId={inspectedStage?.traceId ?? null}
+                activeCodeTraceId={inspectedStage?.code ? (inspectedStage.traceId ?? null) : null}
                 onInspectSql={inspectTraceItemSql}
+                onInspectCode={inspectTraceItemCode}
                 notify={notify}
               />
             )}
             {inspectedStage?.code && (
-              <div className="tp-trace-stage-code" role="region" aria-label={`Code for ${inspectedStage.label}`}>
-                <div className="tp-trace-code-bar">
-                  <span>
-                    <strong>{inspectedStage.badge}</strong>
-                    {` · ${inspectedStage.label}`}
-                    {inspectedStage.language ? ` (${inspectedStage.language})` : ''}
-                  </span>
-                  <span className="tp-trace-actions">
-                    <button
-                      type="button"
-                      className="tp-run-link"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(inspectedStage.code!)
-                          .then(() => notify('Copied stage code'))
-                          .catch(() => notify('Could not copy to clipboard'))
-                      }}
-                    >
-                      Copy code
-                    </button>
-                    <button type="button" className="tp-run-link" onClick={resetToFullWorkup}>Close</button>
-                  </span>
-                </div>
-                <pre className="tp-transform-code" style={{ fontSize: `${Math.max(11, sqlFontSize - 1)}px` }}>
-                  <code>{inspectedStage.code}</code>
-                </pre>
-              </div>
+              <SpaciousStageCodeViewer
+                badge={inspectedStage.badge}
+                label={inspectedStage.label}
+                code={inspectedStage.code}
+                language={inspectedStage.language}
+                fontSize={sqlFontSize}
+                onClose={resetToFullWorkup}
+                notify={notify}
+              />
             )}
-            {hasUpstreamFileWorkup && (
+            {!inspectedStage?.code && hasUpstreamFileWorkup && (
               <div className="tp-sql-provenance-note" role="note">
                 <div className="tp-sql-file-note-copy">
                   <span className="tp-sql-prov-badge">
@@ -1855,7 +1972,7 @@ export function SqlPane({
                 </div>
               </div>
             )}
-            {isLocalFileMode && (
+            {!inspectedStage?.code && isLocalFileMode && (
               <div className="tp-sql-file-note" role="note">
                 <div className="tp-sql-file-note-copy">
                   <span className="tp-sql-local-badge">
@@ -1911,8 +2028,10 @@ export function SqlPane({
                 </div>
               </div>
             )}
-            <div className="tp-ws-sql-editor" ref={sqlHostRef} />
-            <TransformAccordions items={postSqlTransforms} sqlFontSize={sqlFontSize} notify={notify} />
+            <div className="tp-ws-sql-editor" ref={sqlHostRef} style={inspectedStage?.code ? { display: 'none' } : undefined} />
+            {!inspectedStage?.code && (
+              <TransformAccordions items={postSqlTransforms} sqlFontSize={sqlFontSize} notify={notify} />
+            )}
             {error && <div className="tp-studio-error" role="alert">{error}</div>}
           </div>
         </div>
@@ -1932,6 +2051,7 @@ export function SqlPane({
           sqlFontSize={sqlFontSize}
           onJumpToStep={onOpenStepById}
           onOpenSql={openLineageSql}
+          onOpenCode={inspectTraceItemCode}
           notify={notify}
         />
       )}

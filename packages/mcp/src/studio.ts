@@ -13,7 +13,7 @@ import { extractAgentTraceFromCalls } from './agent-trace.js'
 import { checkClaims } from './claims.js'
 import { DuckDbRunner, quoteIdentifier, quoteLiteral, withinBudget } from './duckdb.js'
 import { HistoryStore, SESSIONS_DIR, UPLOADS_DIR } from './history.js'
-import { extractSqlLineage } from './lineage.js'
+import { extractSqlLineage, normalizeStepProvenance } from './lineage.js'
 import { DataMemoryStore } from './memory.js'
 import { groupRuns } from './runs.js'
 import { sqlfluffDialectForSql, sqlfluffFormatter } from './sql-format.js'
@@ -513,7 +513,8 @@ export class Studio {
       : [this.history.summarizeSession(this.sessionId, this.steps, pinned), ...savedSessions]
 
     const originByDataset = new Map<string, { sql: string, tool?: string, transforms?: TraceStep['transforms'], agentTrace?: TraceStep['agentTrace'] }>()
-    const steps = this.steps.map((step) => {
+    const steps = this.steps.map((rawStep) => {
+      const step = normalizeStepProvenance(rawStep) ?? rawStep
       const ownSql = step.sql ?? (step.file ? fileStepSql(step.file, step.where) : undefined)
       if ((ownSql || step.transforms?.length || step.agentTrace?.length) && step.datasetId) {
         const prev = originByDataset.get(step.datasetId)

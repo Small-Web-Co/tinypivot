@@ -1,6 +1,7 @@
 import type { ChartConfig, DataGridViewMode, PivotConfig } from '@smallwebco/tinypivot-core'
 import type { RowFilter } from './store.js'
-import type { AgentTraceItem, TraceStep } from './studio-protocol.js'
+import type { AgentTraceCategory, AgentTraceItem, TraceStep } from './studio-protocol.js'
+import { extractCodeWorkup, formatCodeForDisplay } from './code-trace.js'
 
 /**
  * Pure, browser-safe proof-of-work lineage analyzer shared by Studio IDE, Notebook view,
@@ -144,22 +145,22 @@ function stepSqlText(step?: LineageStep): string {
 /**
  * When viewing a `configure_chart` or `configure_pivot` step that carries no SQL of its own,
  * resolve the latest earlier step for the same dataset that produced it (query, warehouse pull,
- * or file load with provenance SQL).
+ * or file load with provenance SQL), normalizing any `{ code: "..." }` trace payloads.
  */
 function resolveOriginStep(step: LineageStep | undefined, allSteps: LineageStep[]): LineageStep | undefined {
   if (!step)
     return undefined
-  if (step.sql?.trim() || step.file || step.source)
-    return step
+  if (step.sql?.trim() || step.file || step.source || step.agentTrace?.length || step.tool === 'load_data')
+    return normalizeStepProvenance(step)
   if (!step.datasetId)
-    return step
+    return normalizeStepProvenance(step)
   const stepIdx = allSteps.findIndex(s => s.id === step.id)
   const earlier = stepIdx >= 0 ? allSteps.slice(0, stepIdx) : allSteps
   const origin = [...earlier].reverse().find(s =>
     s.datasetId === step.datasetId
-    && (Boolean(s.sql?.trim()) || Boolean(s.file) || Boolean(s.source)),
+    && (Boolean(s.sql?.trim()) || Boolean(s.file) || Boolean(s.source) || Boolean(s.agentTrace?.length) || s.tool === 'load_data'),
   )
-  return origin ?? step
+  return normalizeStepProvenance(origin ?? step)
 }
 
 const SQL_KEYWORDS = new Set([
@@ -1794,7 +1795,249 @@ function compactPredicate(raw: string): string {
 }
 
 function normalizeSqlSignature(sql?: string): string {
-  return (sql ?? '').replace(/\s+/g, ' ').replace(/;+\s*$/, '').trim().toLowerCase()
+  return (sql ?? '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([(),])\s*/g, '$1')
+    .replace(/;+\s*$/, '')
+    .trim()
+    .toLowerCase()
+}
+
+function unwrapCopyQueryInLineage(rawSql: string): { sql: string, outputFile?: string } {
+  const m = /^\s*\\?copy\s*\(\s*([\s\S]+?)\s*\)\s*TO\s+(?:'([^']+)'|"([^"]+)"|(\S+))/i.exec(rawSql.trim())
+  if (!m)
+    return { sql: rawSql.trim() }
+  return {
+    sql: m[1].trim().replace(/;+\s*$/, ''),
+    outputFile: (m[2] ?? m[3] ?? m[4])?.trim(),
+  }
+}
+
+function inferDialectBadgeInLineage(hint: string, sql: string): { badge: string, dialect: string } {
+  const lower = hint.toLowerCase()
+  if (lower.includes('snowflake') || /\b(?:snowsql|snow\s+sql)\b/i.test(hint) || /\b(?:IFF|TO_TIMESTAMP_NTZ|TRY_TO_NUMBER)\s*\(/i.test(sql))
+    return { badge: 'SNOWFLAKE', dialect: 'Snowflake SQL' }
+  if (lower.includes('bigquery') || /\bbq\s+query\b/i.test(hint) || /`[\w-]+\.[\w-]+\.[\w-]+`/.test(sql))
+    return { badge: 'BIGQUERY', dialect: 'BigQuery SQL' }
+  if (lower.includes('postgres') || /\bpsql\b/i.test(hint) || /::(?:int|integer|bigint|numeric|text|varchar|date|timestamp)\b/i.test(sql))
+    return { badge: 'POSTGRES', dialect: 'PostgreSQL SQL' }
+  if (lower.includes('databricks'))
+    return { badge: 'DATABRICKS', dialect: 'Databricks SQL' }
+  if (lower.includes('clickhouse'))
+    return { badge: 'CLICKHOUSE', dialect: 'ClickHouse SQL' }
+  if (lower.includes('mysql'))
+    return { badge: 'MYSQL', dialect: 'MySQL SQL' }
+  if (lower.includes('duckdb') || /\bread_(?:csv|parquet|json)(?:_auto)?\s*\(/i.test(sql))
+    return { badge: 'DUCKDB', dialect: 'DuckDB SQL' }
+  if (/\b(?:FROM|JOIN)\s+[A-Z_][\w$]*\.[A-Z_][\w$]*\.[A-Z_][\w$]*/i.test(sql))
+    return { badge: 'WAREHOUSE SQL', dialect: 'Warehouse SQL' }
+  return { badge: 'SQL', dialect: 'SQL' }
+}
+
+function summarizeNormalizedSqlTitle(sql: string, sources: string[], outputFile?: string, isInspect?: boolean): string {
+  const srcText = sources.slice(0, 2).map(shortTraceSourceLabel).join(' × ')
+  if (isInspect)
+    return srcText ? `Inspected schema for ${srcText}` : 'Inspected database schema'
+  if (outputFile)
+    return srcText ? `Exported ${srcText} → ${shortTraceSourceLabel(outputFile)}` : `Exported query result → ${shortTraceSourceLabel(outputFile)}`
+  if (/^\s*SELECT\s+DISTINCT\b/i.test(sql))
+    return srcText ? `Checked distinct values in ${srcText}` : 'Checked distinct column values'
+  const info = extractSqlLineage(sql)
+  if (info.groupBy.length > 0)
+    return srcText ? `Aggregated ${srcText} by ${info.groupBy.slice(0, 3).join(', ')}` : `Aggregated by ${info.groupBy.slice(0, 3).join(', ')}`
+  return srcText ? `Queried ${srcText}` : cleanClause(sql, 76)
+}
+
+/**
+ * Normalizes agent trace items in both browser and server contexts:
+ * - Unwraps legacy `{ "code": "..." }` JSON payloads
+ * - Extracts embedded SQL queries from `codemode` JS/TS, Python, or Shell wrappers into `item.sql`
+ * - Formats `item.code` cleanly so raw escaped JSON never appears in Studio.
+ */
+export function normalizeAgentTraceItems(items: AgentTraceItem[] | undefined): AgentTraceItem[] {
+  if (!items?.length)
+    return []
+
+  const existingSqlSigs = new Set(
+    items
+      .map(i => (i.sql ? normalizeSqlSignature(i.sql) : ''))
+      .filter(Boolean),
+  )
+
+  const normalized: AgentTraceItem[] = []
+  for (const item of items) {
+    if (!item.code) {
+      normalized.push(item)
+      continue
+    }
+    if (item.sql) {
+      const cleanFormatted = formatCodeForDisplay(item.code, item.language === 'json' ? undefined : item.language)
+      normalized.push(cleanFormatted === item.code ? item : { ...item, code: cleanFormatted })
+      continue
+    }
+
+    const workup = extractCodeWorkup(item.code, {
+      toolHint: item.tool,
+      languageHint: item.language === 'json' ? undefined : item.language,
+      fallbackOutputFile: item.outputFile,
+    })
+    if (!workup) {
+      normalized.push(item)
+      continue
+    }
+
+    const unemittedQueries = workup.sqlQueries.filter((q) => {
+      const { sql: cleanSql } = unwrapCopyQueryInLineage(q.sql)
+      return !existingSqlSigs.has(normalizeSqlSignature(cleanSql))
+    })
+
+    const finalOut = workup.writeFiles.at(-1) ?? item.outputFile
+    if (unemittedQueries.length > 0) {
+      unemittedQueries.forEach((q, qIdx) => {
+        const isLast = qIdx === unemittedQueries.length - 1
+        const { sql: cleanSql, outputFile: copyOut } = unwrapCopyQueryInLineage(q.sql)
+        existingSqlSigs.add(normalizeSqlSignature(cleanSql))
+        const outFile = copyOut ?? (!workup.hasPostSqlTransform && isLast ? (q.outputFile ?? finalOut) : q.outputFile)
+        const isInspect = /^(?:\\d\w*|DESCRIBE\b|DESC\b|SHOW\b|PRAGMA\b)/i.test(cleanSql)
+        const lineage = extractSqlLineage(cleanSql)
+        const filters = summarizeSqlWherePredicates(cleanSql)
+        const { badge: baseBadge, dialect } = inferDialectBadgeInLineage(`${q.toolHint} ${item.tool}`, cleanSql)
+        const category: AgentTraceCategory = isInspect
+          ? 'inspect'
+          : outFile
+            ? 'export'
+            : filters.length > 0 && !lineage.groupBy.length
+              ? 'filter'
+              : 'query'
+        const attachCode = isLast && !workup.hasPostSqlTransform && workup.hasNonSqlDataLogic && workup.language !== 'sql'
+        normalized.push({
+          id: `${item.id}-sql-${qIdx}`,
+          category,
+          badge: outFile ? `${baseBadge} → CSV` : isInspect ? `${baseBadge} SCHEMA` : baseBadge,
+          tool: q.toolHint || item.tool,
+          title: summarizeNormalizedSqlTitle(cleanSql, lineage.sources, outFile, isInspect),
+          ...(lineage.sources.length > 0 ? { sources: lineage.sources } : {}),
+          ...(filters.length > 0 ? { filters } : {}),
+          ...(outFile ? { outputFile: outFile } : {}),
+          sql: cleanSql,
+          dialect,
+          ...(attachCode ? { code: workup.formattedCode, language: workup.language } : {}),
+          ...(isLast && item.outcome ? { outcome: item.outcome } : {}),
+        })
+      })
+
+      if (workup.hasPostSqlTransform) {
+        const langTag = workup.language === 'python' ? 'PYTHON' : workup.language === 'typescript' ? 'TS' : 'JS'
+        const langName = workup.language === 'python' ? 'Python' : workup.language === 'typescript' ? 'TypeScript' : 'JavaScript'
+        normalized.push({
+          id: `${item.id}-post`,
+          category: finalOut ? 'export' : workup.filters.length > 0 ? 'filter' : 'transform',
+          badge: finalOut ? `${langTag} → CSV` : workup.filters.length > 0 ? `${langTag} FILTER` : langTag,
+          tool: item.tool,
+          title: finalOut
+            ? `Filtered & exported in ${langName} → ${shortTraceSourceLabel(finalOut)}`
+            : `Post-SQL filtering & shaping in ${langName}`,
+          ...(workup.readFiles.length > 0 ? { sources: workup.readFiles } : {}),
+          ...(workup.filters.length > 0 ? { filters: workup.filters } : {}),
+          ...(finalOut ? { outputFile: finalOut } : {}),
+          code: workup.formattedCode,
+          language: workup.language,
+          ...(item.outcome ? { outcome: item.outcome } : {}),
+        })
+      }
+      continue
+    }
+
+    if (workup.wasJsonWrapped) {
+      const langTag = workup.language === 'python' ? 'PYTHON' : workup.language === 'bash' ? 'SHELL' : workup.language === 'typescript' ? 'TS' : 'JS'
+      const mergedSources = workup.readFiles.length > 0 ? workup.readFiles : item.sources
+      const mergedFilters = workup.filters.length > 0 ? workup.filters : item.filters
+      normalized.push({
+        ...item,
+        badge: finalOut ? `${langTag} → CSV` : mergedFilters?.length ? `${langTag} FILTER` : langTag,
+        ...(mergedSources?.length ? { sources: mergedSources } : {}),
+        ...(mergedFilters?.length ? { filters: mergedFilters } : {}),
+        ...(finalOut ? { outputFile: finalOut } : {}),
+        code: workup.formattedCode,
+        language: workup.language,
+      })
+      continue
+    }
+
+    normalized.push({
+      ...item,
+      code: workup.formattedCode,
+    })
+  }
+  return normalized
+}
+
+/** Selects the primary analytical SQL query from normalized agent trace items when `step.sql` was empty. */
+export function recoverProducingSqlFromTrace(
+  items: AgentTraceItem[] | undefined,
+  targetFile?: string,
+  columns?: string[],
+): string | undefined {
+  if (!items?.length)
+    return undefined
+  const analyticalRe = /^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*(?:WITH\b[\s\S]+\bSELECT\b|SELECT\b[\s\S]+\bFROM\b)/i
+  const candidates = items.filter(i => Boolean(i.sql && analyticalRe.test(i.sql)))
+  if (candidates.length === 0)
+    return undefined
+
+  const targetBase = targetFile ? shortTraceSourceLabel(targetFile).toLowerCase() : ''
+  const colSet = new Set((columns ?? []).map(c => c.toLowerCase()))
+  let best: { sql: string, score: number } | undefined
+
+  candidates.forEach((item, idx) => {
+    const sql = item.sql!
+    let score = idx * 2
+    const outBase = item.outputFile ? shortTraceSourceLabel(item.outputFile).toLowerCase() : ''
+    if (targetBase && outBase === targetBase)
+      score += 800
+    if (/^\s*WITH\b/i.test(sql))
+      score += 45
+    if (/\bGROUP\s+BY\b/i.test(sql))
+      score += 25
+    if (/\bJOIN\b/i.test(sql))
+      score += 20
+    if (/^\s*SELECT\s+(?:DISTINCT\b|COUNT\s*\(\*\)\s+FROM\b)/i.test(sql) && colSet.size > 1)
+      score -= 40
+    const sqlLower = sql.toLowerCase()
+    for (const col of colSet) {
+      if (col.length >= 2 && sqlLower.includes(col))
+        score += 18
+    }
+    if (!best || score >= best.score)
+      best = { sql, score }
+  })
+
+  return best?.sql
+}
+
+/** Upgrades a step's `agentTrace` and promotes recovered producing SQL onto file/data steps lacking `sql`. */
+export function normalizeStepProvenance<T extends LineageStep>(step: T | undefined): T | undefined {
+  if (!step || !step.agentTrace?.length)
+    return step
+  const normalizedTrace = normalizeAgentTraceItems(step.agentTrace)
+  const hasOwnSql = Boolean(step.sql?.trim())
+  const recoveredSql = !hasOwnSql
+    ? recoverProducingSqlFromTrace(normalizedTrace, step.source?.file ?? step.file, step.columns)
+    : undefined
+
+  if (recoveredSql) {
+    return {
+      ...step,
+      agentTrace: normalizedTrace,
+      sql: recoveredSql,
+      editableSql: recoveredSql,
+      formattedSql: undefined,
+    }
+  }
+  return {
+    ...step,
+    agentTrace: normalizedTrace,
+  }
 }
 
 function stageFromTraceItem(item: AgentTraceItem, stepId?: string): WorkupStage {
@@ -1929,7 +2172,7 @@ export function collectDataAndFilterTrace(
     if (!inCurrentTurn && !upstreamIds.has(s.id) && s.id !== origin?.id)
       return
 
-    for (const traceItem of s.agentTrace ?? [])
+    for (const traceItem of normalizeAgentTraceItems(s.agentTrace))
       push(traceItem)
 
     if (s.id === origin?.id || s.id === step?.id)
@@ -2197,10 +2440,19 @@ export function composeFullWorkupSql(
   const originTool = origin.sqlTool ?? origin.tool
   const warehouseTool = [originTool, ...foundTools].find(t => t && DIALECT_ID_BY_TOOL[t])
   const { ctes: ownCtes, mainSql: ownMain } = splitCtesAndMain(stripSqlComments(rawStepSql))
-  const ownSqlSig = normalizeSqlSignature(rawStepSql)
-  const matchingTraceItem = (origin.agentTrace ?? []).find(t => t.sql && normalizeSqlSignature(t.sql) === ownSqlSig)
-  const priorTraceItems = (origin.agentTrace ?? []).filter(t => !t.sql || normalizeSqlSignature(t.sql) !== ownSqlSig)
-  const priorTraceStages = priorTraceItems.map(item => stageFromTraceItem(item, origin.id))
+  const ownSqlSig = normalizeSqlSignature(origin.sql ?? rawStepSql)
+  const traceList = origin.agentTrace ?? []
+  const matchingIdx = traceList.findIndex(t => Boolean(t.sql && normalizeSqlSignature(t.sql) === ownSqlSig))
+  const matchingTraceItem = matchingIdx >= 0 ? traceList[matchingIdx] : undefined
+  const beforeTraceItems = matchingIdx >= 0
+    ? traceList.slice(0, matchingIdx).filter(t => !t.sql || normalizeSqlSignature(t.sql) !== ownSqlSig)
+    : traceList.filter(t => !t.sql || normalizeSqlSignature(t.sql) !== ownSqlSig)
+  const afterTraceItems = matchingIdx >= 0
+    ? traceList.slice(matchingIdx + 1).filter(t => !t.sql || normalizeSqlSignature(t.sql) !== ownSqlSig)
+    : []
+  const priorTraceItems = [...beforeTraceItems, ...afterTraceItems]
+  const beforeTraceStages = beforeTraceItems.map(item => stageFromTraceItem(item, origin.id))
+  const afterTraceStages = afterTraceItems.map(item => stageFromTraceItem(item, origin.id))
 
   const detectedDialect = detectDialect(rawStepSql, warehouseTool ?? originTool, matchingTraceItem?.dialect)
   const originDialect = dialectLabelForStep(origin) ?? detectedDialect.label ?? 'DuckDB SQL'
@@ -2230,7 +2482,7 @@ export function composeFullWorkupSql(
       : matchingTraceItem?.badge ?? (detectedDialect.id !== 'duckdb' ? detectedDialect.id.toUpperCase() : 'DUCKDB')
 
     const stages: WorkupStage[] = [
-      ...priorTraceStages,
+      ...beforeTraceStages,
       ...ownCtes.map(cte => ({
         id: `stage-cte-${origin.id}-${cte.name}`,
         label: cte.name,
@@ -2248,6 +2500,7 @@ export function composeFullWorkupSql(
         sql: stripTrailingSemicolon(ownMain || rawStepSql),
         stepId: origin.id,
       },
+      ...afterTraceStages,
       ...fileHandoffStage,
       ...(originVisualRollup
         ? [{
@@ -2303,7 +2556,7 @@ export function composeFullWorkupSql(
       fullSql: `${traceHeader}${composedFull}`,
       stepSql: localStepSql,
       stages,
-      isComposed: Boolean(filePath || needsPostExportCte || priorTraceStages.length > 0),
+      isComposed: Boolean(filePath || needsPostExportCte || priorTraceItems.length > 0),
       isLocalFileOnly,
       isInlineDataOnly,
       localFileName,
@@ -2344,7 +2597,7 @@ export function composeFullWorkupSql(
   const dialect = detectDialect(fullSql, warehouseTool ?? originTool, matchingTraceItem?.dialect)
 
   const stages: WorkupStage[] = [
-    ...priorTraceStages,
+    ...beforeTraceStages,
     ...cteBlocks.map(b => b.stage).filter((s): s is WorkupStage => Boolean(s)),
     {
       id: `stage-final-${origin.id}`,
@@ -2355,6 +2608,7 @@ export function composeFullWorkupSql(
       sql: finalSelect,
       stepId: origin.id,
     },
+    ...afterTraceStages,
     ...(originVisualRollup
       ? [{
           id: `stage-visual-${step?.id ?? origin.id}`,

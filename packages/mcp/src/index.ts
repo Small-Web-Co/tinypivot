@@ -42,6 +42,17 @@ export {
 export { type TerminalFormatOptions } from './card.js'
 export { clickHouseConfigFromEnv, clickHouseConnector } from './clickhouse.js'
 export {
+  type CodeTraceLanguage,
+  dedentCode,
+  detectCodeLanguage,
+  extractCodeWorkup,
+  type ExtractedCodeWorkup,
+  type ExtractedEmbeddedSql,
+  formatCodeForDisplay,
+  unwrapCodePayload,
+  type UnwrappedCodePayload,
+} from './code-trace.js'
+export {
   type CompanionServerHandle,
   type StartCompanionOptions,
   startCompanionServer,
@@ -90,6 +101,9 @@ export {
   extractSqlLineage,
   type FullWorkupSql,
   type LineageNode,
+  normalizeAgentTraceItems,
+  normalizeStepProvenance,
+  recoverProducingSqlFromTrace,
   type SqlLineageInfo,
   type StepLineage,
   summarizeSqlWherePredicates,
