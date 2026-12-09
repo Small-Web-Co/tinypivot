@@ -55,6 +55,7 @@ export interface InitDeps {
   isInteractive?: () => boolean
   promptLine?: (question: string) => Promise<string | null>
   subscribe?: (email: string, tier: 'free' | 'pro') => Promise<{ ok: boolean, alreadySubscribed?: boolean }>
+  platform?: NodeJS.Platform
 }
 
 export interface TargetResult {
@@ -106,7 +107,7 @@ ${RULE_END}`
 
 export const TINYPIVOT_PI_RULE_BLOCK = `${RULE_START}
 ${RULE_HEADING}
-${RULE_USE} The TinyPivot pi extension already shows each card, so reply with the takeaways and the Studio link. \`/tinypivot-theme\` switches themes.
+${RULE_USE} The TinyPivot pi extension already shows each card, so reply with the takeaways and the Studio link. \`/tinypivot\` opens Studio and \`/tinypivot-theme\` switches themes.
 ${RULE_END}`
 
 export function upsertTinyPivotRuleBlock(existing: string, block = TINYPIVOT_CLAUDE_RULE_BLOCK): string {
@@ -421,18 +422,29 @@ async function writeJsonPretty(filePath: string, data: Record<string, unknown>, 
   await fs.writeFile(filePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
 }
 
-function getClaudeDesktopConfigPath(): string {
+function getClaudeDesktopConfigPath(platform: NodeJS.Platform = process.platform): string {
   const home = os.homedir()
-  if (process.platform === 'darwin')
+  if (platform === 'darwin')
     return path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
-  if (process.platform === 'win32')
+  if (platform === 'win32')
     return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')
   return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'Claude', 'claude_desktop_config.json')
 }
 
-function buildStdioServerEntry(opts: InitOptions, cliPath: string) {
-  const command = opts.local ? process.execPath : 'npx'
-  const args = opts.local ? [cliPath] : ['-y', MCP_NPX_SPEC]
+/**
+ * On Windows, Node ships `npx` as `npx.cmd` rather than an `.exe`, so non-shell `spawn("npx", ...)`
+ * in MCP hosts fails with `ENOENT` unless wrapped with `cmd /c npx`.
+ */
+export function buildNpxLauncher(platform: NodeJS.Platform = process.platform): { command: string, args: string[] } {
+  if (platform === 'win32')
+    return { command: 'cmd', args: ['/c', 'npx', '-y', MCP_NPX_SPEC] }
+  return { command: 'npx', args: ['-y', MCP_NPX_SPEC] }
+}
+
+function buildStdioServerEntry(opts: InitOptions, cliPath: string, platform: NodeJS.Platform = process.platform) {
+  const npx = buildNpxLauncher(platform)
+  const command = opts.local ? process.execPath : npx.command
+  const args = opts.local ? [cliPath] : npx.args
   const entry: Record<string, unknown> = { command, args }
   const env: Record<string, string> = {}
   if (opts.licenseKey)
@@ -453,6 +465,7 @@ async function upsertStandardMcpJson(
   opts: InitOptions,
   cliPath: string,
   extras: { description?: string, toolExposure?: Record<string, string> } = {},
+  platform: NodeJS.Platform = process.platform,
 ): Promise<TargetResult> {
   const explicit = opts.targets?.has(id) ?? false
   const shouldInclude = opts.targets ? explicit : (opts.all || await exists(configPath) || await exists(detectDir))
@@ -465,7 +478,7 @@ async function upsertStandardMcpJson(
     const mcpServers = (json.mcpServers && typeof json.mcpServers === 'object' && !Array.isArray(json.mcpServers))
       ? { ...(json.mcpServers as Record<string, unknown>) }
       : {}
-    const nextEntry: Record<string, unknown> = { ...buildStdioServerEntry(opts, cliPath) }
+    const nextEntry: Record<string, unknown> = { ...buildStdioServerEntry(opts, cliPath, platform) }
     // Preserve existing env vars (such as DATABASE_URL or TINYPIVOT_LICENSE_KEY) if already set
     const existing = mcpServers.tinypivot as Record<string, unknown> | undefined
     if (extras.description)
@@ -510,7 +523,7 @@ async function upsertStandardMcpJson(
   }
 }
 
-async function upsertOpenCodeJson(opts: InitOptions, cliPath: string): Promise<TargetResult> {
+async function upsertOpenCodeJson(opts: InitOptions, cliPath: string, platform: NodeJS.Platform = process.platform): Promise<TargetResult> {
   const id = 'opencode'
   const label = 'OpenCode'
   const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
@@ -527,7 +540,8 @@ async function upsertOpenCodeJson(opts: InitOptions, cliPath: string): Promise<T
     const mcp = (json.mcp && typeof json.mcp === 'object' && !Array.isArray(json.mcp))
       ? { ...(json.mcp as Record<string, unknown>) }
       : {}
-    const command = opts.local ? [process.execPath, cliPath] : ['npx', '-y', MCP_NPX_SPEC]
+    const npx = buildNpxLauncher(platform)
+    const command = opts.local ? [process.execPath, cliPath] : [npx.command, ...npx.args]
     const nextEntry: Record<string, unknown> = {
       type: 'local',
       command,
@@ -600,7 +614,7 @@ function extractCodexEnv(block: string): Record<string, string> {
   return env
 }
 
-async function upsertCodexToml(opts: InitOptions, cliPath: string): Promise<TargetResult> {
+async function upsertCodexToml(opts: InitOptions, cliPath: string, platform: NodeJS.Platform = process.platform): Promise<TargetResult> {
   const id = 'codex'
   const label = 'Codex CLI'
   const codexDir = path.join(os.homedir(), '.codex')
@@ -622,8 +636,9 @@ async function upsertCodexToml(opts: InitOptions, cliPath: string): Promise<Targ
       ...(opts.theme ? { TINYPIVOT_THEME: opts.theme } : {}),
     }
 
-    const command = opts.local ? process.execPath : 'npx'
-    const args = opts.local ? [cliPath] : ['-y', MCP_NPX_SPEC]
+    const npx = buildNpxLauncher(platform)
+    const command = opts.local ? process.execPath : npx.command
+    const args = opts.local ? [cliPath] : npx.args
     const argsToml = args.map(a => JSON.stringify(a)).join(', ')
     const codexEnvEntries = Object.entries(mergedEnv).map(([k, v]) => `${k} = ${JSON.stringify(v)}`)
     const envLines = codexEnvEntries.length > 0
@@ -728,7 +743,7 @@ export const AGENT_EXTENSIONS = {
     path: (home = os.homedir()) => path.join(home, '.pi', 'agent', 'extensions', 'tinypivot.ts'),
     detectDir: (home = os.homedir()) => path.join(home, '.pi'),
     build: buildPiExtensionSource,
-    installs: 'Studio messages, 24-bit cards & /tinypivot-theme',
+    installs: 'Studio messages, 24-bit cards, /tinypivot & /tinypivot-theme',
   },
   opencode: {
     label: 'OpenCode Studio',
@@ -949,6 +964,8 @@ export async function runInitCommand(args: string[], deps: InitDeps = {}): Promi
     console.log(`\nTinyPivot MCP Installer (${opts.local ? `local: ${cliPath}` : `npx ${MCP_NPX_SPEC}`})${opts.dryRun ? ' [DRY RUN]' : ''}\n`)
   }
 
+  const platform = deps.platform ?? process.platform
+  const claudeDesktopPath = getClaudeDesktopConfigPath(platform)
   const results: TargetResult[] = [
     await upsertStandardMcpJson(
       'claude',
@@ -957,14 +974,18 @@ export async function runInitCommand(args: string[], deps: InitDeps = {}): Promi
       path.join(home, '.claude'),
       opts,
       cliPath,
+      {},
+      platform,
     ),
     await upsertStandardMcpJson(
       'claude-desktop',
       'Claude Desktop',
-      getClaudeDesktopConfigPath(),
-      path.dirname(getClaudeDesktopConfigPath()),
+      claudeDesktopPath,
+      path.dirname(claudeDesktopPath),
       opts,
       cliPath,
+      {},
+      platform,
     ),
     await upsertStandardMcpJson(
       'cursor',
@@ -973,6 +994,8 @@ export async function runInitCommand(args: string[], deps: InitDeps = {}): Promi
       path.join(home, '.cursor'),
       opts,
       cliPath,
+      {},
+      platform,
     ),
     await upsertStandardMcpJson(
       'antigravity',
@@ -981,6 +1004,8 @@ export async function runInitCommand(args: string[], deps: InitDeps = {}): Promi
       path.join(home, '.gemini', 'antigravity'),
       opts,
       cliPath,
+      {},
+      platform,
     ),
     // The Antigravity CLI (`agy`) keeps its own MCP list, separate from the IDE's.
     await upsertStandardMcpJson(
@@ -990,6 +1015,8 @@ export async function runInitCommand(args: string[], deps: InitDeps = {}): Promi
       path.join(home, '.gemini', 'antigravity-cli'),
       opts,
       cliPath,
+      {},
+      platform,
     ),
     await upsertStandardMcpJson(
       'pi',
@@ -999,9 +1026,10 @@ export async function runInitCommand(args: string[], deps: InitDeps = {}): Promi
       opts,
       cliPath,
       PI_ENTRY_EXTRAS,
+      platform,
     ),
-    await upsertOpenCodeJson(opts, cliPath),
-    await upsertCodexToml(opts, cliPath),
+    await upsertOpenCodeJson(opts, cliPath, platform),
+    await upsertCodexToml(opts, cliPath, platform),
   ]
 
   if (opts.theme && !opts.dryRun) {
@@ -1106,8 +1134,8 @@ export async function runInitCommand(args: string[], deps: InitDeps = {}): Promi
   }
   else {
     console.log('\nNext steps:')
-    console.log('  1. Restart your AI client(s) so the tinypivot MCP server loads.')
-    console.log('  2. Try asking: "Open TinyPivot" or "Chart revenue by region from sales.csv".')
+    console.log('  1. Preview Studio right now (no files needed): npx @smallwebco/tinypivot-mcp@latest demo')
+    console.log('  2. Restart your AI client(s), then ask: "Open TinyPivot and chart sample SaaS revenue by region" (or run /tinypivot in pi).')
     console.log('  3. Free tier includes unlimited local rows, direct warehouse queries, charts, SQL, smart .xlsx, Studio + lineage, and basic stats.')
     console.log('     Upgrade to Pro for deep SQL trap guards (join fan-out, partial periods, NULL drops, outliers), 1-call deep warehouse profiling, full Data Science shelf, Recursive Data Memory, white-label HTML/.xlsx, and all 13 themes: https://tiny-pivot.com/pricing')
   }

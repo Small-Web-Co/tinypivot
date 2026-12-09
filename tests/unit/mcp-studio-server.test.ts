@@ -299,6 +299,58 @@ describe('one theme everywhere', () => {
       await handle.close()
     }
   }, 15_000)
+
+  it('remembers the Studio layout across ephemeral localhost ports via POST /api/layout and HTML meta injection', async () => {
+    const first = await startCompanionServer({
+      store: new DatasetStore(),
+      loadHtml: async () => '<html><head></head><body></body></html>',
+    })
+    try {
+      const savedLayout = {
+        rows: [['sql', 'visual'], ['data']],
+        collapsed: { sql: false, visual: false, data: false, agent: false },
+        agentDock: 'right',
+        agentWidth: 440,
+        agentOpen: false,
+        customizeOpen: true,
+        studioView: 'ide',
+      }
+      const saveRes = await fetch(`${first.url}/api/layout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-tinypivot': '1' },
+        body: JSON.stringify({ layout: savedLayout }),
+      })
+      expect(saveRes.status).toBe(200)
+    }
+    finally {
+      await first.close()
+    }
+
+    // A brand-new Studio process on a different ephemeral port serves the saved layout in <head>
+    const second = await startCompanionServer({
+      store: new DatasetStore(),
+      loadHtml: async () => '<html><head></head><body></body></html>',
+    })
+    try {
+      const html = await (await fetch(second.url)).text()
+      expect(html).toContain('<meta name="tinypivot-layout" content="')
+      expect(html).toContain('&quot;agentWidth&quot;:440')
+      expect(html).toContain('&quot;customizeOpen&quot;:true')
+
+      // Resetting layout clears the saved preference cleanly
+      const clearRes = await fetch(`${second.url}/api/layout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-tinypivot': '1' },
+        body: JSON.stringify({ layout: null }),
+      })
+      expect(clearRes.status).toBe(200)
+      const clearedHtml = await (await fetch(second.url)).text()
+      expect(clearedHtml).not.toContain('tinypivot-layout')
+    }
+    finally {
+      await second.close()
+    }
+  })
 })
 
 describe('files dropped into the Studio', () => {

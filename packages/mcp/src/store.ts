@@ -79,6 +79,41 @@ export function markUpdatesPrompted(): boolean {
   return mergePreferences({ updatesPrompted: true })
 }
 
+export function loadSavedStudioLayout(): Record<string, unknown> | undefined {
+  try {
+    const raw = fsSync.readFileSync(getPreferencesPath(), 'utf8')
+    const parsed = JSON.parse(raw) as { studioLayout?: unknown }
+    if (parsed.studioLayout && typeof parsed.studioLayout === 'object' && !Array.isArray(parsed.studioLayout))
+      return parsed.studioLayout as Record<string, unknown>
+    return undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
+/** Saves (or clears when null) the user's Studio workspace layout across localhost ports and sessions. */
+export function saveStudioLayoutPreference(layout: Record<string, unknown> | null): boolean {
+  try {
+    const prefPath = getPreferencesPath()
+    fsSync.mkdirSync(path.dirname(prefPath), { recursive: true })
+    let existing: Record<string, unknown> = {}
+    try {
+      existing = JSON.parse(fsSync.readFileSync(prefPath, 'utf8')) as Record<string, unknown>
+    }
+    catch {}
+    if (layout === null)
+      delete existing.studioLayout
+    else
+      existing.studioLayout = layout
+    fsSync.writeFileSync(prefPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf8')
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
 export function getSavingsPath(): string {
   const base = process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), '.config')
   return path.join(base, 'tinypivot', 'savings.json')

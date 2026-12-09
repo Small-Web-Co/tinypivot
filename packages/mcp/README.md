@@ -34,10 +34,12 @@ History holds every table the agent pulled (30 days, on your machine), and the S
 
 ### Option 1: 1-Command Multi-Harness Setup (Recommended)
 
-Auto-detect and wire all installed AI harnesses on your machine (Claude Code, Claude Desktop, Cursor, the Antigravity IDE and CLI, OpenCode, Codex CLI, and pi):
+Auto-detect and wire all installed AI harnesses on your machine (Claude Code, Claude Desktop, Cursor, the Antigravity IDE and CLI, OpenCode, Codex CLI, and pi — automatically using `cmd /c npx` on Windows so MCP hosts resolve `npx.cmd` without `ENOENT`):
 
 ```bash
 npx @smallwebco/tinypivot-mcp@latest init
+# Optional: launch an instant browser Studio + terminal chart preview right away
+npx @smallwebco/tinypivot-mcp@latest demo
 ```
 
 Options:

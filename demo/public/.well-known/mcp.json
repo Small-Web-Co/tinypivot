@@ -1,30 +1,37 @@
 {
   "name": "tinypivot",
-  "title": "TinyPivot — Interactive Data IDE for AI Agents",
+  "title": "TinyPivot — Trust Layer & Data Analysis Studio for AI Agents",
   "mcpName": "io.github.Small-Web-Co/tinypivot",
   "package": "@smallwebco/tinypivot-mcp",
-  "version": "0.1.2",
-  "description": "Interactive MCP App, terminal Unicode cards, live Ghostty TUI, and native Claude plugin that turns CSV, TSV, JSON, JSONL, API/MCP outputs, and SQL results from any database into interactive charts, deterministic pivot tables, data grids, drill-through, and Excel exports.",
+  "version": "0.9.35",
+  "description": "Data analysis studio, DuckDB & warehouse SQL trust layer, MCP App, terminal Unicode cards, live Ghostty TUI, and native agent plugin that turns CSV, TSV, JSON, Parquet, Excel (.xlsx), API/MCP outputs, and direct read-only SQL across BigQuery, Snowflake, Databricks, ClickHouse, MySQL, and Postgres into audited charts, deterministic pivot tables, query lineage, and one-step statistics.",
   "homepage": "https://tiny-pivot.com",
-  "docsUrl": "https://tiny-pivot.com/mcp",
+  "docsUrl": "https://tiny-pivot.com/docs",
   "llmsTxt": "https://tiny-pivot.com/llms.txt",
   "llmsFullTxt": "https://tiny-pivot.com/llms-full.txt",
   "repository": "https://github.com/Small-Web-Co/tinypivot",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE.md",
   "install": {
-    "init": "npx @smallwebco/tinypivot-mcp init",
+    "init": "npx @smallwebco/tinypivot-mcp@latest init",
+    "connect": "npx @smallwebco/tinypivot-mcp@latest init --connect",
+    "demo": "npx @smallwebco/tinypivot-mcp@latest demo",
     "stdio": {
       "command": "npx",
-      "args": ["-y", "@smallwebco/tinypivot-mcp"]
+      "args": ["-y", "@smallwebco/tinypivot-mcp@latest"]
+    },
+    "stdioWindows": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@smallwebco/tinypivot-mcp@latest"]
     },
     "claudeMarketplace": "/plugin marketplace add Small-Web-Co/tinypivot",
     "claudePluginInstall": "/plugin install tinypivot@tinypivot",
-    "tui": "npx @smallwebco/tinypivot-mcp tui"
+    "tui": "npx @smallwebco/tinypivot-mcp@latest tui"
   },
   "transports": ["stdio"],
   "mcpAppResource": "ui://tinypivot/app.html",
   "supportedClients": [
     "Antigravity",
+    "Antigravity CLI",
     "Claude Code",
     "Claude Desktop",
     "Cursor",
@@ -37,33 +44,46 @@
     "universal": [
       "BigQuery",
       "Snowflake",
-      "MySQL",
-      "DuckDB",
       "Databricks",
+      "ClickHouse",
+      "MySQL",
       "PostgreSQL",
-      "SQLite",
-      "ClickHouse"
+      "DuckDB",
+      "SQLite"
     ],
-    "directConnector": {
-      "database": "PostgreSQL",
-      "tool": "query_postgres",
-      "mode": "read-only AST-validated SELECT",
-      "tier": "Pro",
-      "env": ["DATABASE_URL", "TINYPIVOT_ALLOWED_TABLES"]
-    }
+    "directConnectors": [
+      { "database": "BigQuery", "tool": "query_bigquery", "tier": "Free", "env": ["TINYPIVOT_BIGQUERY_PROJECT"] },
+      { "database": "Snowflake", "tool": "query_snowflake", "tier": "Free", "env": ["TINYPIVOT_SNOWFLAKE_ACCOUNT", "TINYPIVOT_SNOWFLAKE_USER"] },
+      { "database": "Databricks", "tool": "query_databricks", "tier": "Free", "env": ["TINYPIVOT_DATABRICKS_PROFILE", "TINYPIVOT_DATABRICKS_HOST"] },
+      { "database": "ClickHouse", "tool": "query_clickhouse", "tier": "Free", "env": ["TINYPIVOT_CLICKHOUSE_URL"] },
+      { "database": "MySQL", "tool": "query_mysql", "tier": "Free", "env": ["TINYPIVOT_MYSQL_URL", "TINYPIVOT_MYSQL_DATABASE"] },
+      { "database": "PostgreSQL", "tool": "query_postgres", "tier": "Free", "env": ["DATABASE_URL", "TINYPIVOT_ALLOWED_TABLES"] }
+    ]
   },
   "tools": [
     {
       "name": "open_tinypivot",
-      "description": "Open the interactive TinyPivot data grid, pivot table, and chart explorer (works with {} using the built-in sample dataset)."
+      "description": "Open TinyPivot Studio and interactive Chart / Pivot / Data explorer (loads sample SaaS data when called with {})."
     },
     {
       "name": "load_file",
-      "description": "Load a local CSV, TSV, JSON, or JSONL file (or SQL CLI export from any database) with 0 raw rows entering LLM context; pass chartConfig/pivotConfig to render in 1 call."
+      "description": "Load a local CSV, TSV, JSON, JSONL, or Excel (.xlsx) workbook with 0 raw rows entering LLM context; pass chartConfig/pivotConfig to render in 1 call."
+    },
+    {
+      "name": "query",
+      "description": "Run read-only DuckDB SQL (or queries[] batching up to 6 SELECTs) over local CSV, Parquet, JSON, and loaded Excel tables with SQL trap guardrails."
     },
     {
       "name": "load_data",
-      "description": "Load flat JSON rows already in memory (<500 rows from APIs, MCP tools, or small SQL queries) directly into TinyPivot without writing an intermediate CSV."
+      "description": "Load flat JSON rows already in memory (up to ~50 rows from APIs or MCP tools) directly into TinyPivot without writing a temporary CSV."
+    },
+    {
+      "name": "profile",
+      "description": "Profile a loaded dataset, scan a local folder (dirPath), or profile a connected warehouse (0-scan schemas + BM25 catalog search on Free; 1-pass deep trap probes on Pro)."
+    },
+    {
+      "name": "analyze",
+      "description": "Deterministic 1-call Data Science shelf on local files or direct warehouses: explain_change and ab_test on Free; SRM + Holm-Bonferroni, controlled regression, cohort_retention, and seasonal anomalies on Pro."
     },
     {
       "name": "configure_pivot",
@@ -71,11 +91,39 @@
     },
     {
       "name": "configure_chart",
-      "description": "Configure interactive charts (bar, stackedBar, line, area, pie, donut, scatter, bubble, heatmap, radar) and framed Unicode terminal cards."
+      "description": "Configure interactive charts (bar, stackedBar, line, area, pie, donut, scatter, bubble, heatmap, radar, choropleth maps, bullet, slope, treemap, sunburst, waterfall, sankey, boxplot, custom D3) and framed terminal cards."
+    },
+    {
+      "name": "connect_warehouse",
+      "description": "Auto-detect and connect existing local warehouse CLI sign-ins (gcloud, Snowflake, Databricks, ClickHouse, MySQL, Postgres) for live read-only SQL."
+    },
+    {
+      "name": "query_bigquery",
+      "description": "(Included in Free) Run dry-run-checked, scan-capped read-only GoogleSQL in BigQuery."
+    },
+    {
+      "name": "query_snowflake",
+      "description": "(Included in Free) Run EXPLAIN-validated, scan-capped read-only SQL in Snowflake."
+    },
+    {
+      "name": "query_databricks",
+      "description": "(Included in Free) Run EXPLAIN-validated read-only SQL in Databricks."
+    },
+    {
+      "name": "query_clickhouse",
+      "description": "(Included in Free) Run server-enforced read-only SQL in ClickHouse."
+    },
+    {
+      "name": "query_mysql",
+      "description": "(Included in Free) Run read-only transaction-enforced SELECT queries in MySQL or MariaDB."
     },
     {
       "name": "query_postgres",
-      "description": "(Optional Pro) Run AST-validated read-only SELECT queries against PostgreSQL (DATABASE_URL) with 0 raw rows entering LLM context."
+      "description": "(Included in Free) Run AST-validated read-only SELECT queries against PostgreSQL (DATABASE_URL)."
+    },
+    {
+      "name": "history",
+      "description": "List earlier pulls saved locally for 30 days or reopen one without re-querying."
     },
     {
       "name": "list_datasets",
@@ -86,35 +134,33 @@
     "currency": "USD",
     "free": {
       "price": 0,
-      "rowLimit": 2500,
-      "truncationPolicy": "Explicit UI amber banner + LLM summary warning (never silent)",
+      "rowLimit": "unlimited",
+      "truncationPolicy": "Zero truncation on Free — every chart, pivot, and DuckDB query reflects 100% of local files.",
       "includes": [
-        "Core charts (bar, stackedBar, line, area, pie, donut)",
-        "Basic pivot table (sum aggregation)",
-        "Data grid (sort, filter, search, Markdown copy, CSV export)",
-        "Framed Unicode terminal cards & live Ghostty TUI",
-        "Localhost Companion Data IDE",
+        "Unlimited local rows across CSV, TSV, JSON, Parquet, and Excel (.xlsx)",
+        "Direct read-only connectors for BigQuery, Snowflake, Databricks, ClickHouse, MySQL, and Postgres with 0-scan schema search",
+        "Charts, pivot tables, Data Grid, framed terminal cards, and live Ghostty TUI",
+        "TinyPivot Studio IDE + Notebook + full SQL & filter lineage + offline HTML export",
+        "Basic SQL guardrails, dialect repair hints, and analyze(explain_change, ab_test)",
         "Code theme (Dark & Light)"
       ]
     },
     "pro": {
-      "monthly": 19,
       "annual": 149,
       "lifetime": 399,
       "keyPrefix": "TP-MCPP-",
       "includes": [
-        "Unlimited rows",
-        "All 5 visual themes (Code, Phosphor, Nord, Thermal, Mono)",
-        "Double-click Drill-Through modals",
-        "All 9+ aggregations & calculated fields",
-        "Styled .xlsx Excel export",
-        "Optional direct read-only query_postgres",
-        "Watermark-free UI & terminal cards"
+        "Deep relational & statistical SQL trap audits (join fan-out, partial periods, silent NULL drops, mixed currency, outliers)",
+        "1-call deep warehouse & folder trap profiling",
+        "Full 1-call Data Science shelf (SRM + Holm-Bonferroni A/B tests, controlled multivariate regression, right-censored cohorts, seasonal anomalies)",
+        "Recursive Data Memory across sessions (−47% repeat schema tokens)",
+        "All 13 visual themes (Code, Daylight, Sand, Graphite, Phosphor, Nord, Thermal, Mono, Paper, Greenbar, 1-Bit, Amber CRT, Green CRT)",
+        "Double-click Drill-Through modals & all 9+ aggregations",
+        "White-label HTML & formatted .xlsx Excel exports"
       ]
     },
     "team": {
       "seats": 5,
-      "monthly": 79,
       "annual": 699,
       "keyPrefix": "TP-MCPT-"
     }

@@ -28,6 +28,7 @@ const TARGETS = {
   'gemini-extension.json': /("version": ")[^"]+(")/,
   '.claude-plugin/marketplace.json': /("version": ")[^"]+(")/g,
   'packages/mcp/.mcp.json': /("@smallwebco\/tinypivot-mcp@)[^"]+(")/,
+  'demo/public/.well-known/mcp.json': /("version": ")[^"]+(")/,
   'packages/mcp/src/server.ts': /(name: 'tinypivot',\s*version: ')[^']+(')/,
   'packages/mcp/src/telemetry.ts': /(const PACKAGE_VERSION = ')[^']+(')/,
 }

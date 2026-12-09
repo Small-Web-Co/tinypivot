@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mintLicenseKey } from '../../api/_lib/license'
 import mcpPluginConfig from '../../packages/mcp/.mcp.json'
-import { MCP_NPX_SPEC, runInitCommand, TINYPIVOT_CLAUDE_RULE_BLOCK, TINYPIVOT_PI_RULE_BLOCK } from '../../packages/mcp/src/init'
+import { buildNpxLauncher, MCP_NPX_SPEC, runInitCommand, TINYPIVOT_CLAUDE_RULE_BLOCK, TINYPIVOT_PI_RULE_BLOCK } from '../../packages/mcp/src/init'
 import { _setMcpLicensePublicKeyForTests } from '../../packages/mcp/src/license'
 import { PI_ENTRY_EXTRAS } from '../../packages/mcp/src/pi-extension'
 import { bumpMcpVersion, nextVersion } from '../../scripts/bump-mcp-version.mjs'
@@ -35,7 +35,7 @@ describe('init writes configs that fetch the newest release', () => {
   })
 
   it('writes the tagged spec for JSON, OpenCode and Codex harnesses', async () => {
-    await runInitCommand(['--targets=cursor,opencode,codex', '--no-rules'])
+    await runInitCommand(['--targets=cursor,opencode,codex', '--no-rules'], { platform: 'darwin' })
 
     const cursor = JSON.parse(await fs.readFile(path.join(home, '.cursor', 'mcp.json'), 'utf8'))
     expect(cursor.mcpServers.tinypivot).toMatchObject({ command: 'npx', args: ['-y', MCP_NPX_SPEC] })
@@ -45,6 +45,38 @@ describe('init writes configs that fetch the newest release', () => {
 
     const codex = await fs.readFile(path.join(home, '.codex', 'config.toml'), 'utf8')
     expect(codex).toContain(`args = ["-y", "${MCP_NPX_SPEC}"]`)
+  })
+
+  it('wraps npx with cmd /c on Windows (win32) so MCP hosts resolve npx.cmd without spawn ENOENT', async () => {
+    expect(buildNpxLauncher('win32')).toEqual({ command: 'cmd', args: ['/c', 'npx', '-y', MCP_NPX_SPEC] })
+    expect(buildNpxLauncher('linux')).toEqual({ command: 'npx', args: ['-y', MCP_NPX_SPEC] })
+
+    await runInitCommand(['--targets=cursor,claude-desktop,opencode,codex,pi', '--no-rules'], { platform: 'win32' })
+
+    const cursor = JSON.parse(await fs.readFile(path.join(home, '.cursor', 'mcp.json'), 'utf8'))
+    expect(cursor.mcpServers.tinypivot).toMatchObject({
+      command: 'cmd',
+      args: ['/c', 'npx', '-y', MCP_NPX_SPEC],
+    })
+
+    const claudeDesktop = JSON.parse(await fs.readFile(path.join(home, 'AppData', 'Roaming', 'Claude', 'claude_desktop_config.json'), 'utf8'))
+    expect(claudeDesktop.mcpServers.tinypivot).toMatchObject({
+      command: 'cmd',
+      args: ['/c', 'npx', '-y', MCP_NPX_SPEC],
+    })
+
+    const pi = JSON.parse(await fs.readFile(path.join(home, '.pi', 'agent', 'mcp.json'), 'utf8'))
+    expect(pi.mcpServers.tinypivot).toMatchObject({
+      command: 'cmd',
+      args: ['/c', 'npx', '-y', MCP_NPX_SPEC],
+    })
+
+    const openCode = JSON.parse(await fs.readFile(path.join(home, '.config', 'opencode', 'opencode.json'), 'utf8'))
+    expect(openCode.mcp.tinypivot.command).toEqual(['cmd', '/c', 'npx', '-y', MCP_NPX_SPEC])
+
+    const codex = await fs.readFile(path.join(home, '.codex', 'config.toml'), 'utf8')
+    expect(codex).toContain('command = "cmd"')
+    expect(codex).toContain(`args = ["/c", "npx", "-y", "${MCP_NPX_SPEC}"]`)
   })
 
   it('installs the OpenCode Studio plugin next to the OpenCode config', async () => {
@@ -183,6 +215,7 @@ describe('plugin manifests for each agent marketplace', () => {
       'antigravity plugin': (await read('packages/mcp/plugin.json')).version,
       'gemini extension': (await read('gemini-extension.json')).version,
       'mcp registry': (await read('packages/mcp/server.json')).version,
+      'well-known discovery': (await read('demo/public/.well-known/mcp.json')).version,
     }
     expect(versions).toEqual(Object.fromEntries(Object.keys(versions).map(key => [key, version])))
   })
@@ -204,6 +237,7 @@ describe('bump-mcp-version', () => {
     'packages/mcp/.codex-plugin/plugin.json',
     'packages/mcp/plugin.json',
     'packages/mcp/.mcp.json',
+    'demo/public/.well-known/mcp.json',
     'packages/mcp/src/server.ts',
     'packages/mcp/src/telemetry.ts',
     'gemini-extension.json',

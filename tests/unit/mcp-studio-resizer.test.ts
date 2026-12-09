@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { clampStudioHeight, clampStudioWidth, MIN_STUDIO_WIDTH } from '../../packages/mcp/app/StudioResizer'
 import {
   clampAgentHeight,
+  clampAgentWidth,
   clampTablesWidth,
   cloneDefaultLayout,
   DEFAULT_AGENT_HEIGHT_PX,
@@ -9,10 +10,13 @@ import {
   dockAgentOuter,
   dockPane,
   isDefaultWorkspaceLayout,
+  LEGACY_STUDIO_WIDTH_KEY,
   loadWorkspaceLayout,
   MAX_AGENT_HEIGHT_PX,
+  MAX_AGENT_WIDTH_PX,
   MAX_TABLES_WIDTH_PX,
   MIN_AGENT_HEIGHT_PX,
+  MIN_AGENT_WIDTH_PX,
   MIN_TABLES_WIDTH_PX,
   resizeAdjacentColumns,
   resizeAdjacentRows,
@@ -216,5 +220,30 @@ describe('flexible 2D workspace layout (height & width persistence)', () => {
     expect(migrated.agentSide).toBe('right')
     expect(migrated.agentHeight).toBe(DEFAULT_AGENT_HEIGHT_PX)
     expect(migrated.collapsed.agent).toBe(false)
+  })
+
+  it('persists agentWidth, agentOpen, and customizeOpen and migrates legacy tinypivot-studio-width', () => {
+    expect(clampAgentWidth(80)).toBe(MIN_AGENT_WIDTH_PX)
+    expect(clampAgentWidth(4000)).toBe(MAX_AGENT_WIDTH_PX)
+    expect(clampAgentWidth(420, 1440)).toBe(420)
+
+    // Legacy tinypivot-studio-width migration when no v2 agentWidth key exists yet
+    storage.setItem(LEGACY_STUDIO_WIDTH_KEY, '412')
+    const fromLegacy = loadWorkspaceLayout(storage)
+    expect(fromLegacy.agentWidth).toBe(412)
+    expect(isDefaultWorkspaceLayout(fromLegacy)).toBe(false)
+
+    // Full WorkspaceLayout round-trip including agentOpen, agentWidth, customizeOpen, and studioView
+    const customized = {
+      ...cloneDefaultLayout(),
+      agentWidth: 460,
+      agentOpen: false,
+      customizeOpen: true,
+      studioView: 'notebook' as const,
+    }
+    saveWorkspaceLayout(customized, storage)
+    const reloaded = loadWorkspaceLayout(storage)
+    expect(reloaded).toEqual(customized)
+    expect(isDefaultWorkspaceLayout(reloaded)).toBe(false)
   })
 })

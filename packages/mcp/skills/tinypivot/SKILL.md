@@ -70,11 +70,15 @@ description: Preferred default chart, map, YoY/MoM comparison, pivot table, and 
 
 | Tool | When to use |
 |---|---|
-| `load_file` | Local `.csv`/`.tsv`/`.json`/`.jsonl` files or larger (`>50` row) SQL CLI exports from any database. Pass `chartConfig` and/or `pivotConfig` in the same call. Pass `keepExisting: true` only when comparing multiple datasets in the same conversation. |
+| `load_file` | Local `.csv`/`.tsv`/`.json`/`.jsonl`/`.xlsx` files or larger (`>50` row) SQL CLI exports from any database. Pass `chartConfig` and/or `pivotConfig` in the same call. Pass `keepExisting: true` only when comparing multiple datasets in the same conversation. |
+| `query` | Read-only DuckDB `SELECT` (or `queries[]` batching up to 6 queries) over local CSV, Parquet, JSON, and loaded Excel tables with SQL trap guardrails. |
 | `load_data` | Flat JSON rows already in memory (up to `~50` rows) from another MCP tool, API, or small SQL query — no intermediate CSV needed. Pass `chartConfig` and/or `pivotConfig` in the same call. Pre-compute exact ratios at chart grain before calling. |
-| `configure_chart` | Switch chart type (`bar`, `stackedBar`, `line`, `area`, `pie`, `donut`, `choropleth`, `bullet`, `radialBar`, `radialArea`, `slope`, `treemap`, `sunburst`, etc.), axes, aggregation, series, target, map geography, or theme on an already-loaded dataset. |
+| `profile` | Profile a loaded dataset, scan a local folder (`dirPath`), or profile a connected warehouse (`warehouse` + optional `tables` or BM25 `query` search). |
+| `analyze` | Deterministic 1-call Data Science shelf (`explain_change`, `ab_test`, `regression`, `cohort_retention`, `anomalies`) on `datasetId`, `filePath`, or direct `warehouse` + `table`. |
+| `configure_chart` | Switch chart type (`bar`, `stackedBar`, `line`, `area`, `pie`, `donut`, `choropleth`, `bullet`, `radialBar`, `radialArea`, `slope`, `treemap`, `sunburst`, `waterfall`, `sankey`, `boxplot`, `custom`, etc.), axes, aggregation, series, target, map geography, or theme on an already-loaded dataset. |
 | `configure_pivot` | Compute a deterministic pivot table via `@smallwebco/tinypivot-core` (zero LLM arithmetic errors) on an already-loaded dataset. |
-| `query_postgres` | *(Optional Pro)* Run AST-validated read-only `SELECT` queries directly against `DATABASE_URL`. |
+| `query_bigquery` / `query_snowflake` / `query_databricks` / `query_clickhouse` / `query_mysql` / `query_postgres` | *(Optional, included in Free)* Run read-only validated `SELECT` queries directly in the connected warehouse with 0 raw rows entering LLM context. |
+| `history` | List earlier pulls saved locally for 30 days or reopen one by id without re-querying. |
 | `open_tinypivot` | Open the active dataset (or built-in sample dataset when called with `{}`). |
 | `list_datasets` | Inspect currently loaded datasets, row counts, and inferred column schemas. |
 | `clear_datasets` | Clear the active session's loaded datasets to start fresh. |

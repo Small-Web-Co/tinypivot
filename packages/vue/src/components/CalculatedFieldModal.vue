@@ -367,15 +367,15 @@ function save() {
   font-weight: 600;
   background: var(--vpg-accent-soft-bg);
   color: var(--vpg-accent);
-  border: 1px solid #c7d2fe;
+  border: 1px solid var(--vpg-border-strong);
   border-radius: 0.25rem;
   cursor: pointer;
   transition: all 0.15s;
 }
 
 .vpg-insert-btn:hover {
-  background: #e0e7ff;
-  border-color: #a5b4fc;
+  background: var(--vpg-surface-hover);
+  border-color: var(--vpg-accent);
 }
 
 .vpg-op-btn {
@@ -391,14 +391,14 @@ function save() {
 }
 
 .vpg-field-btn {
-  background: #f0fdf4;
-  color: #15803d;
-  border-color: #bbf7d0;
+  background: var(--vpg-dim-value-bg);
+  color: var(--vpg-dim-value-text);
+  border-color: var(--vpg-dim-value-border);
 }
 
 .vpg-field-btn:hover {
-  background: #dcfce7;
-  border-color: #86efac;
+  background: var(--vpg-dim-value-border);
+  border-color: var(--vpg-dim-value-text);
 }
 
 .vpg-no-fields {
@@ -413,14 +413,14 @@ function save() {
 
 .vpg-error {
   font-size: 0.75rem;
-  color: #dc2626;
+  color: var(--vpg-state-error);
   margin-top: 0.25rem;
 }
 
 .vpg-error-box {
   padding: 0.5rem 0.75rem;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  background: var(--vpg-surface-panel);
+  border: 1px solid var(--vpg-state-error);
   border-radius: 0.375rem;
   margin-top: 0.5rem;
 }

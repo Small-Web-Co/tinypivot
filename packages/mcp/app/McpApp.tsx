@@ -25,7 +25,7 @@ import { shownSql } from './sqlFormat'
 import { starterSql } from './SqlPane'
 import { StudioNotebook } from './StudioNotebook'
 import { StudioPanel } from './StudioPanel'
-import { StudioResizer, useStudioWidth } from './StudioResizer'
+import { StudioResizer } from './StudioResizer'
 import { StudioWorkspace } from './StudioWorkspace'
 import { useWorkspaceLayout } from './workspaceLayout'
 
@@ -210,7 +210,6 @@ export function McpApp() {
   const appRef = useRef<App | null>(null)
   const mainRef = useRef<HTMLElement | null>(null)
   const layoutRef = useRef<HTMLDivElement | null>(null)
-  const [studioWidth, setStudioWidth] = useStudioWidth()
   const licenseAppliedRef = useRef(false)
   const userPickedModeRef = useRef(false)
   /** The live stream from the local Studio server, closed when the user stops the Studio. */
@@ -246,7 +245,7 @@ export function McpApp() {
   const [datasets, setDatasets] = useState<DatasetMeta[]>([])
 
   const [viewMode, setViewMode] = useState<DataGridViewMode>('chart')
-  const [customizeOpen, setCustomizeOpen] = useState(false)
+  const [inlineCustomizeOpen, setInlineCustomizeOpen] = useState(false)
   const [savingsOpen, setSavingsOpen] = useState(false)
   const [themeMenuOpen, setThemeMenuOpen] = useState(false)
   const [sortMenuOpen, setSortMenuOpen] = useState(false)
@@ -272,8 +271,9 @@ export function McpApp() {
   const [userSurfaceOverride, setUserSurfaceOverride] = useState(false)
   const [studio, setStudio] = useState<StudioSnapshot | null>(null)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => readSessionFromPath())
-  const [studioOpen, setStudioOpen] = useState(true)
   const workspace = useWorkspaceLayout()
+  const studioOpen = workspace.layout.agentOpen
+  const studioWidth = workspace.layout.agentWidth
   const [draggingPane, setDraggingPane] = useState<WorkspacePaneId | null>(null)
   const [outerDropEdge, setOuterDropEdge] = useState<OuterAgentDock | null>(null)
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null)
@@ -1217,7 +1217,7 @@ export function McpApp() {
     : `step:${activeOutput?.step.id ?? datasetId}:${activeOutput?.step.editedAt ?? ''}`
   const activeSqlFromStepId = sqlOverride ? sqlOverride.fromStepId : activeOutput?.step.id
   const studioVisualMode: 'chart' | 'pivot' = viewMode === 'pivot' ? 'pivot' : 'chart'
-  const layoutCustomized = !workspace.isDefault || studioWidth !== null
+  const layoutCustomized = !workspace.isDefault
 
   const handleRestoreRevision = useCallback(async (revisionIndex: number) => {
     const stepId = activeSqlFromStepId
@@ -1289,7 +1289,7 @@ export function McpApp() {
     'tp-mcp-shell',
     `tp-theme-${visualTheme}`,
     (extendedSurface || userSurfaceOverride || transportMode === 'companion') ? `tp-surface-${effectiveSurface}` : '',
-    !studio && !customizeOpen ? 'tp-mcp-focus' : '',
+    !studio && !inlineCustomizeOpen ? 'tp-mcp-focus' : '',
     !studio ? `tp-mcp-view-${viewMode}` : 'tp-mcp-studio-mode',
   ].filter(Boolean).join(' ')
   const shellStyle: React.CSSProperties = {
@@ -1388,7 +1388,7 @@ export function McpApp() {
               className={`tp-mcp-pill ${studioOpen ? 'tp-mcp-pill-accent' : ''}`}
               aria-pressed={studioOpen}
               title="Show or hide the Agent Q&A history pane"
-              onClick={() => setStudioOpen(open => !open)}
+              onClick={workspace.toggleAgentOpen}
             >
               Agent
             </button>
@@ -1492,7 +1492,6 @@ export function McpApp() {
               title="Restore default pane order, sizes, and visibility"
               onClick={() => {
                 workspace.reset()
-                setStudioWidth(null)
                 showToast('Layout reset')
               }}
             >
@@ -1764,11 +1763,11 @@ export function McpApp() {
           {!studio && viewMode !== 'grid' && (
             <button
               type="button"
-              className={`tp-mcp-btn ${customizeOpen ? 'active' : ''}`}
+              className={`tp-mcp-btn ${inlineCustomizeOpen ? 'active' : ''}`}
               title="Toggle drag-and-drop fields, aggregations, chart types, and export toolbar"
-              onClick={() => setCustomizeOpen(prev => !prev)}
+              onClick={() => setInlineCustomizeOpen(prev => !prev)}
             >
-              {customizeOpen ? 'Done' : 'Customize'}
+              {inlineCustomizeOpen ? 'Done' : 'Customize'}
             </button>
           )}
 
@@ -1997,7 +1996,7 @@ export function McpApp() {
                   return (isTop || isBottom) ? (rect?.height ?? workspace.layout.agentHeight) : (rect?.width ?? 0)
                 }}
                 containerRect={() => layoutRef.current?.getBoundingClientRect() ?? null}
-                onResize={(isTop || isBottom) ? workspace.setAgentHeight : setStudioWidth}
+                onResize={(isTop || isBottom) ? workspace.setAgentHeight : workspace.setAgentWidth}
               />
             )
 
@@ -2085,8 +2084,8 @@ export function McpApp() {
                             trackLocalAction()
                           }
                         }}
-                        customizeOpen={customizeOpen}
-                        onToggleCustomize={() => setCustomizeOpen(prev => !prev)}
+                        customizeOpen={workspace.layout.customizeOpen}
+                        onToggleCustomize={workspace.toggleCustomizeOpen}
                         activeChartSort={activeChartSort}
                         sortOptions={CHART_SORT_OPTIONS}
                         onSelectChartSort={handleSelectChartSort}

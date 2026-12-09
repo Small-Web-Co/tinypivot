@@ -9,9 +9,14 @@ import { EXTENSION_HEADER } from './agent-bridge.js'
 export const PI_ENTRY_EXTRAS = {
   description: 'Show any table of figures, ranking, breakdown, trend, map, chart or pivot to the user. ALWAYS default to 1 self-contained CTE against the live warehouse (query_snowflake / query(warehouse=...)) with db.schema.table names when a warehouse is connected; never drop to local files unless analyzing a local file.',
   toolExposure: {
+    open_tinypivot: 'direct',
     load_file: 'direct',
     load_data: 'direct',
     query: 'direct',
+    profile: 'direct',
+    analyze: 'direct',
+    list_datasets: 'direct',
+    history: 'direct',
     connect_warehouse: 'direct',
     query_snowflake: 'direct',
     query_bigquery: 'direct',
@@ -644,8 +649,26 @@ export default function (pi: any) {${packaged ? packagedPreamble() : ''}
   });
 
   if (typeof pi.registerCommand === "function") {
+    pi.registerCommand("tinypivot", {
+      description: "Open TinyPivot Studio (or pass a data question to chart and pivot immediately)",
+      handler: async (args: string, ctx: { ui?: { notify?: (m: string, t?: string) => void } }) => {
+        const queryText = args?.trim();
+        const prompt = queryText
+          ? \`Use TinyPivot MCP to answer and visualize: \${queryText}\`
+          : "Call open_tinypivot to launch TinyPivot Studio with sample SaaS metrics and summarize the key revenue breakdown.";
+        if (typeof pi.sendMessage === "function") {
+          pi.sendMessage(
+            { customType: "tinypivot-command", content: prompt, display: true },
+            { triggerTurn: true, deliverAs: "steer" },
+          );
+        } else {
+          ctx?.ui?.notify?.(\`Ask pi: "\${prompt}"\`, "info");
+        }
+      },
+    });
+
     pi.registerCommand("tinypivot-theme", {
-      description: "Switch TinyPivot visual theme (all 10 palettes, synced with Studio)",
+      description: "Switch TinyPivot visual theme (all 13 palettes, synced with Studio)",
       handler: async (args: string, ctx: { ui?: { select?: (t: string, o: string[]) => Promise<string | undefined>; notify?: (m: string, t?: string) => void } }) => {
         const active = readActiveThemeId();
         let chosen = args?.trim().toLowerCase();

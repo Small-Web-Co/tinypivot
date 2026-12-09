@@ -12,7 +12,7 @@ import { runInitCommand } from './init.js'
 import { refreshLicense } from './license-refresh.js'
 import { isMcpLicenseKey, isValidDemoToken } from './license.js'
 import { autoDetectWarehouses, createTinyPivotMcpServer, loadAppHtml, resolveLicenseKey } from './server.js'
-import { DatasetStore, FREE_TIER_ROW_LIMIT, getPreferencesPath, loadSavedVisualTheme, parseDelimitedText, saveVisualThemePreference } from './store.js'
+import { DatasetStore, FREE_TIER_ROW_LIMIT, getPreferencesPath, loadSavedVisualTheme, parseDelimitedText, SAMPLE_DATASET_ID, saveVisualThemePreference } from './store.js'
 import { Studio } from './studio.js'
 import { formatDatasetSummary, formatPivotSummary } from './summary.js'
 import { getAnonymousId } from './telemetry.js'
@@ -488,12 +488,99 @@ Options:
   return 0
 }
 
+async function runDemoCommand(args: string[]): Promise<number> {
+  if (args.includes('-h') || args.includes('--help')) {
+    console.log(`
+TinyPivot Demo — Instant Browser Studio & Terminal Chart Preview
+
+Usage:
+  tinypivot-mcp demo [--port=<n>] [--theme=<id>] [--no-open]
+
+Options:
+  --port=<n>      Listen on a specific localhost port
+  --theme=<id>    Visual theme (${CHART_THEME_IDS.join(', ')})
+  --no-open       Print the live Studio URL without opening a browser tab
+`.trim())
+    return 0
+  }
+
+  const noOpen = args.includes('--no-open') || process.env.TINYPIVOT_OPEN_STUDIO === '0' || process.env.TINYPIVOT_NO_OPEN === '1'
+  const portArg = args.find(a => a.startsWith('--port='))
+  const port = portArg ? (Number(portArg.slice('--port='.length)) || 0) : 0
+  const themeArg = args.find(a => a.startsWith('--theme='))?.slice('--theme='.length).trim().toLowerCase()
+  const validThemeSet = new Set<string>(CHART_THEME_IDS)
+  if (themeArg && !validThemeSet.has(themeArg)) {
+    console.error(`Unknown theme "${themeArg}". Available themes: ${CHART_THEME_IDS.join(', ')}`)
+    return 1
+  }
+
+  const rawLicenseKey = resolveLicenseKey()
+  const licenseKey = isMcpLicenseKey(rawLicenseKey) ? rawLicenseKey : undefined
+  const rawDemoToken = process.env.TINYPIVOT_DEMO_TOKEN
+  const demoToken = isValidDemoToken(rawDemoToken) ? rawDemoToken : undefined
+  const isPro = Boolean(licenseKey || demoToken)
+  const store = new DatasetStore({
+    maxRowsPerDataset: hasFeature(isPro, 'unlimited_rows') ? Number.POSITIVE_INFINITY : FREE_TIER_ROW_LIMIT,
+  })
+  if (themeArg && (isPro || themeArg === 'code'))
+    store.setVisualTheme(themeArg)
+
+  const studio = new Studio(store)
+  const sampleDs = store.get(SAMPLE_DATASET_ID)
+  if (sampleDs) {
+    studio.recordDatasetStep(sampleDs, {
+      actor: 'agent',
+      tool: 'open_tinypivot',
+      why: 'Preview built-in 2026 SaaS revenue sample dataset in TinyPivot Studio',
+      sql: 'SELECT quarter, region, category, product, channel, rep, units, revenue, profit, margin_pct\nFROM sample_sales',
+    })
+  }
+
+  const handle = await startCompanionServer({
+    store,
+    studio,
+    standalone: true,
+    loadHtml: () => loadAppHtml(),
+    licenseKey,
+    demoToken,
+    port,
+    idleStopMs: 0,
+    inactivityStopMs: 0,
+  })
+
+  if (sampleDs) {
+    const useTtyColor = Boolean(process.stdout.isTTY && !process.env.NO_COLOR)
+    const card = formatTerminalChart(sampleDs, sampleDs.chartConfig, {
+      showBranding: !isPro,
+      companionUrl: handle.link,
+      colorTheme: useTtyColor ? store.getVisualTheme() : undefined,
+      raw: useTtyColor,
+    })
+    if (card)
+      console.log(card)
+  }
+  console.error(`[tinypivot-mcp] Live demo Studio ready at ${handle.link} (press Ctrl+C to stop)`)
+  console.log(handle.link)
+  if (!noOpen)
+    openInBrowser(handle.link)
+
+  await new Promise<void>((resolve) => {
+    const stop = () => {
+      void handle.close().finally(resolve)
+    }
+    process.once('SIGINT', stop)
+    process.once('SIGTERM', stop)
+  })
+  return 0
+}
+
 function printRootHelp(): void {
   console.log(`
 TinyPivot MCP — Data Analysis Studio & Terminal Charts for AI Agents
 
 Commands:
   tinypivot-mcp init [options]       Configure Claude Code, Claude Desktop, pi, Cursor, OpenCode, Codex & Antigravity
+  tinypivot-mcp demo [options]       Launch an instant live Studio + terminal chart preview on sample SaaS data
   tinypivot-mcp gain [--days=N]      Show counted tokens saved, rows analyzed, and data traps caught from local history
   tinypivot-mcp studio [id|--list]   Reopen, list, or pin saved Studio sessions in full isolation
   tinypivot-mcp theme [id] [--json]  Interactive arrow-key theme picker (or set/list themes directly)
@@ -536,6 +623,12 @@ async function main() {
     const summary = await runInitCommand(args.slice(1))
     if (summary && summary.exitCode !== 0)
       process.exitCode = summary.exitCode
+    return
+  }
+  if (args[0] === 'demo') {
+    const exitCode = await runDemoCommand(args.slice(1))
+    if (exitCode !== 0)
+      process.exitCode = exitCode
     return
   }
   if (args[0] === 'gain' || args[0] === 'stats') {
@@ -859,6 +952,26 @@ async function main() {
   const eagerCompanion = autoOpen || explicitPort || filesToLoad.length > 0
   if (eagerCompanion && !disableCompanion) {
     await ensureCompanionStarted()
+  }
+
+  // If a human runs `tinypivot-mcp --open` (or passes local files) in an interactive TTY, print the chart
+  // card and keep the browser Studio up cleanly rather than hanging silently on MCP JSON-RPC stdin.
+  if (process.stdin.isTTY && process.stdout.isTTY && (autoOpen || filesToLoad.length > 0) && !disableCompanion) {
+    const activeDs = store.get(store.getActiveId() ?? SAMPLE_DATASET_ID)
+    if (activeDs) {
+      const card = formatTerminalChart(activeDs, activeDs.chartConfig, {
+        showBranding: !isPro,
+        companionUrl: companion?.link,
+        colorTheme: !process.env.NO_COLOR ? store.getVisualTheme() : undefined,
+        raw: !process.env.NO_COLOR,
+      })
+      if (card)
+        console.log(card)
+    }
+    if (companion?.link)
+      console.error(`[tinypivot-mcp] Serving live Studio at ${companion.link} (press Ctrl+C to stop)`)
+    await new Promise<void>(() => {})
+    return
   }
 
   void refreshLicense(rawLicenseKey, { anonId: getAnonymousId() }).then(notices => notices.forEach(n => console.error(n)))

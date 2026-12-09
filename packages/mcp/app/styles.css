@@ -844,7 +844,7 @@ body,
   --vpg-text-inverse: var(--color-text-inverse, #0b101b);
   --vpg-border-default: var(--color-border-primary, rgba(148, 163, 184, 0.16));
   --vpg-border-strong: var(--color-border-secondary, rgba(148, 163, 184, 0.3));
-  --vpg-border-subtle: rgba(148, 163, 184, 0.1);
+  --vpg-border-subtle: var(--color-border-tertiary, var(--color-border-primary, rgba(148, 163, 184, 0.12)));
   --vpg-accent: var(--tp-accent);
   --vpg-accent-hover: var(--tp-accent);
   --vpg-accent-soft-bg: var(--tp-accent-soft);
@@ -857,6 +857,13 @@ body,
   --vpg-scrollbar-thumb: var(--color-border-secondary, rgba(148, 163, 184, 0.28));
   --vpg-scrollbar-track: transparent;
   font-family: var(--tp-sans);
+}
+
+.tp-mcp-shell .vpg-pivot-config:is(.vpg-theme-light, .vpg-theme-dark),
+.tp-mcp-shell .vpg-data-grid:is(.vpg-theme-light, .vpg-theme-dark) {
+  --vpg-dim-calc-bg: var(--tp-accent-soft);
+  --vpg-dim-calc-text: var(--tp-accent);
+  --vpg-dim-calc-border: var(--tp-accent-border);
 }
 
 /* Frameless full-bleed stretch inside MCP iframe & Companion browser */

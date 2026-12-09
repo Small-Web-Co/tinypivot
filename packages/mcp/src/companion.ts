@@ -12,7 +12,7 @@ import { normalizeEmailInput, subscribeForUpdates } from './init.js'
 import { isMcpLicenseKey, isValidDemoToken } from './license.js'
 import { INTERACTIVE_ROW_LIMIT } from './limits.js'
 import { MODEL_CATALOG, tokensToUsd } from './pricing.js'
-import { DatasetStore, datasetView, FREE_TIER_ROW_LIMIT, getPreferencesPath, hasPromptedForUpdates, markUpdatesPrompted } from './store.js'
+import { DatasetStore, datasetView, FREE_TIER_ROW_LIMIT, getPreferencesPath, hasPromptedForUpdates, loadSavedStudioLayout, markUpdatesPrompted, saveStudioLayoutPreference } from './store.js'
 import { STUDIO_HEADER } from './studio-protocol.js'
 import { Studio } from './studio.js'
 import { cardTitle, datasetCard } from './summary.js'
@@ -104,9 +104,20 @@ function isProCompanion(options: { licenseKey?: string, demoToken?: string }): b
   return Boolean(validMcpKey(options.licenseKey) || isValidDemoToken(options.demoToken))
 }
 
-/** The page with the saved theme in a meta tag, so its first paint is already in that theme. */
-export function withThemeMeta(html: string, theme: ChartThemePreset): string {
-  return html.replace('<head>', `<head><meta name="tinypivot-theme" content="${theme}">`)
+function escapeHtmlAttr(raw: string): string {
+  return raw
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+}
+
+/** The page with the saved theme (and Studio layout) in meta tags, so its first paint matches without flash. */
+export function withThemeMeta(html: string, theme: ChartThemePreset, studioLayout?: Record<string, unknown>): string {
+  const layoutTag = studioLayout
+    ? `<meta name="tinypivot-layout" content="${escapeHtmlAttr(JSON.stringify(studioLayout))}">`
+    : ''
+  return html.replace('<head>', `<head><meta name="tinypivot-theme" content="${theme}">${layoutTag}`)
 }
 
 /** A theme saved by another Studio, pi or an agent shows up in open tabs within this long. */
@@ -632,7 +643,7 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
           outcome: 'ok',
         })
       }
-      const html = withThemeMeta(await options.loadHtml(), isPro ? options.store.getVisualTheme() : 'code')
+      const html = withThemeMeta(await options.loadHtml(), isPro ? options.store.getVisualTheme() : 'code', loadSavedStudioLayout())
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
       res.end(html)
       return
@@ -816,6 +827,23 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
         }
       }
       sendJson(res, 200, { chartTheme: isPro ? options.store.getVisualTheme() : 'code' })
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/layout') {
+      const body = await readJsonBody(req)
+      const rawLayout = body.layout
+      if (rawLayout === null) {
+        saveStudioLayoutPreference(null)
+      }
+      else if (rawLayout && typeof rawLayout === 'object' && !Array.isArray(rawLayout)) {
+        saveStudioLayoutPreference(rawLayout as Record<string, unknown>)
+      }
+      else {
+        sendJson(res, 400, { error: 'Expected layout object or null' })
+        return
+      }
+      sendJson(res, 200, { ok: true })
       return
     }
 

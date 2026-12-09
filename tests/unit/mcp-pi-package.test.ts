@@ -22,14 +22,17 @@ async function loadPackagedExtension(packageDir: string, home: string) {
 
 function fakePi() {
   const servers = new Map<string, Record<string, unknown>>()
-  const commands: string[] = []
+  const commands = new Map<string, { description?: string, handler: (args: string, ctx: unknown) => Promise<void> }>()
+  const sentMessages: Array<{ msg: Record<string, unknown>, opts: Record<string, unknown> }> = []
   return {
     servers,
     commands,
+    sentMessages,
     api: {
       on: () => {},
       registerMcpServer: (name: string, config: Record<string, unknown>) => servers.set(name, config),
-      registerCommand: (name: string) => commands.push(name),
+      registerCommand: (name: string, def: { description?: string, handler: (args: string, ctx: unknown) => Promise<void> }) => commands.set(name, def),
+      sendMessage: (msg: Record<string, unknown>, opts: Record<string, unknown>) => sentMessages.push({ msg, opts }),
     },
   }
 }
@@ -46,12 +49,35 @@ describe('pi package', () => {
     fs.rmSync(home, { recursive: true, force: true })
   })
 
-  it('starts the server from the installed package, with TinyPivot\'s data tools declared directly', async () => {
+  it('starts the server from the installed package, with all core TinyPivot tools declared directly and /tinypivot registered', async () => {
+    expect(PI_ENTRY_EXTRAS.toolExposure).toMatchObject({
+      open_tinypivot: 'direct',
+      load_file: 'direct',
+      load_data: 'direct',
+      query: 'direct',
+      profile: 'direct',
+      analyze: 'direct',
+      list_datasets: 'direct',
+      history: 'direct',
+      configure_chart: 'direct',
+      configure_pivot: 'direct',
+    })
+
     const extension = await loadPackagedExtension(path.join(home, 'pkg'), home)
     const pi = fakePi()
     extension(pi.api)
     expect(pi.servers.get('tinypivot')).toEqual({ command: 'node', args: [path.join(home, 'pkg', 'out', 'cli.js')], ...PI_ENTRY_EXTRAS })
-    expect(pi.commands).toContain('tinypivot-theme')
+    expect([...pi.commands.keys()]).toEqual(expect.arrayContaining(['tinypivot', 'tinypivot-theme']))
+
+    await pi.commands.get('tinypivot')!.handler('', {})
+    expect(pi.sentMessages[0]).toMatchObject({
+      msg: { customType: 'tinypivot-command', display: true },
+      opts: { triggerTurn: true, deliverAs: 'steer' },
+    })
+    expect(String(pi.sentMessages[0].msg.content)).toContain('open_tinypivot')
+
+    await pi.commands.get('tinypivot')!.handler('chart MRR by region from sales.csv', {})
+    expect(String(pi.sentMessages[1].msg.content)).toContain('chart MRR by region from sales.csv')
   })
 
   it('stays out of the way when init has installed its own copy', async () => {
@@ -61,7 +87,7 @@ describe('pi package', () => {
     const pi = fakePi()
     extension(pi.api)
     expect(pi.servers.size).toBe(0)
-    expect(pi.commands).toEqual([])
+    expect(pi.commands.size).toBe(0)
   })
 
   it('leaves the copy init installs unchanged', () => {

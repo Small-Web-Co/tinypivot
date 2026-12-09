@@ -24,14 +24,14 @@ export const harnesses: HarnessSetup[] = [
   {
     id: 'terminal',
     label: 'Claude Code, OpenCode, pi, Codex',
-    summary: 'Chart and pivot cards in the terminal. The first data step opens TinyPivot Studio in your browser.',
+    summary: 'Chart and pivot cards in the terminal. The first data step opens TinyPivot Studio in your browser (or preview it right away with npx @smallwebco/tinypivot-mcp@latest demo). On Windows, init automatically wraps npx with cmd /c npx so MCP hosts find npx.cmd.',
     filename: 'shell',
-    code: `# Wire every harness it finds:\n${INIT_COMMAND}\n\n# Or add it to Claude Code by hand:\nclaude mcp add tinypivot -- npx -y ${MCP_SPEC}`,
+    code: `# Wire every harness it finds (macOS, Linux & Windows):\n${INIT_COMMAND}\n\n# Optional instant Studio preview before starting your agent:\nnpx ${MCP_SPEC} demo\n\n# Or add it to Claude Code by hand:\nclaude mcp add tinypivot -- npx -y ${MCP_SPEC}`,
   },
   {
     id: 'claude-desktop',
     label: 'Claude Desktop',
-    summary: 'Inline interactive charts and pivots in the chat. Restart Claude Desktop after saving.',
+    summary: 'Inline interactive charts and pivots in the chat. Restart Claude Desktop after saving. (On Windows, use "command": "cmd" with "args": ["/c", "npx", "-y", "@smallwebco/tinypivot-mcp@latest"] — or run init, which writes that automatically.)',
     filename: 'claude_desktop_config.json',
     code: npxServer(),
   },

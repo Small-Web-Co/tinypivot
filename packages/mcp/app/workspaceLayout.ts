@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 /**
  * Persistent 2D layout state for TinyPivot Studio:
@@ -7,7 +7,9 @@ import { useCallback, useState } from 'react'
  * - Agent Chat can dock full-span on any outer edge (`left`, `right`, `top`, `bottom`) or drop inline
  *   beside/above/below any pane inside the 2D grid.
  * - Independent persisted height weights, width weights, collapse states, SQL tables sidebar width,
- *   and Agent Chat outer dock/height.
+ *   Agent Chat outer dock/width/height/open state, and Customize drawer toggle.
+ * - Persisted to both `window.localStorage` and the local Studio server (`preferences.json` + HTML meta tag)
+ *   so layout survives page reloads AND brand-new ephemeral localhost ports across sessions.
  */
 
 export type WorkspacePaneId = 'sql' | 'visual' | 'data' | 'agent'
@@ -24,16 +26,22 @@ export interface WorkspaceLayout {
   widthWeights: Record<WorkspacePaneId, number>
   agentSide: AgentSide
   agentDock: AgentDock
+  agentWidth: number | null
   agentHeight: number
+  agentOpen: boolean
+  customizeOpen: boolean
   tablesWidth: number
   studioView: StudioViewMode
 }
 
 export const WORKSPACE_STORAGE_KEY = 'tinypivot-studio-workspace-v2'
+export const LEGACY_STUDIO_WIDTH_KEY = 'tinypivot-studio-width'
 export const MIN_PANE_HEIGHT_PX = 110
 export const MIN_PANE_WIDTH_PX = 240
 export const MIN_TABLES_WIDTH_PX = 140
 export const MAX_TABLES_WIDTH_PX = 420
+export const MIN_AGENT_WIDTH_PX = 260
+export const MAX_AGENT_WIDTH_PX = 1200
 export const MIN_AGENT_HEIGHT_PX = 140
 export const MAX_AGENT_HEIGHT_PX = 560
 export const DEFAULT_AGENT_HEIGHT_PX = 260
@@ -45,7 +53,10 @@ export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayout = {
   widthWeights: { sql: 40, visual: 58, data: 42, agent: 36 },
   agentSide: 'left',
   agentDock: 'left',
+  agentWidth: null,
   agentHeight: DEFAULT_AGENT_HEIGHT_PX,
+  agentOpen: true,
+  customizeOpen: false,
   tablesWidth: 220,
   studioView: 'ide',
 }
@@ -60,6 +71,13 @@ function sanitizeWeight(value: unknown, fallback: number): number {
 
 export function clampTablesWidth(width: number): number {
   return Math.round(Math.max(MIN_TABLES_WIDTH_PX, Math.min(MAX_TABLES_WIDTH_PX, width)))
+}
+
+export function clampAgentWidth(width: number, windowWidth?: number): number {
+  const maxAllowed = typeof windowWidth === 'number' && Number.isFinite(windowWidth) && windowWidth > 640
+    ? Math.min(MAX_AGENT_WIDTH_PX, windowWidth - 360)
+    : MAX_AGENT_WIDTH_PX
+  return Math.round(Math.max(MIN_AGENT_WIDTH_PX, Math.min(maxAllowed, width)))
 }
 
 export function clampAgentHeight(height: number, windowHeight?: number): number {
@@ -123,7 +141,10 @@ export function cloneDefaultLayout(): WorkspaceLayout {
     widthWeights: { ...DEFAULT_WORKSPACE_LAYOUT.widthWeights },
     agentSide: DEFAULT_WORKSPACE_LAYOUT.agentSide,
     agentDock: DEFAULT_WORKSPACE_LAYOUT.agentDock,
+    agentWidth: DEFAULT_WORKSPACE_LAYOUT.agentWidth,
     agentHeight: DEFAULT_WORKSPACE_LAYOUT.agentHeight,
+    agentOpen: DEFAULT_WORKSPACE_LAYOUT.agentOpen,
+    customizeOpen: DEFAULT_WORKSPACE_LAYOUT.customizeOpen,
     tablesWidth: DEFAULT_WORKSPACE_LAYOUT.tablesWidth,
     studioView: DEFAULT_WORKSPACE_LAYOUT.studioView,
   }
@@ -157,15 +178,20 @@ export function sanitizeWorkspaceLayout(raw: unknown): WorkspaceLayout {
     data: sanitizeWeight(rawW.data, DEFAULT_WORKSPACE_LAYOUT.widthWeights.data),
     agent: sanitizeWeight(rawW.agent, DEFAULT_WORKSPACE_LAYOUT.widthWeights.agent),
   }
+  const agentWidth = typeof obj.agentWidth === 'number' && Number.isFinite(obj.agentWidth) && obj.agentWidth > 0
+    ? clampAgentWidth(obj.agentWidth)
+    : DEFAULT_WORKSPACE_LAYOUT.agentWidth
   const agentHeight = typeof obj.agentHeight === 'number' && Number.isFinite(obj.agentHeight)
     ? clampAgentHeight(obj.agentHeight)
     : DEFAULT_WORKSPACE_LAYOUT.agentHeight
+  const agentOpen = typeof obj.agentOpen === 'boolean' ? obj.agentOpen : DEFAULT_WORKSPACE_LAYOUT.agentOpen
+  const customizeOpen = typeof obj.customizeOpen === 'boolean' ? obj.customizeOpen : DEFAULT_WORKSPACE_LAYOUT.customizeOpen
   const tablesWidth = typeof obj.tablesWidth === 'number' && Number.isFinite(obj.tablesWidth)
     ? clampTablesWidth(obj.tablesWidth)
     : DEFAULT_WORKSPACE_LAYOUT.tablesWidth
   const studioView: StudioViewMode = obj.studioView === 'notebook' ? 'notebook' : 'ide'
 
-  return { rows, collapsed, heightWeights, widthWeights, agentSide, agentDock, agentHeight, tablesWidth, studioView }
+  return { rows, collapsed, heightWeights, widthWeights, agentSide, agentDock, agentWidth, agentHeight, agentOpen, customizeOpen, tablesWidth, studioView }
 }
 
 export function isDefaultWorkspaceLayout(layout: WorkspaceLayout): boolean {
@@ -180,7 +206,13 @@ export function isDefaultWorkspaceLayout(layout: WorkspaceLayout): boolean {
     return false
   if (layout.agentDock !== DEFAULT_WORKSPACE_LAYOUT.agentDock)
     return false
+  if (layout.agentWidth !== DEFAULT_WORKSPACE_LAYOUT.agentWidth)
+    return false
   if (Math.abs(layout.agentHeight - DEFAULT_WORKSPACE_LAYOUT.agentHeight) >= 1)
+    return false
+  if (layout.agentOpen !== DEFAULT_WORKSPACE_LAYOUT.agentOpen)
+    return false
+  if (layout.customizeOpen !== DEFAULT_WORKSPACE_LAYOUT.customizeOpen)
     return false
   if (layout.studioView !== DEFAULT_WORKSPACE_LAYOUT.studioView)
     return false
@@ -418,12 +450,47 @@ function browserStorage(): StorageLike | undefined {
   }
 }
 
-export function loadWorkspaceLayout(storage: StorageLike | undefined = browserStorage()): WorkspaceLayout {
+function readServedLayoutMeta(): WorkspaceLayout | null {
   try {
-    const raw = storage?.getItem(WORKSPACE_STORAGE_KEY)
+    if (typeof document === 'undefined')
+      return null
+    const raw = document.querySelector('meta[name="tinypivot-layout"]')?.getAttribute('content')
     if (!raw)
-      return cloneDefaultLayout()
+      return null
     return sanitizeWorkspaceLayout(JSON.parse(raw))
+  }
+  catch {
+    return null
+  }
+}
+
+export function loadWorkspaceLayout(storage?: StorageLike): WorkspaceLayout {
+  const explicitStorage = storage !== undefined
+  const targetStorage = explicitStorage ? storage : browserStorage()
+
+  if (!explicitStorage) {
+    const served = readServedLayoutMeta()
+    if (served) {
+      saveWorkspaceLayout(served, targetStorage)
+      return served
+    }
+  }
+
+  try {
+    const raw = targetStorage?.getItem(WORKSPACE_STORAGE_KEY)
+    const legacyWidthRaw = targetStorage?.getItem(LEGACY_STUDIO_WIDTH_KEY)
+    const legacyWidth = legacyWidthRaw ? Number(legacyWidthRaw) : Number.NaN
+    if (!raw) {
+      const base = cloneDefaultLayout()
+      if (Number.isFinite(legacyWidth) && legacyWidth > 0)
+        return { ...base, agentWidth: clampAgentWidth(legacyWidth) }
+      return base
+    }
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const sanitized = sanitizeWorkspaceLayout(parsed)
+    if (parsed.agentWidth === undefined && Number.isFinite(legacyWidth) && legacyWidth > 0)
+      return { ...sanitized, agentWidth: clampAgentWidth(legacyWidth) }
+    return sanitized
   }
   catch {
     return cloneDefaultLayout()
@@ -437,35 +504,89 @@ export function saveWorkspaceLayout(layout: WorkspaceLayout, storage: StorageLik
   catch {}
 }
 
+function postStudioLayout(layout: WorkspaceLayout | null): void {
+  try {
+    if (typeof window === 'undefined' || !/^https?:$/.test(window.location?.protocol ?? ''))
+      return
+    void fetch('/api/layout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-tinypivot': '1' },
+      body: JSON.stringify({ layout }),
+      keepalive: true,
+    }).catch(() => {})
+  }
+  catch {}
+}
+
 export function useWorkspaceLayout() {
   const [layout, setLayout] = useState<WorkspaceLayout>(() => loadWorkspaceLayout())
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingSyncRef = useRef<{ value: WorkspaceLayout | null } | null>(null)
 
-  const update = useCallback((updater: (prev: WorkspaceLayout) => WorkspaceLayout) => {
+  const flushServerSync = useCallback(() => {
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current)
+      syncTimerRef.current = null
+    }
+    if (pendingSyncRef.current) {
+      const { value } = pendingSyncRef.current
+      pendingSyncRef.current = null
+      postStudioLayout(value)
+    }
+  }, [])
+
+  const scheduleServerSync = useCallback((next: WorkspaceLayout | null, immediate = false) => {
+    pendingSyncRef.current = { value: next }
+    if (immediate) {
+      flushServerSync()
+      return
+    }
+    if (syncTimerRef.current)
+      clearTimeout(syncTimerRef.current)
+    syncTimerRef.current = setTimeout(flushServerSync, 150)
+  }, [flushServerSync])
+
+  useEffect(() => {
+    if (typeof window === 'undefined')
+      return
+    window.addEventListener('pagehide', flushServerSync)
+    return () => {
+      window.removeEventListener('pagehide', flushServerSync)
+      flushServerSync()
+    }
+  }, [flushServerSync])
+
+  const update = useCallback((updater: (prev: WorkspaceLayout) => WorkspaceLayout, immediateSync = false) => {
     setLayout((prev) => {
       const next = updater(prev)
-      if (next !== prev)
+      if (next !== prev) {
         saveWorkspaceLayout(next)
+        scheduleServerSync(next, immediateSync)
+      }
       return next
     })
-  }, [])
+  }, [scheduleServerSync])
 
   const reset = useCallback(() => {
     const fresh = cloneDefaultLayout()
     setLayout(fresh)
     try {
-      browserStorage()?.removeItem(WORKSPACE_STORAGE_KEY)
+      const storage = browserStorage()
+      storage?.removeItem(WORKSPACE_STORAGE_KEY)
+      storage?.removeItem(LEGACY_STUDIO_WIDTH_KEY)
     }
     catch {}
-  }, [])
+    scheduleServerSync(null, true)
+  }, [scheduleServerSync])
 
   return {
     layout,
     isDefault: isDefaultWorkspaceLayout(layout),
-    toggleCollapse: useCallback((id: WorkspacePaneId) => update(prev => togglePaneCollapsed(prev, id)), [update]),
-    setOpen: useCallback((id: WorkspacePaneId, open: boolean) => update(prev => setPaneOpen(prev, id, open)), [update]),
-    dock: useCallback((fromId: WorkspacePaneId, targetId: WorkspacePaneId, edge: DropEdge) => update(prev => dockPane(prev, fromId, targetId, edge)), [update]),
-    stepRow: useCallback((id: WorkspacePaneId, delta: -1 | 1) => update(prev => stepPaneRow(prev, id, delta)), [update]),
-    toggleSplit: useCallback((id: WorkspacePaneId) => update(prev => togglePaneSplit(prev, id)), [update]),
+    toggleCollapse: useCallback((id: WorkspacePaneId) => update(prev => togglePaneCollapsed(prev, id), true), [update]),
+    setOpen: useCallback((id: WorkspacePaneId, open: boolean) => update(prev => setPaneOpen(prev, id, open), true), [update]),
+    dock: useCallback((fromId: WorkspacePaneId, targetId: WorkspacePaneId, edge: DropEdge) => update(prev => dockPane(prev, fromId, targetId, edge), true), [update]),
+    stepRow: useCallback((id: WorkspacePaneId, delta: -1 | 1) => update(prev => stepPaneRow(prev, id, delta), true), [update]),
+    toggleSplit: useCallback((id: WorkspacePaneId) => update(prev => togglePaneSplit(prev, id), true), [update]),
     resizeRows: useCallback(
       (upperRowIdx: number, lowerRowIdx: number, deltaPx: number, totalOpenPx: number) =>
         update(prev => resizeAdjacentRows(prev, upperRowIdx, lowerRowIdx, deltaPx, totalOpenPx)),
@@ -477,18 +598,41 @@ export function useWorkspaceLayout() {
       [update],
     ),
     toggleAgentSide: useCallback(
-      () => update(prev => dockAgentOuter(prev, prev.agentDock === 'right' ? 'left' : 'right')),
+      () => update(prev => dockAgentOuter(prev, prev.agentDock === 'right' ? 'left' : 'right'), true),
       [update],
     ),
     dockAgentOuter: useCallback(
-      (side: OuterAgentDock) => update(prev => dockAgentOuter(prev, side)),
+      (side: OuterAgentDock) => update(prev => dockAgentOuter(prev, side), true),
+      [update],
+    ),
+    setAgentWidth: useCallback(
+      (width: number | null) => update(prev => ({
+        ...prev,
+        agentWidth: width === null ? null : clampAgentWidth(width, typeof window !== 'undefined' ? window.innerWidth : undefined),
+      }), width === null),
       [update],
     ),
     setAgentHeight: useCallback(
       (height: number | null) => update(prev => ({
         ...prev,
         agentHeight: height === null ? DEFAULT_AGENT_HEIGHT_PX : clampAgentHeight(height, typeof window !== 'undefined' ? window.innerHeight : undefined),
-      })),
+      }), height === null),
+      [update],
+    ),
+    setAgentOpen: useCallback(
+      (agentOpen: boolean) => update(prev => (prev.agentOpen === agentOpen ? prev : { ...prev, agentOpen }), true),
+      [update],
+    ),
+    toggleAgentOpen: useCallback(
+      () => update(prev => ({ ...prev, agentOpen: !prev.agentOpen }), true),
+      [update],
+    ),
+    setCustomizeOpen: useCallback(
+      (customizeOpen: boolean) => update(prev => (prev.customizeOpen === customizeOpen ? prev : { ...prev, customizeOpen }), true),
+      [update],
+    ),
+    toggleCustomizeOpen: useCallback(
+      () => update(prev => ({ ...prev, customizeOpen: !prev.customizeOpen }), true),
       [update],
     ),
     setTablesWidth: useCallback(
@@ -496,15 +640,15 @@ export function useWorkspaceLayout() {
       [update],
     ),
     setStudioView: useCallback(
-      (studioView: StudioViewMode) => update(prev => (prev.studioView === studioView ? prev : { ...prev, studioView })),
+      (studioView: StudioViewMode) => update(prev => (prev.studioView === studioView ? prev : { ...prev, studioView }), true),
       [update],
     ),
     resetHeightWeights: useCallback(
-      () => update(prev => ({ ...prev, heightWeights: { ...DEFAULT_WORKSPACE_LAYOUT.heightWeights } })),
+      () => update(prev => ({ ...prev, heightWeights: { ...DEFAULT_WORKSPACE_LAYOUT.heightWeights } }), true),
       [update],
     ),
     resetWidthWeights: useCallback(
-      () => update(prev => ({ ...prev, widthWeights: { ...DEFAULT_WORKSPACE_LAYOUT.widthWeights } })),
+      () => update(prev => ({ ...prev, widthWeights: { ...DEFAULT_WORKSPACE_LAYOUT.widthWeights } }), true),
       [update],
     ),
     reset,

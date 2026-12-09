@@ -875,14 +875,47 @@ function removeField(field: string, assignedTo: 'row' | 'column' | 'value', valu
 
 .vpg-filter-value-item:hover {
   background: var(--vpg-surface-hover);
+  color: var(--vpg-text-primary);
 }
 
 .vpg-filter-value-item input {
-  width: 0.75rem;
-  height: 0.75rem;
-  accent-color: var(--vpg-accent);
-  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-grid;
+  place-content: center;
+  width: 0.8125rem;
+  height: 0.8125rem;
+  margin: 0;
   flex-shrink: 0;
+  background: var(--vpg-surface-bg);
+  border: 1px solid var(--vpg-border-strong);
+  border-radius: 0.1875rem;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.vpg-filter-value-item:hover input {
+  border-color: var(--vpg-accent);
+}
+
+.vpg-filter-value-item input::after {
+  content: '';
+  width: 0.25rem;
+  height: 0.4375rem;
+  border: solid var(--vpg-text-inverse);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-0.5px) rotate(45deg) scale(0);
+  transition: transform 0.1s ease;
+}
+
+.vpg-filter-value-item input:checked {
+  background: var(--vpg-accent);
+  border-color: var(--vpg-accent);
+}
+
+.vpg-filter-value-item input:checked::after {
+  transform: translateY(-0.5px) rotate(45deg) scale(1);
 }
 
 .vpg-filter-value-label {
@@ -1124,27 +1157,65 @@ function removeField(field: string, assignedTo: 'row' | 'column' | 'value', valu
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.5rem 0.75rem;
-  border-top: 1px solid var(--vpg-border-subtle);
-  background: rgba(248, 250, 252, 0.5);
+  border-top: 1px solid var(--vpg-border-default);
+  background: var(--vpg-surface-panel);
   flex-shrink: 0;
 }
 
 .vpg-option-toggle {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
-  font-size: 0.6875rem;
+  gap: 0.4375rem;
+  font-size: 0.75rem;
+  font-weight: 500;
   color: var(--vpg-text-secondary);
   cursor: pointer;
   user-select: none;
+  transition: color 0.15s;
+}
+
+.vpg-option-toggle:hover {
+  color: var(--vpg-text-primary);
 }
 
 .vpg-option-toggle input {
-  width: 0.875rem;
-  height: 0.875rem;
-  border-radius: 0.25rem;
-  accent-color: var(--vpg-accent);
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-grid;
+  place-content: center;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  margin: 0;
+  flex-shrink: 0;
+  background: var(--vpg-surface-bg);
+  border: 1px solid var(--vpg-border-strong);
+  border-radius: 0.2rem;
   cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.vpg-option-toggle:hover input {
+  border-color: var(--vpg-accent);
+}
+
+.vpg-option-toggle input::after {
+  content: '';
+  width: 0.3125rem;
+  height: 0.5rem;
+  border: solid var(--vpg-text-inverse);
+  border-width: 0 1.75px 1.75px 0;
+  transform: translateY(-0.5px) rotate(45deg) scale(0);
+  transition: transform 0.1s ease;
+}
+
+.vpg-option-toggle input:checked {
+  background: var(--vpg-accent);
+  border-color: var(--vpg-accent);
+}
+
+.vpg-option-toggle input:checked::after {
+  transform: translateY(-0.5px) rotate(45deg) scale(1);
 }
 
 .vpg-calc-btn {
@@ -1267,10 +1338,5 @@ function removeField(field: string, assignedTo: 'row' | 'column' | 'value', valu
 .vpg-theme-dark .vpg-field-delete:hover {
   background: rgba(239, 68, 68, 0.2);
   color: #f87171;
-}
-
-.vpg-theme-dark .vpg-options-section {
-  border-color: var(--vpg-border-default);
-  background: rgba(15, 23, 42, 0.5);
 }
 </style>

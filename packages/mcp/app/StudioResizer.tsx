@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 
 /**
  * The bar between the Studio's questions and the grid: drag it (or focus it and use the arrow
@@ -6,7 +6,6 @@ import React, { useCallback, useEffect, useState } from 'react'
  * machine, so the Studio opens the way the user left it.
  */
 
-const STORAGE_KEY = 'tinypivot-studio-width'
 export const MIN_STUDIO_WIDTH = 260
 /** The grid always keeps at least this much room. */
 const MIN_GRID_WIDTH = 360
@@ -15,32 +14,6 @@ const KEY_STEP = 24
 /** A width that leaves both sides usable in a window this wide. */
 export function clampStudioWidth(width: number, windowWidth: number): number {
   return Math.round(Math.max(MIN_STUDIO_WIDTH, Math.min(width, windowWidth - MIN_GRID_WIDTH)))
-}
-
-function savedWidth(): number | null {
-  try {
-    const value = Number(window.localStorage.getItem(STORAGE_KEY))
-    return Number.isFinite(value) && value > 0 ? value : null
-  }
-  catch {
-    return null
-  }
-}
-
-/** The Studio's width in pixels, or null for the default that follows the window. */
-export function useStudioWidth(): [number | null, (width: number | null) => void] {
-  const [width, setWidth] = useState<number | null>(() => savedWidth())
-  const update = useCallback((next: number | null) => {
-    setWidth(next)
-    try {
-      if (next === null)
-        window.localStorage.removeItem(STORAGE_KEY)
-      else
-        window.localStorage.setItem(STORAGE_KEY, String(next))
-    }
-    catch {}
-  }, [])
-  return [width, update]
 }
 
 interface StudioResizerProps {
