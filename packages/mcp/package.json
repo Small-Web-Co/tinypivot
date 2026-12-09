@@ -2,7 +2,7 @@
   "name": "@smallwebco/tinypivot-mcp",
   "mcpName": "io.github.Small-Web-Co/tinypivot",
   "type": "module",
-  "version": "0.9.35",
+  "version": "0.9.36",
   "description": "Local data analysis MCP server & Studio for AI agents (Claude Code, Cursor, Antigravity, Codex, pi) — DuckDB SQL, Excel (.xlsx), direct read-only BigQuery/Snowflake/Databricks/ClickHouse/MySQL/Postgres, SQL guardrails, interactive charts, pivot tables, terminal cards & live TUI.",
   "author": "Small Web, LLC",
   "license": "SEE LICENSE IN LICENSE.md",

@@ -3,7 +3,7 @@
   "title": "TinyPivot — Trust Layer & Data Analysis Studio for AI Agents",
   "mcpName": "io.github.Small-Web-Co/tinypivot",
   "package": "@smallwebco/tinypivot-mcp",
-  "version": "0.9.35",
+  "version": "0.9.36",
   "description": "Data analysis studio, DuckDB & warehouse SQL trust layer, MCP App, terminal Unicode cards, live Ghostty TUI, and native agent plugin that turns CSV, TSV, JSON, Parquet, Excel (.xlsx), API/MCP outputs, and direct read-only SQL across BigQuery, Snowflake, Databricks, ClickHouse, MySQL, and Postgres into audited charts, deterministic pivot tables, query lineage, and one-step statistics.",
   "homepage": "https://tiny-pivot.com",
   "docsUrl": "https://tiny-pivot.com/docs",
