@@ -1,4 +1,19 @@
 export {
+  extractAgentTraceFromCalls,
+  type ExtractAgentTraceOptions,
+  extractSqlFilterPredicates,
+  type HarvestedAgentWorkup,
+  harvestLocalAgentTrace,
+  parseClaudeTranscriptLines,
+  parseOpenCodeMessages,
+  parsePiTranscriptLines,
+  type RawAgentToolCall,
+  redactTraceSecrets,
+  selectProducingWorkupSql,
+  splitWherePredicates,
+  unwrapCopySql,
+} from './agent-trace.js'
+export {
   type AnalyzeInput,
   type AnalyzeMethod,
   type AnalyzeOutput,
@@ -67,7 +82,22 @@ export {
   isValidDemoToken,
   type LicenseKeyStatus,
 } from './license.js'
-export { buildStepLineage, extractSqlLineage, type LineageNode, type SqlLineageInfo, type StepLineage } from './lineage.js'
+export {
+  buildDuckDbFileReadSql,
+  buildStepLineage,
+  collectDataAndFilterTrace,
+  composeFullWorkupSql,
+  extractSqlLineage,
+  type FullWorkupSql,
+  type LineageNode,
+  type SqlLineageInfo,
+  type StepLineage,
+  summarizeSqlWherePredicates,
+  summarizeTraceOverview,
+  type TraceOverviewSummary,
+  type WorkupStage,
+  type WorkupVisualContext,
+} from './lineage.js'
 export { computeSchemaKey, DataMemoryStore, defaultMemoryPath, type LearnedLesson, normalizeTableHint, type SchemaMemoryEntry } from './memory.js'
 export { mysqlConfigFromEnv, mysqlConnector } from './mysql.js'
 export { buildPiExtensionSource } from './pi-extension.js'
@@ -115,6 +145,8 @@ export {
 } from './store.js'
 export {
   type AgentHint,
+  type AgentTraceCategory,
+  type AgentTraceItem,
   type StepActor,
   STUDIO_HEADER,
   type StudioNote,

@@ -1,6 +1,6 @@
 import type { ChartConfig, PivotConfig } from '@smallwebco/tinypivot-core'
 import type { RowFilter, StoredDataset } from './store.js'
-import type { TraceStep } from './studio-protocol.js'
+import type { AgentTraceItem, TraceStep } from './studio-protocol.js'
 import type { WarehouseConnector } from './warehouse.js'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -29,6 +29,8 @@ export interface HistoryEntry {
   source: string
   /** Optional upstream workup SQL attached to a `file` or `data` pull for Studio SQL & Lineage. */
   sql?: string
+  /** Optional upstream agent trace steps related to data sources & filtering. */
+  agentTrace?: AgentTraceItem[]
   where?: RowFilter[]
   /** Saved rows, gzipped JSON lines, for pulls that cannot be re-read from a file. */
   rowsFile?: string
@@ -52,6 +54,7 @@ export interface RecordInput {
   kind: HistoryKind
   source: string
   sql?: string
+  agentTrace?: AgentTraceItem[]
   where?: RowFilter[]
   trapsCaught?: number
   scannedBytes?: number
@@ -127,6 +130,7 @@ export class HistoryStore {
         columns: dataset.columns.map(column => column.name),
         source: input.source,
         ...(input.sql?.trim() ? { sql: input.sql.trim() } : {}),
+        ...(input.agentTrace?.length ? { agentTrace: input.agentTrace } : {}),
         ...(input.where?.length ? { where: input.where } : {}),
         ...(saveRows ? { rowsFile: `${id}.jsonl.gz` } : {}),
         ...(dataset.chartConfig ? { chartConfig: dataset.chartConfig } : {}),
@@ -194,6 +198,23 @@ export class HistoryStore {
     }
     catch {}
     return path.join(this.dir, parquetFile)
+  }
+
+  /** Persists enriched upstream SQL or agent trace provenance onto an existing history entry. */
+  updateProvenance(id: string, patch: { sql?: string, agentTrace?: AgentTraceItem[] }): void {
+    if (!this.enabled)
+      return
+    const entry = this.get(id)
+    if (!entry)
+      return
+    if (patch.sql?.trim() && !entry.sql)
+      entry.sql = patch.sql.trim()
+    if (patch.agentTrace?.length)
+      entry.agentTrace = patch.agentTrace
+    try {
+      fs.writeFileSync(path.join(this.dir, `${entry.id}.json`), `${JSON.stringify(entry, null, 2)}\n`)
+    }
+    catch {}
   }
 
   readRows(entry: HistoryEntry): Record<string, unknown>[] {

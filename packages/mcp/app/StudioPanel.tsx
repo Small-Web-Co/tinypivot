@@ -3,6 +3,7 @@ import type { Claim, NoteAttachment, StepCheck, StudioFile, StudioSnapshot } fro
 import type { StudioRun, StudioStep } from './runs'
 import type { AgentDock, OuterAgentDock } from './workspaceLayout'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { collectDataAndFilterTrace, composeFullWorkupSql, summarizeTraceOverview } from '../src/lineage'
 import { groupRuns } from '../src/runs'
 import { postToStudio, uploadToStudio } from './companionApi'
 import { AnswerText, renderInline } from './markdown'
@@ -63,11 +64,13 @@ function shortDate(iso: string): string {
 }
 
 /** A prompt the user can paste into any agent: the question, how it was answered so far, and what they want now. */
-export function buildPrompt(note: string, run?: StudioRun, attachment?: NoteAttachment | null): string {
+export function buildPrompt(note: string, run?: StudioRun, attachment?: NoteAttachment | null, allSteps?: StudioStep[]): string {
   const lines: string[] = []
   if (run) {
     lines.push(`About this TinyPivot question: "${runTitle(run)}".`)
-    const sql = lastStep(run, step => Boolean(step.editableSql))?.editableSql
+    const target = lastStep(run, step => Boolean(step.sql || step.editableSql || step.file))
+    const workupSql = target ? composeFullWorkupSql(target, allSteps ?? run.steps).fullSql : ''
+    const sql = workupSql || target?.sql || target?.editableSql
     if (sql)
       lines.push('', '```sql', sql, '```')
   }
@@ -166,6 +169,7 @@ function assessRunConfidence(
 
 interface VerificationModalProps {
   run: StudioRun
+  allSteps: StudioStep[]
   checks: Record<string, StepCheck[]>
   checkTime?: string
   checking: boolean
@@ -176,6 +180,7 @@ interface VerificationModalProps {
 
 function VerificationModal({
   run,
+  allSteps,
   checks,
   checkTime,
   checking,
@@ -190,6 +195,11 @@ function VerificationModal({
   const missingClaims = claims.filter(c => c.status === 'not-found')
   const confidence = assessRunConfidence(run, claims, checks)
   const verifiableSteps = run.steps.filter(s => s.fingerprint || s.source || s.editableSql || s.sql)
+  const primaryStep = lastStep(run, s => s.tool !== 'reply' && s.tool !== 'note' && Boolean(s.datasetId || s.sql || s.file))
+  const traceItems = useMemo(
+    () => collectDataAndFilterTrace(primaryStep, allSteps),
+    [allSteps, primaryStep],
+  )
   const reportLines = checkTime ? checkReport(run, checks) : []
 
   useEffect(() => {
@@ -318,6 +328,43 @@ function VerificationModal({
             </section>
           )}
 
+          {traceItems.length > 0 && (
+            <section className="tp-verify-section" aria-label="Agent data sources and filtering trace">
+              <div className="tp-verify-section-head">
+                <h4>Data Sources &amp; Filtering Trace</h4>
+                <span className="tp-verify-meta">{`${traceItems.length} step${traceItems.length === 1 ? '' : 's'}`}</span>
+              </div>
+              <ol className="tp-trace-list is-modal">
+                {traceItems.map((item, idx) => (
+                  <li key={item.id} className={`tp-trace-row is-${item.category}`}>
+                    <div className="tp-trace-row-main">
+                      <span className="tp-trace-num">{`${idx + 1}.`}</span>
+                      <span className={`tp-trace-badge is-${item.category}`}>{item.badge}</span>
+                      <span className="tp-trace-row-title">{item.title}</span>
+                      {item.outcome && <span className="tp-trace-outcome">{item.outcome}</span>}
+                    </div>
+                    {((item.sources && item.sources.length > 0) || (item.filters && item.filters.length > 0)) && (
+                      <div className="tp-trace-pills">
+                        {(item.sources ?? []).map(src => (
+                          <span key={src} className="tp-trace-source-pill" title={src}>
+                            <span className="tp-trace-pill-key">src</span>
+                            <code>{src.replace(/^['"]|['"]$/g, '').replace(/^.*[/\\]/, '')}</code>
+                          </span>
+                        ))}
+                        {(item.filters ?? []).map(flt => (
+                          <span key={flt} className="tp-trace-filter-pill" title={flt}>
+                            <span className="tp-trace-pill-key">filter</span>
+                            <code>{flt}</code>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
           {verifiableSteps.length > 0 && (
             <section className="tp-verify-section" aria-label="Underlying query and data steps">
               <div className="tp-verify-section-head">
@@ -364,6 +411,7 @@ function VerificationModal({
 
 interface RunCardProps {
   run: StudioRun
+  allSteps: StudioStep[]
   open: boolean
   activeDatasetId: string
   activeStepId: string | null
@@ -422,7 +470,7 @@ export function CheckReport({ lines, at }: { lines: Array<{ ok: boolean, text: s
 }
 
 /** A clean Q&A card: question prompt, clickable output chips, verified answer, and confidence check trigger. */
-function RunCard({ run, open, activeDatasetId, activeStepId, loaded, checks, checkTimes, checking, busy, onSelect, onOpenStep, onEditSql, onOpenVerify, onCopy }: RunCardProps) {
+function RunCard({ run, allSteps, open, activeDatasetId, activeStepId, loaded, checks, checkTimes, checking, busy, onSelect, onOpenStep, onEditSql, onOpenVerify, onCopy }: RunCardProps) {
   const { answer, checked, allOk } = runBadges(run, checks)
   const claims = answer?.claims ?? []
   const confidence = assessRunConfidence(run, claims, checks)
@@ -433,6 +481,13 @@ function RunCard({ run, open, activeDatasetId, activeStepId, loaded, checks, che
     && Boolean(step.datasetId && (loaded.has(step.datasetId) || step.historyId)),
   )
   const sqlStep = lastStep(run, step => Boolean(step.editableSql || step.sql || step.file))
+  const traceTarget = outputSteps.at(-1) ?? sqlStep
+  const traceItems = useMemo(
+    () => (open ? collectDataAndFilterTrace(traceTarget, allSteps) : []),
+    [allSteps, open, traceTarget],
+  )
+  const traceOverview = useMemo(() => summarizeTraceOverview(traceItems), [traceItems])
+  const [traceStepsOpen, setTraceStepsOpen] = useState(true)
   const fallbackNote = !answer ? lastStep(run, step => step.tool !== 'note' && Boolean(step.why))?.why : undefined
   const hasInspectableCheck = Boolean(claims.length > 0 || run.steps.some(step => step.fingerprint || step.source || step.sql || step.editableSql))
   const checkedAt = checked ? checkTimes[run.id] : undefined
@@ -480,6 +535,52 @@ function RunCard({ run, open, activeDatasetId, activeStepId, loaded, checks, che
                   </button>
                 )
               })}
+            </div>
+          )}
+
+          {traceItems.length > 0 && (traceOverview.sources.length > 0 || traceOverview.filters.length > 0 || traceItems.length > 1) && (
+            <div className="tp-run-trace" aria-label="Sources and filtering trace">
+              <div className="tp-run-trace-head">
+                <span className="tp-run-trace-title">
+                  {`Sources & Filters · ${traceItems.length} step${traceItems.length === 1 ? '' : 's'}`}
+                </span>
+                <button
+                  type="button"
+                  className="tp-run-link"
+                  aria-expanded={traceStepsOpen}
+                  onClick={() => setTraceStepsOpen(prev => !prev)}
+                >
+                  {traceStepsOpen ? 'Hide steps ▴' : 'Steps ▾'}
+                </button>
+              </div>
+              {(traceOverview.sources.length > 0 || traceOverview.filters.length > 0) && (
+                <div className="tp-trace-pills">
+                  {traceOverview.sources.slice(0, 4).map(src => (
+                    <span key={src.full} className="tp-trace-source-pill" title={`Source: ${src.full}`}>
+                      <span className="tp-trace-pill-key">src</span>
+                      <code>{src.label}</code>
+                    </span>
+                  ))}
+                  {traceOverview.filters.slice(0, 5).map(flt => (
+                    <span key={flt} className="tp-trace-filter-pill" title={`Filter: ${flt}`}>
+                      <span className="tp-trace-pill-key">filter</span>
+                      <code>{flt}</code>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {traceStepsOpen && (
+                <ol className="tp-run-trace-steps">
+                  {traceItems.map((item, idx) => (
+                    <li key={item.id} className="tp-run-trace-step">
+                      <span className="tp-trace-num">{`${idx + 1}.`}</span>
+                      <span className={`tp-trace-badge is-${item.category}`}>{item.badge}</span>
+                      <span className="tp-run-trace-step-text">{item.title}</span>
+                      {item.outcome && <span className="tp-trace-outcome">{item.outcome}</span>}
+                    </li>
+                  ))}
+                </ol>
+              )}
             </div>
           )}
 
@@ -1037,6 +1138,7 @@ export function StudioPanel({
                           <RunCard
                             key={run.id}
                             run={run}
+                            allSteps={snapshot.steps}
                             open={run.id === shownId}
                             activeDatasetId={activeDatasetId}
                             activeStepId={activeStepId}
@@ -1062,7 +1164,7 @@ export function StudioPanel({
                                 setAboutId(run.id)
                                 setFocusKey(k => k + 1)
                               }
-                              void copyText(buildPrompt('', run), notify, 'Copied. Paste it into your agent.')
+                              void copyText(buildPrompt('', run, null, snapshot.steps), notify, 'Copied. Paste it into your agent.')
                             }}
                           />
                         ))}
@@ -1108,6 +1210,7 @@ export function StudioPanel({
       {verifyRun && (
         <VerificationModal
           run={verifyRun}
+          allSteps={snapshot.steps}
           checks={checks}
           checkTime={checkTimes[verifyRun.id]}
           checking={checking === verifyRun.id}

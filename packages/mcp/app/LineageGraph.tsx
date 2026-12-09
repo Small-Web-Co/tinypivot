@@ -192,12 +192,13 @@ export function LineageGraph({
     }
   }, [fluffSqlByKey, selectedNode?.dialect, selectedNode?.sql, selectedSqlKey])
 
-  const copySelectedSql = async () => {
-    if (!displayedNodeSql)
+  const copySelectedContent = async () => {
+    const content = selectedNode?.sql ? displayedNodeSql : (selectedNode?.code ?? '')
+    if (!content)
       return
     try {
-      await navigator.clipboard.writeText(displayedNodeSql)
-      notify?.('Copied step SQL')
+      await navigator.clipboard.writeText(content)
+      notify?.(selectedNode?.sql ? 'Copied step SQL' : 'Copied step code')
     }
     catch {
       notify?.('Copy blocked')
@@ -273,7 +274,7 @@ export function LineageGraph({
           {layout.placed.map(({ node, x, y, w, h }) => {
             const matchesCol = !matchingNodeIds || matchingNodeIds.has(node.id)
             const isSelected = selectedNodeId === node.id
-            const canClick = Boolean(node.sql) || Boolean(node.stepId && onJumpToStep)
+            const canClick = Boolean(node.sql || node.code) || Boolean(node.stepId && onJumpToStep)
             return (
               <div
                 key={node.id}
@@ -283,9 +284,12 @@ export function LineageGraph({
                 onMouseEnter={() => setHoveredNodeId(node.id)}
                 onMouseLeave={() => setHoveredNodeId(prev => (prev === node.id ? null : prev))}
                 onClick={() => {
-                  if (node.sql) {
+                  if (node.sql || node.code) {
                     const nextId = selectedNodeId === node.id ? null : node.id
-                    if (onInspectNode) {
+                    if (onInspectNode && node.sql) {
+                      onInspectNode(nextId ? node : null)
+                    }
+                    else if (onInspectNode && node.code) {
                       onInspectNode(nextId ? node : null)
                     }
                     else {
@@ -300,7 +304,11 @@ export function LineageGraph({
                 <div className="tp-lg-node-head">
                   <span className={`tp-lg-badge is-${node.kind}`}>{node.badge}</span>
                   <span className="tp-lg-node-flags">
-                    {node.sql && <span className="tp-lg-sql-chip" title="Click to inspect attached SQL">SQL</span>}
+                    {node.sql
+                      ? <span className="tp-lg-sql-chip" title="Click to inspect attached SQL">SQL</span>
+                      : node.code
+                        ? <span className="tp-lg-sql-chip is-code" title="Click to inspect upstream script or filter pipeline">CODE</span>
+                        : null}
                     {node.stepId && onJumpToStep && <span className="tp-lg-jump" title="Links to earlier session step">↗</span>}
                   </span>
                 </div>
@@ -358,20 +366,22 @@ export function LineageGraph({
         </div>
       </div>
 
-      {!onInspectNode && selectedNode?.sql && (
+      {!onInspectNode && (selectedNode?.sql || selectedNode?.code) && (
         <div ref={inspectRef} className="tp-lg-sql-inspect">
           <div className="tp-lg-sql-inspect-head">
             <span className="tp-lg-sql-inspect-title">
               <strong>{selectedNode.badge}</strong>
               {' · '}
               <code>{selectedNode.fullName ?? selectedNode.title}</code>
-              {selectedNode.dialect && (
-                <span className="tp-lg-sql-dialect">{` · ${selectedNode.dialect}`}</span>
+              {(selectedNode.dialect || selectedNode.language) && (
+                <span className="tp-lg-sql-dialect">{` · ${selectedNode.dialect ?? selectedNode.language}`}</span>
               )}
             </span>
             <div className="tp-lg-sql-inspect-actions">
-              <button type="button" className="tp-run-link" onClick={() => void copySelectedSql()}>Copy SQL</button>
-              {onOpenSql && (
+              <button type="button" className="tp-run-link" onClick={() => void copySelectedContent()}>
+                {selectedNode.sql ? 'Copy SQL' : 'Copy code'}
+              </button>
+              {onOpenSql && selectedNode.sql && (
                 <button
                   type="button"
                   className="tp-run-link"
@@ -388,7 +398,9 @@ export function LineageGraph({
               <button type="button" className="tp-run-link" onClick={() => setInternalSelectedNodeId(null)}>Close</button>
             </div>
           </div>
-          <pre className="tp-ws-fyi-code" style={{ fontSize: `${sqlFontSize}px` }}><code>{displayedNodeSql}</code></pre>
+          <pre className="tp-ws-fyi-code" style={{ fontSize: `${sqlFontSize}px` }}>
+            <code>{selectedNode.sql ? displayedNodeSql : selectedNode.code}</code>
+          </pre>
         </div>
       )}
     </div>

@@ -8,7 +8,7 @@ import type { DropEdge, WorkspaceLayout, WorkspacePaneId } from './workspaceLayo
 import { EXTENDED_THEMES, isExtendedTheme, isUnifiedTheme } from '@smallwebco/tinypivot-core'
 import { DataGrid } from '@smallwebco/tinypivot-react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { extractSqlLineage } from '../src/lineage'
+import { collectDataAndFilterTrace, composeFullWorkupSql, extractSqlLineage, summarizeTraceOverview } from '../src/lineage'
 import { exportChartElementToGif, exportChartElementToPng, unfocusChart } from './exportChartImage'
 import { ShareCardModal } from './ShareCardModal'
 import { extractSocialCardSource } from './socialCard'
@@ -358,16 +358,46 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
   const activeDragPane = externalDragPane ?? dragPane
 
   const chartMetaFooter = useMemo(() => {
+    const steps = allSteps ?? []
+    const workup = composeFullWorkupSql(activeStep, steps, { viewMode: visualMode, chartConfig, pivotConfig })
+    const effectiveSql = workup.fullSql || sqlText
+    const traceItems = collectDataAndFilterTrace(activeStep, steps, {
+      viewMode: visualMode,
+      chartConfig,
+      pivotConfig,
+      filterFields,
+    })
+    const overview = summarizeTraceOverview(traceItems)
+
     const tool = sqlTool ?? activeStep?.sqlTool ?? activeStep?.tool
-    const connector = tool ? CONNECTOR_LABELS[tool] : undefined
-    const lineage = sqlText ? extractSqlLineage(sqlText) : null
-    const sourceTables = (lineage?.sources ?? []).filter(s => !s.startsWith('\'')).slice(0, 2)
-    const sourceLabel = connector
-      ? (sourceTables.length > 0 ? `${connector} · ${sourceTables.join(', ')}` : connector)
-      : (activeStep?.file ? `Local file · ${activeStep.file.split(/[\\/]/).pop()}` : sourceTables.length > 0 ? sourceTables.join(', ') : undefined)
-    const filters = sqlText ? summarizeSqlFilters(sqlText) : []
-    return { sourceLabel, filters }
-  }, [activeStep?.file, activeStep?.sqlTool, activeStep?.tool, sqlText, sqlTool])
+    const connector = tool ? CONNECTOR_LABELS[tool] : (workup.dialectLabel ? workup.dialectLabel.replace(/\s+SQL$/i, '') : undefined)
+    const lineage = effectiveSql ? extractSqlLineage(effectiveSql) : null
+    const fileBase = activeStep?.file ? activeStep.file.split(/[\\/]/).pop() : undefined
+    const sqlTables = (lineage?.sources ?? []).filter(s => !s.startsWith('\'') && !/\.(?:csv|tsv|parquet|json|jsonl|xlsx)$/i.test(s))
+    const upstreamSources = (sqlTables.length > 0 ? sqlTables : overview.sources.map(s => s.label))
+      .filter(lbl => !fileBase || lbl.toLowerCase() !== fileBase.toLowerCase())
+      .slice(0, 2)
+
+    let sourceLabel: string | undefined
+    if (fileBase) {
+      sourceLabel = upstreamSources.length > 0
+        ? `${upstreamSources.join(', ')} → ${fileBase}`
+        : `Local file · ${fileBase}`
+    }
+    else if (connector) {
+      sourceLabel = upstreamSources.length > 0 ? `${connector} · ${upstreamSources.join(', ')}` : connector
+    }
+    else if (upstreamSources.length > 0) {
+      sourceLabel = upstreamSources.join(', ')
+    }
+
+    const mergedFilters: string[] = []
+    for (const pred of [...overview.filters, ...(effectiveSql ? summarizeSqlFilters(effectiveSql) : [])]) {
+      if (pred && !mergedFilters.some(existing => existing.toLowerCase() === pred.toLowerCase()))
+        mergedFilters.push(pred)
+    }
+    return { sourceLabel, filters: mergedFilters.slice(0, 4) }
+  }, [activeStep, allSteps, chartConfig, filterFields, pivotConfig, sqlText, sqlTool, visualMode])
 
   const handleOpenShareCard = useCallback((mode: 'chart' | 'pivot' | 'grid') => {
     setExportMenuOpen(false)

@@ -399,6 +399,40 @@ function lastUserText(messages: unknown): string {
   return "";
 }
 
+function extractTurnToolCalls(messages: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(messages)) return [];
+  let start = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i] as { role?: string };
+    if (m?.role === "user") {
+      start = i;
+      break;
+    }
+  }
+  const calls: Array<Record<string, unknown>> = [];
+  const byId = new Map<string, Record<string, unknown>>();
+  for (let i = start; i < messages.length; i++) {
+    const msg = messages[i] as { role?: string; toolCallId?: string; isError?: boolean; content?: unknown };
+    if (msg?.role === "assistant" && Array.isArray(msg.content)) {
+      for (const part of msg.content) {
+        const tc = part as { type?: string; id?: string; name?: string; arguments?: unknown };
+        if (tc?.type !== "toolCall" || !tc.name || isTinyPivotTool(tc.name)) continue;
+        const entry: Record<string, unknown> = { id: tc.id, name: tc.name, input: tc.arguments };
+        calls.push(entry);
+        if (tc.id) byId.set(tc.id, entry);
+      }
+    } else if (msg?.role === "toolResult") {
+      const target = (msg.toolCallId ? byId.get(msg.toolCallId) : undefined) ?? calls.at(-1);
+      if (target) {
+        const out = extractMessageText(msg.content);
+        if (out) target.output = out.slice(0, 3000);
+        if (msg.isError) target.isError = true;
+      }
+    }
+  }
+  return calls.slice(-25);
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function createStudioBridge(pi: any) {
   let studioUrl: string | undefined;
@@ -524,7 +558,11 @@ function createStudioBridge(pi: any) {
       if (!wasFromStudio && relayKey === lastRelayedReply) return;
       lastRelayedReply = relayKey;
       const ask = wasFromStudio ? "" : lastUserText(messages);
-      await postToStudio(studioUrl, studioSessionId, "/api/studio/reply", ask ? { text, ask } : { text });
+      const toolCalls = extractTurnToolCalls(messages);
+      const payload: Record<string, unknown> = { text };
+      if (ask) payload.ask = ask;
+      if (toolCalls.length > 0) payload.toolCalls = toolCalls;
+      await postToStudio(studioUrl, studioSessionId, "/api/studio/reply", payload);
     },
     /** Each card in full colour from the Studio (lines in each series' colour), or null. */
     async colouredCards(cards: string[]): Promise<Array<string | null>> {

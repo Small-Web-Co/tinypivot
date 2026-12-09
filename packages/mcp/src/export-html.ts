@@ -1,9 +1,9 @@
 import type { ChartConfig, ChartThemePreset } from '@smallwebco/tinypivot-core'
 import type { StepLineage } from './lineage.js'
-import type { Claim } from './studio-protocol.js'
+import type { AgentTraceItem, Claim } from './studio-protocol.js'
 import type { Studio } from './studio.js'
 import { EXTENDED_THEMES, isExtendedTheme } from '@smallwebco/tinypivot-core'
-import { buildStepLineage } from './lineage.js'
+import { buildStepLineage, collectDataAndFilterTrace, composeFullWorkupSql } from './lineage.js'
 import { groupRuns } from './runs.js'
 import { compactSqlInLists } from './sql-in-list.js'
 
@@ -163,15 +163,24 @@ function renderDataTable(rows: Record<string, unknown>[], cellId: string, label?
   </details>`
 }
 
-function renderLineageHtml(lineage: StepLineage): string {
+function renderLineageHtml(lineage: StepLineage, traceItems: AgentTraceItem[]): string {
   const pills = lineage.nodes.map((node, i) => {
     const tip = node.details.length ? ` title="${escapeHtml(node.details.join(' | '))}"` : ''
     const arrow = i > 0 ? '<span class="lin-arrow">→</span>' : ''
     return `${arrow}<span class="lin-node lin-${node.stage}"${tip}><span class="lin-lbl">${escapeHtml(node.label)}</span><span class="lin-val">${escapeHtml(node.summary)}</span></span>`
   }).join('')
   const detailLines = lineage.nodes.flatMap(n => n.details.map(d => `<li><strong>${escapeHtml(n.label)}:</strong> ${escapeHtml(d)}</li>`))
+  const traceLines = traceItems.map((item, idx) => {
+    const metaParts = [
+      item.sources?.length ? `sources: ${item.sources.join(', ')}` : '',
+      item.filters?.length ? `filters: ${item.filters.join(' · ')}` : '',
+      item.outcome ?? '',
+    ].filter(Boolean)
+    return `<li><strong>${idx + 1}. [${escapeHtml(item.badge)}]</strong> ${escapeHtml(item.title)}${metaParts.length ? ` <em>(${escapeHtml(metaParts.join(' | '))})</em>` : ''}</li>`
+  })
   return `<div class="lineage-box">
     <div class="lineage-chain">${pills}</div>
+    ${traceLines.length ? `<details class="lineage-more" open><summary>Data Sources &amp; Filtering Trace (${traceLines.length} step${traceLines.length === 1 ? '' : 's'})</summary><ul>${traceLines.join('')}</ul></details>` : ''}
     ${detailLines.length ? `<details class="lineage-more"><summary>Proof of work &amp; aggregation details</summary><ul>${detailLines.join('')}</ul></details>` : ''}
   </div>`
 }
@@ -239,8 +248,7 @@ export async function buildStandaloneHtmlReport(
       }
       catch {}
 
-      const stepSql = step.formattedSql ?? step.editableSql ?? step.sql
-      const lineage = buildStepLineage(stepSql ? { ...step, sql: stepSql } : step, steps, {
+      const lineage = buildStepLineage(step, steps, {
         datasetName: step.datasetName,
         rowCount: rows.length || step.rows,
         columnCount: rows[0] ? Object.keys(rows[0]).length : step.columns?.length,
@@ -248,6 +256,17 @@ export async function buildStandaloneHtmlReport(
         chartConfig: chartCfg,
         pivotConfig: pivotCfg,
       })
+      const workup = composeFullWorkupSql(step, steps, {
+        viewMode: step.viewMode,
+        chartConfig: chartCfg,
+        pivotConfig: pivotCfg,
+      })
+      const traceItems = collectDataAndFilterTrace(step, steps, {
+        viewMode: step.viewMode,
+        chartConfig: chartCfg,
+        pivotConfig: pivotCfg,
+      })
+      const stepSql = workup.fullSql || step.formattedSql || step.sql || step.editableSql
 
       // Include underlying source rows when this step aggregates an earlier table in the same session.
       let underlyingTableHtml = ''
@@ -280,7 +299,7 @@ export async function buildStandaloneHtmlReport(
           <strong>${escapeHtml(step.datasetName ?? step.why ?? 'View')}</strong>
           <span class="meta">${rows.length.toLocaleString('en-US')} rows${step.view ? ` · ${escapeHtml(step.view)}` : ''}</span>
         </header>
-        ${renderLineageHtml(lineage)}
+        ${renderLineageHtml(lineage, traceItems)}
         ${sqlHtml}
         ${svg ? `<div class="chart-wrap">${svg}</div>` : ''}
         ${table}

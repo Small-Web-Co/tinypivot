@@ -1,5 +1,6 @@
 import type { ChartConfig, PivotConfig } from '@smallwebco/tinypivot-core'
 import type { StudioRun } from './runs'
+import { collectDataAndFilterTrace, composeFullWorkupSql } from '../src/lineage'
 import { runTitle } from './runs'
 
 /**
@@ -124,6 +125,8 @@ export function exportNotebookMarkdown(runs: StudioRun[]): string {
     '',
   ]
 
+  const allSteps = runs.flatMap(r => r.steps)
+
   runs.forEach((run, index) => {
     lines.push(`## ${index + 1}. ${runTitle(run)}`, '')
     const answer = [...run.steps].reverse().find(s => s.tool === 'reply')
@@ -137,7 +140,29 @@ export function exportNotebookMarkdown(runs: StudioRun[]): string {
         .filter(Boolean)
         .join(' · ')
       lines.push(`### ${label}${meta ? ` (${meta})` : ''}`, '')
-      const sql = step.formattedSql ?? step.editableSql ?? step.sql
+      const workup = composeFullWorkupSql(step, allSteps, {
+        viewMode: step.viewMode,
+        chartConfig: step.chartConfig,
+        pivotConfig: step.pivotConfig,
+      })
+      const traceItems = collectDataAndFilterTrace(step, allSteps, {
+        viewMode: step.viewMode,
+        chartConfig: step.chartConfig,
+        pivotConfig: step.pivotConfig,
+      })
+      if (traceItems.length > 0) {
+        lines.push('**Data Sources & Filtering Trace**', '')
+        traceItems.forEach((item, idx) => {
+          const extras = [
+            item.sources?.length ? `sources: ${item.sources.join(', ')}` : null,
+            item.filters?.length ? `filters: ${item.filters.join(' · ')}` : null,
+            item.outcome ?? null,
+          ].filter(Boolean).join(' | ')
+          lines.push(`${idx + 1}. **[${item.badge}]** ${item.title}${extras ? ` _(${extras})_` : ''}`)
+        })
+        lines.push('')
+      }
+      const sql = workup.fullSql || step.formattedSql || step.sql || step.editableSql
       if (sql) {
         lines.push('```sql', sql.trim(), '```', '')
       }

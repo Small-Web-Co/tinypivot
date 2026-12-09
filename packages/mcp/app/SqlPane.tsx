@@ -1,6 +1,6 @@
 import type { ChartConfig, PivotConfig } from '@smallwebco/tinypivot-core'
 import type { LineageGraphNode, LineageStep, WorkupStage } from '../src/lineage'
-import type { SqlConnectorInfo, StepRevision, TransformStep } from '../src/studio-protocol'
+import type { AgentTraceItem, SqlConnectorInfo, StepRevision, TransformStep } from '../src/studio-protocol'
 import { SQLDialect, sql as sqlLanguage } from '@codemirror/lang-sql'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { Compartment, Prec } from '@codemirror/state'
@@ -8,7 +8,7 @@ import { keymap } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { basicSetup, EditorView } from 'codemirror'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { buildStepLineage, composeFullWorkupSql } from '../src/lineage'
+import { buildStepLineage, collectDataAndFilterTrace, composeFullWorkupSql, summarizeTraceOverview } from '../src/lineage'
 import { buildReactSnippet } from './chartTransform'
 import { postToStudio } from './companionApi'
 import { LineageGraph } from './LineageGraph'
@@ -417,6 +417,187 @@ function WarehouseConnectMenu({
   )
 }
 
+function shortSourceLabel(src: string): string {
+  const unquoted = src.replace(/^['"]|['"]$/g, '')
+  if (unquoted.includes('/') || unquoted.includes('\\'))
+    return unquoted.replace(/^.*[/\\]/, '')
+  return unquoted
+}
+
+function dialectKeyFromLabel(label?: string): string | undefined {
+  if (!label)
+    return undefined
+  const lower = label.toLowerCase()
+  if (lower.includes('snowflake'))
+    return 'snowflake'
+  if (lower.includes('bigquery'))
+    return 'bigquery'
+  if (lower.includes('postgres'))
+    return 'postgres'
+  if (lower.includes('databricks'))
+    return 'databricks'
+  if (lower.includes('clickhouse'))
+    return 'clickhouse'
+  if (lower.includes('mysql'))
+    return 'mysql'
+  return 'duckdb'
+}
+
+interface DataFilterTracePanelProps {
+  items: AgentTraceItem[]
+  defaultOpen?: boolean
+  resetKey?: string
+  sqlFontSize?: number
+  activeTraceId?: string | null
+  onInspectSql?: (sql: string, dialect?: string, item?: AgentTraceItem) => void
+  notify: (message: string) => void
+}
+
+export function DataFilterTracePanel({
+  items,
+  defaultOpen = true,
+  resetKey,
+  sqlFontSize = SQL_FONT_DEFAULT,
+  activeTraceId,
+  onInspectSql,
+  notify,
+}: DataFilterTracePanelProps) {
+  const [open, setOpen] = useState(defaultOpen)
+  const [openCodeId, setOpenCodeId] = useState<string | null>(null)
+  const overview = useMemo(() => summarizeTraceOverview(items), [items])
+
+  useEffect(() => {
+    setOpen(defaultOpen)
+    setOpenCodeId(null)
+  }, [defaultOpen, resetKey])
+
+  if (items.length === 0)
+    return null
+
+  const copySnippet = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      notify(`Copied ${label}`)
+    }
+    catch {
+      notify('Could not copy to clipboard')
+    }
+  }
+
+  return (
+    <div className={`tp-trace-panel ${open ? 'is-open' : ''}`} aria-label="Agent data sources and filtering trace">
+      <button
+        type="button"
+        className="tp-trace-head"
+        aria-expanded={open}
+        onClick={() => setOpen(prev => !prev)}
+      >
+        <span className="tp-trace-head-left">
+          <span className="tp-trace-caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
+          <span className="tp-trace-title">Data Sources &amp; Filtering Trace</span>
+          <span className="tp-trace-counts">
+            {`${items.length} step${items.length === 1 ? '' : 's'}`}
+            {overview.sources.length > 0 && ` · ${overview.sources.length} source${overview.sources.length === 1 ? '' : 's'}`}
+            {overview.filters.length > 0 && ` · ${overview.filters.length} filter${overview.filters.length === 1 ? '' : 's'}`}
+          </span>
+        </span>
+        {!open && (overview.sources.length > 0 || overview.filters.length > 0) && (
+          <span className="tp-trace-head-preview">
+            {overview.sources.slice(0, 2).map(src => (
+              <span key={src.full} className="tp-trace-source-pill" title={src.full}>{src.label}</span>
+            ))}
+            {overview.filters.slice(0, 2).map(flt => (
+              <span key={flt} className="tp-trace-filter-pill" title={flt}>{flt}</span>
+            ))}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <ol className="tp-trace-list">
+          {items.map((item, idx) => {
+            const isActive = activeTraceId === item.id
+            const isCodeOpen = openCodeId === item.id
+            const outFile = item.outputFile ? shortSourceLabel(item.outputFile) : undefined
+            return (
+              <li key={item.id} className={`tp-trace-row is-${item.category} ${isActive ? 'is-active' : ''}`}>
+                <div className="tp-trace-row-main">
+                  <span className="tp-trace-num">{`${idx + 1}.`}</span>
+                  <span className={`tp-trace-badge is-${item.category}`}>{item.badge}</span>
+                  <span className="tp-trace-row-title" title={item.title}>{item.title}</span>
+                  {outFile && (
+                    <span className="tp-trace-out-pill" title={`Wrote ${item.outputFile}`}>
+                      {`→ ${outFile}`}
+                    </span>
+                  )}
+                  {item.outcome && <span className="tp-trace-outcome">{item.outcome}</span>}
+                  <span className="tp-trace-actions">
+                    {item.sql && onInspectSql && (
+                      <button
+                        type="button"
+                        className={`tp-trace-act-btn ${isActive ? 'is-active' : ''}`}
+                        title="Load this step's SQL into the editor"
+                        onClick={() => onInspectSql(item.sql!, dialectKeyFromLabel(item.dialect), item)}
+                      >
+                        {isActive ? 'Viewing SQL' : 'SQL'}
+                      </button>
+                    )}
+                    {item.code && (
+                      <button
+                        type="button"
+                        className={`tp-trace-act-btn ${isCodeOpen ? 'is-active' : ''}`}
+                        title="Inspect upstream script or filter code"
+                        onClick={() => setOpenCodeId(prev => (prev === item.id ? null : item.id))}
+                      >
+                        {isCodeOpen ? 'Hide code' : 'Code'}
+                      </button>
+                    )}
+                  </span>
+                </div>
+
+                {((item.sources && item.sources.length > 0) || (item.filters && item.filters.length > 0)) && (
+                  <div className="tp-trace-pills">
+                    {(item.sources ?? []).map(src => (
+                      <span key={src} className="tp-trace-source-pill" title={`Source: ${src}`}>
+                        <span className="tp-trace-pill-key">src</span>
+                        <code>{shortSourceLabel(src)}</code>
+                      </span>
+                    ))}
+                    {(item.filters ?? []).map(flt => (
+                      <span key={flt} className="tp-trace-filter-pill" title={`Filter: ${flt}`}>
+                        <span className="tp-trace-pill-key">filter</span>
+                        <code>{flt}</code>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {isCodeOpen && item.code && (
+                  <div className="tp-trace-code-box">
+                    <div className="tp-trace-code-bar">
+                      <span>{item.language ? item.language.toUpperCase() : item.badge}</span>
+                      <button
+                        type="button"
+                        className="tp-run-link"
+                        onClick={() => void copySnippet(item.code!, item.title)}
+                      >
+                        Copy
+                      </button>
+                    </div>
+                    <pre className="tp-transform-code" style={{ fontSize: `${Math.max(11, sqlFontSize - 1)}px` }}>
+                      <code>{item.code}</code>
+                    </pre>
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ol>
+      )}
+    </div>
+  )
+}
+
 /**
  * Proof-of-work Lineage panel: shows underlying source/rows -> SQL filters & aggregations ->
  * output Data Frame & fingerprint hash -> client-side Chart/Pivot aggregation + copyable TS spec.
@@ -455,6 +636,10 @@ export function LineageProofPanel({
     () => buildStepLineage(step, allSteps, { datasetName, rowCount, columnCount, viewMode, chartConfig, pivotConfig, filterFields }),
     [allSteps, chartConfig, columnCount, datasetName, filterFields, pivotConfig, rowCount, step, viewMode],
   )
+  const traceItems = useMemo(
+    () => collectDataAndFilterTrace(step, allSteps, { viewMode, chartConfig, pivotConfig, filterFields }),
+    [allSteps, chartConfig, filterFields, pivotConfig, step, viewMode],
+  )
   const tsCode = useMemo(
     () => buildReactSnippet({ datasetName, viewMode, chartConfig, pivotConfig, filterFields }),
     [chartConfig, datasetName, filterFields, pivotConfig, viewMode],
@@ -474,7 +659,7 @@ export function LineageProofPanel({
     <div className="tp-ws-fyi">
       <div className="tp-lg-toolbar" aria-label="Lineage graph controls">
         <span className="tp-lg-hint">
-          Click any step or CTE with SQL to inspect it · click any column pill to trace across tables &amp; visuals
+          Click any step or CTE with SQL/code to inspect it · click any column pill to trace across tables &amp; visuals
         </span>
         <div className="tp-ws-fyi-actions">
           {step?.fingerprint && (
@@ -496,6 +681,15 @@ export function LineageProofPanel({
         sqlFontSize={sqlFontSize}
         onJumpToStep={onJumpToStep}
         onOpenSql={onOpenSql}
+        notify={notify}
+      />
+
+      <DataFilterTracePanel
+        items={traceItems}
+        defaultOpen={true}
+        resetKey={step?.id}
+        sqlFontSize={sqlFontSize}
+        onInspectSql={onOpenSql ? (stepSql, dialect) => onOpenSql(stepSql, dialect) : undefined}
         notify={notify}
       />
 
@@ -549,6 +743,9 @@ export function SqlPane({
     label: string
     badge: string
     dialect?: string
+    code?: string
+    language?: string
+    traceId?: string
     stepId?: string
     graphNodeId?: string
   } | null>(null)
@@ -571,6 +768,17 @@ export function SqlPane({
       : composeFullWorkupSql(activeStep, allSteps, { viewMode: visualMode, chartConfig, pivotConfig })),
     [activeStep, allSteps, chartConfig, isOverride, pivotConfig, visualMode],
   )
+  const dataFilterTrace = useMemo(
+    () => (isOverride
+      ? []
+      : collectDataAndFilterTrace(activeStep, allSteps, {
+          viewMode: visualMode,
+          chartConfig,
+          pivotConfig,
+          filterFields,
+        })),
+    [activeStep, allSteps, chartConfig, filterFields, isOverride, pivotConfig, visualMode],
+  )
   const connectedLineage = useMemo(
     () => (connectedGraphOpen && !collapsed && codeTab === 'sql'
       ? buildStepLineage(activeStep, allSteps, {
@@ -590,10 +798,10 @@ export function SqlPane({
   const effectiveSyncKey = showingComposedFullCte ? `${syncKey}:full` : `${syncKey}:step`
   const resolvedSql = showingComposedFullCte && workup?.fullSql
     ? formatSql(workup.fullSql)
-    : (workup?.isLocalFileOnly && workup.stepSql
+    : ((workup?.isLocalFileOnly || workup?.isComposed) && workup?.stepSql
         ? formatSql(workup.stepSql)
         : (sql || starterSql(tables, datasetId)))
-  const effectiveFluffed = !showingComposedFullCte && !workup?.isLocalFileOnly && sqlFormattedByFluff
+  const effectiveFluffed = !showingComposedFullCte && !workup?.isLocalFileOnly && !workup?.localFileName && sqlFormattedByFluff
   const [draftSql, setDraftSql] = useState(() => resolvedSql)
 
   const sqlHostRef = useRef<HTMLDivElement | null>(null)
@@ -855,28 +1063,20 @@ export function SqlPane({
       applySqlToEditor(target, workup?.dialectId ?? sqlfluffDialect, false)
   }, [applySqlToEditor, hasFullWorkup, resolvedSql, sqlfluffDialect, workup?.dialectId, workup?.fullSql])
 
-  const dialectKeyFromLabel = (label?: string): string | undefined => {
-    if (!label)
-      return undefined
-    const lower = label.toLowerCase()
-    if (lower.includes('snowflake'))
-      return 'snowflake'
-    if (lower.includes('bigquery'))
-      return 'bigquery'
-    if (lower.includes('postgres'))
-      return 'postgres'
-    if (lower.includes('databricks'))
-      return 'databricks'
-    if (lower.includes('clickhouse'))
-      return 'clickhouse'
-    if (lower.includes('mysql'))
-      return 'mysql'
-    return 'duckdb'
-  }
-
   const inspectWorkupStage = useCallback((stage: WorkupStage) => {
     if (inspectedStage?.id === stage.id) {
       resetToFullWorkup()
+      return
+    }
+    if (!stage.sql && stage.code) {
+      setInspectedStage({
+        id: stage.id,
+        label: stage.label,
+        badge: stage.badge,
+        code: stage.code,
+        language: stage.language,
+        stepId: stage.stepId,
+      })
       return
     }
     setInspectedStage({
@@ -886,11 +1086,45 @@ export function SqlPane({
       dialect: stage.dialect,
       stepId: stage.stepId,
     })
-    applySqlToEditor(stage.sql, dialectKeyFromLabel(stage.dialect), true)
+    if (stage.sql)
+      applySqlToEditor(stage.sql, dialectKeyFromLabel(stage.dialect), true)
   }, [applySqlToEditor, inspectedStage?.id, resetToFullWorkup])
 
+  const inspectTraceItemSql = useCallback((stepSql: string, dialect?: string, item?: AgentTraceItem) => {
+    if (item && inspectedStage?.traceId === item.id) {
+      resetToFullWorkup()
+      return
+    }
+    if (item) {
+      setInspectedStage({
+        id: `trace:${item.id}`,
+        label: item.title,
+        badge: item.badge,
+        dialect: item.dialect,
+        traceId: item.id,
+      })
+    }
+    applySqlToEditor(stepSql, dialect, true)
+  }, [applySqlToEditor, inspectedStage?.traceId, resetToFullWorkup])
+
   const inspectGraphNode = useCallback((node: LineageGraphNode | null) => {
-    if (!node || !node.sql) {
+    if (!node) {
+      resetToFullWorkup()
+      return
+    }
+    if (!node.sql && node.code) {
+      setInspectedStage({
+        id: `graph:${node.id}`,
+        label: node.title,
+        badge: node.badge,
+        code: node.code,
+        language: node.language,
+        stepId: node.stepId,
+        graphNodeId: node.id,
+      })
+      return
+    }
+    if (!node.sql) {
       resetToFullWorkup()
       return
     }
@@ -958,6 +1192,8 @@ export function SqlPane({
   )
   const revisionCount = stepRevisions?.length ?? 0
   const isLocalFileMode = Boolean(workup?.isLocalFileOnly || workup?.isInlineDataOnly)
+  const hasUpstreamFileWorkup = Boolean(workup?.localFileName && !isLocalFileMode)
+  const stepScopeLabel = hasUpstreamFileWorkup ? 'Local SQL' : 'Step SQL'
   const warehouseLabel = workup?.dialectLabel ?? (activeSqlTool ? WAREHOUSE_DIALECT_LABELS[activeSqlTool] : undefined)
 
   const postSqlTransforms = useMemo<TransformStep[]>(() => {
@@ -1111,7 +1347,7 @@ export function SqlPane({
                           title="Only this local DuckDB step (editable & runnable locally)"
                           onClick={() => { setInspectedStage(null); setSqlScope('step') }}
                         >
-                          Step SQL
+                          {stepScopeLabel}
                         </button>
                       </div>
                     )}
@@ -1371,7 +1607,7 @@ export function SqlPane({
                                 className="tp-mcp-theme-option"
                                 onClick={() => { setOverflowOpen(false); setSqlScope(s => (s === 'full' ? 'step' : 'full')) }}
                               >
-                                <span className="tp-mcp-theme-opt-label">{sqlScope === 'full' ? 'Switch to Step SQL' : 'Switch to Full CTE'}</span>
+                                <span className="tp-mcp-theme-opt-label">{sqlScope === 'full' ? `Switch to ${stepScopeLabel}` : 'Switch to Full CTE'}</span>
                               </button>
                             )}
                             {revisionCount > 0 && !showLeftExtrasInline && stepRevisions && (
@@ -1529,6 +1765,94 @@ export function SqlPane({
                   onOpenSql={openLineageSql}
                   notify={notify}
                 />
+              </div>
+            )}
+            {dataFilterTrace.length > 0 && (
+              <DataFilterTracePanel
+                items={dataFilterTrace}
+                defaultOpen={false}
+                resetKey={activeStep?.id ?? syncKey}
+                sqlFontSize={sqlFontSize}
+                activeTraceId={inspectedStage?.traceId ?? null}
+                onInspectSql={inspectTraceItemSql}
+                notify={notify}
+              />
+            )}
+            {inspectedStage?.code && (
+              <div className="tp-trace-stage-code" role="region" aria-label={`Code for ${inspectedStage.label}`}>
+                <div className="tp-trace-code-bar">
+                  <span>
+                    <strong>{inspectedStage.badge}</strong>
+                    {` · ${inspectedStage.label}`}
+                    {inspectedStage.language ? ` (${inspectedStage.language})` : ''}
+                  </span>
+                  <span className="tp-trace-actions">
+                    <button
+                      type="button"
+                      className="tp-run-link"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(inspectedStage.code!)
+                          .then(() => notify('Copied stage code'))
+                          .catch(() => notify('Could not copy to clipboard'))
+                      }}
+                    >
+                      Copy code
+                    </button>
+                    <button type="button" className="tp-run-link" onClick={resetToFullWorkup}>Close</button>
+                  </span>
+                </div>
+                <pre className="tp-transform-code" style={{ fontSize: `${Math.max(11, sqlFontSize - 1)}px` }}>
+                  <code>{inspectedStage.code}</code>
+                </pre>
+              </div>
+            )}
+            {hasUpstreamFileWorkup && (
+              <div className="tp-sql-provenance-note" role="note">
+                <div className="tp-sql-file-note-copy">
+                  <span className="tp-sql-prov-badge">
+                    {showingComposedFullCte ? 'CSV Workup' : 'Local DuckDB'}
+                  </span>
+                  <span>
+                    {showingComposedFullCte
+                      ? (
+                          <>
+                            Showing upstream SQL workup that produced
+                            {' '}
+                            <code>{workup?.localFileName}</code>
+                            .
+                          </>
+                        )
+                      : (
+                          <>
+                            Querying local CSV snapshot
+                            {' '}
+                            <code>{workup?.localFileName}</code>
+                            {' directly in DuckDB.'}
+                          </>
+                        )}
+                  </span>
+                </div>
+                <div className="tp-sql-file-note-actions">
+                  {showingComposedFullCte
+                    ? (
+                        <button
+                          type="button"
+                          className="tp-mcp-btn"
+                          onClick={() => { setInspectedStage(null); setSqlScope('step') }}
+                        >
+                          Query CSV locally
+                        </button>
+                      )
+                    : (
+                        <button
+                          type="button"
+                          className="tp-mcp-btn"
+                          onClick={resetToFullWorkup}
+                        >
+                          Show upstream workup SQL
+                        </button>
+                      )}
+                </div>
               </div>
             )}
             {isLocalFileMode && (

@@ -41,7 +41,7 @@ export const DEFAULT_AGENT_HEIGHT_PX = 260
 export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayout = {
   rows: [['sql'], ['visual'], ['data']],
   collapsed: { sql: true, visual: false, data: false, agent: false },
-  heightWeights: { sql: 38, visual: 62, data: 32, agent: 42 },
+  heightWeights: { sql: 48, visual: 62, data: 32, agent: 42 },
   widthWeights: { sql: 40, visual: 58, data: 42, agent: 36 },
   agentSide: 'left',
   agentDock: 'left',

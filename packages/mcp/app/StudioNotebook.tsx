@@ -4,13 +4,13 @@ import type { StudioStep } from './runs'
 import { EXTENDED_THEMES, isExtendedTheme, isUnifiedTheme } from '@smallwebco/tinypivot-core'
 import { DataGrid } from '@smallwebco/tinypivot-react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { buildStepLineage } from '../src/lineage'
+import { buildStepLineage, collectDataAndFilterTrace, composeFullWorkupSql } from '../src/lineage'
 import { groupRuns } from '../src/runs'
 import { exportNotebookMarkdown } from './chartTransform'
 import { postToStudio } from './companionApi'
 import { checkReport, claimSummary, lastStep, runTitle } from './runs'
-import { shownSql, sqlOneLine } from './sqlFormat'
-import { LineageProofPanel } from './SqlPane'
+import { formatSql, shownSql, sqlOneLine } from './sqlFormat'
+import { DataFilterTracePanel, LineageProofPanel } from './SqlPane'
 import { AnswerText, buildPrompt, CheckReport, clockTime, NoteComposer, OfflineAgent, renderInline, SessionsList, useChecks } from './StudioPanel'
 
 /**
@@ -89,23 +89,42 @@ function NotebookOutputCell({
   const [viewMode, setViewMode] = useState<'chart' | 'pivot' | 'grid'>(() => toCellViewMode(step.viewMode))
   const [codeOpen, setCodeOpen] = useState(defaultCodeOpen)
   const [codeTab, setCodeTab] = useState<'sql' | 'fyi'>('sql')
+  const [sqlScope, setSqlScope] = useState<'full' | 'step'>('full')
   const [dataOpen, setDataOpen] = useState(false)
   const [sourceOpen, setSourceOpen] = useState(false)
   const [sourceRows, setSourceRows] = useState<Record<string, unknown>[] | null>(null)
   const [sourceLoading, setSourceLoading] = useState(false)
   const [revisionsOpen, setRevisionsOpen] = useState(false)
-  const [sqlDraft, setSqlDraft] = useState(() => shownSql(step))
   const [saving, setSaving] = useState(false)
   const [cellError, setCellError] = useState<string | null>(null)
+
+  const rawRows = data?.rows ?? []
+  const columnCount = rawRows.length > 0 ? Object.keys(rawRows[0]).length : (step.columns?.length ?? 0)
+  const baseChart = data?.chartConfig ?? step.chartConfig ?? undefined
+  const basePivot = data?.pivotConfig ?? step.pivotConfig ?? undefined
+
+  const workup = useMemo(
+    () => composeFullWorkupSql(step, allSteps, { viewMode, chartConfig: baseChart, pivotConfig: basePivot }),
+    [allSteps, baseChart, basePivot, step, viewMode],
+  )
+  const resolvedCellSql = useMemo(() => {
+    if (workup.isComposed || workup.isLocalFileOnly || workup.isInlineDataOnly) {
+      const target = sqlScope === 'full' ? workup.fullSql : workup.stepSql
+      return target ? formatSql(target) : shownSql(step)
+    }
+    return shownSql(step)
+  }, [sqlScope, step, workup.fullSql, workup.isComposed, workup.isInlineDataOnly, workup.isLocalFileOnly, workup.stepSql])
+
+  const [sqlDraft, setSqlDraft] = useState(() => resolvedCellSql)
 
   useEffect(() => {
     setCodeOpen(defaultCodeOpen)
   }, [defaultCodeOpen])
 
-  const stepVersionKey = `${step.id}:${step.datasetId ?? ''}:${step.editedAt ?? ''}`
+  const stepVersionKey = `${step.id}:${step.datasetId ?? ''}:${step.editedAt ?? ''}:${sqlScope}`
   useEffect(() => {
-    setSqlDraft(shownSql(step))
-  }, [stepVersionKey])
+    setSqlDraft(resolvedCellSql)
+  }, [resolvedCellSql, stepVersionKey])
 
   // Hydrate this cell's own rows & view config independently from THIS isolated session only.
   useEffect(() => {
@@ -138,11 +157,6 @@ function NotebookOutputCell({
     }
   }, [sessionId, step.id, step.datasetId, step.editedAt])
 
-  const rawRows = data?.rows ?? []
-  const columnCount = rawRows.length > 0 ? Object.keys(rawRows[0]).length : (step.columns?.length ?? 0)
-  const baseChart = data?.chartConfig ?? step.chartConfig ?? undefined
-  const basePivot = data?.pivotConfig ?? step.pivotConfig ?? undefined
-
   const lineage = useMemo(
     () => buildStepLineage(step, allSteps, {
       datasetName: step.datasetName ?? data?.name,
@@ -154,6 +168,15 @@ function NotebookOutputCell({
       filterFields: data?.filterFields,
     }),
     [allSteps, baseChart, basePivot, columnCount, data?.filterFields, data?.name, data?.totalRows, rawRows.length, step, viewMode],
+  )
+  const traceItems = useMemo(
+    () => collectDataAndFilterTrace(step, allSteps, {
+      viewMode,
+      chartConfig: baseChart,
+      pivotConfig: basePivot,
+      filterFields: data?.filterFields,
+    }),
+    [allSteps, baseChart, basePivot, data?.filterFields, step, viewMode],
   )
   const primaryUpstream = lineage.upstreamSteps[0]
 
@@ -215,8 +238,9 @@ function NotebookOutputCell({
   }
 
   const revisions = step.revisions ?? []
-  const hasSql = Boolean(shownSql(step).trim())
+  const hasSql = Boolean(resolvedCellSql.trim())
   const effectiveVisualMode: 'chart' | 'pivot' = viewMode === 'pivot' ? 'pivot' : 'chart'
+  const showCellTrace = Boolean(step.agentTrace?.length || step.where?.length || step.file || traceItems.length > 2)
 
   return (
     <article className="tp-nb-cell" aria-label={`Output ${stepIndex}: ${step.datasetName ?? 'View'}`}>
@@ -320,11 +344,47 @@ function NotebookOutputCell({
         <span className="tp-lineage-strip-text">{lineage.oneLine}</span>
       </div>
 
+      {showCellTrace && traceItems.length > 0 && (
+        <DataFilterTracePanel
+          items={traceItems}
+          defaultOpen={Boolean(step.agentTrace?.length || step.file)}
+          resetKey={step.id}
+          onInspectSql={(stepSql) => {
+            setSqlDraft(formatSql(stepSql))
+            setCodeTab('sql')
+            setCodeOpen(true)
+          }}
+          notify={notify}
+        />
+      )}
+
       {codeOpen && codeTab === 'sql' && (
         <div className="tp-nb-code-box">
           <div className="tp-nb-code-bar">
             <div className="tp-nb-code-bar-left">
-              <span className="tp-ws-pane-meta">DuckDB SQL · saving updates this cell &amp; preserves history</span>
+              {workup.isComposed && (
+                <div className="tp-mcp-segmented" role="group" aria-label="Cell SQL scope">
+                  <button
+                    type="button"
+                    className={`tp-mcp-seg-btn ${sqlScope === 'full' ? 'active' : ''}`}
+                    onClick={() => setSqlScope('full')}
+                  >
+                    Full CTE
+                  </button>
+                  <button
+                    type="button"
+                    className={`tp-mcp-seg-btn ${sqlScope === 'step' ? 'active' : ''}`}
+                    onClick={() => setSqlScope('step')}
+                  >
+                    {workup.localFileName && !workup.isLocalFileOnly ? 'Local SQL' : 'Step SQL'}
+                  </button>
+                </div>
+              )}
+              <span className="tp-ws-pane-meta">
+                {workup.localFileName && !workup.isLocalFileOnly && sqlScope === 'full'
+                  ? `Upstream workup SQL for ${workup.localFileName} · switch to Local SQL to query CSV in DuckDB`
+                  : 'DuckDB SQL · saving updates this cell & preserves history'}
+              </span>
             </div>
             <div className="tp-nb-code-bar-right">
               <button type="button" className="tp-mcp-btn" disabled={saving || !sqlDraft.trim()} onClick={() => void saveStepSql('new')}>

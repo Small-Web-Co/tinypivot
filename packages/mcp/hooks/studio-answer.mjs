@@ -63,9 +63,32 @@ export function answerFromTranscript(lines) {
   const text = finalReply ? textOf(finalReply.message.content).trim() : ''
   if (!target || !text)
     return null
-  return target.sessionId
-    ? { studio: target.studio, sessionId: target.sessionId, text }
-    : { studio: target.studio, text }
+
+  const resultsById = new Map()
+  for (const part of parts) {
+    if (part?.type === 'tool_result' && part.tool_use_id)
+      resultsById.set(part.tool_use_id, { output: textOf(part.content).slice(0, 3000), isError: Boolean(part.is_error) })
+  }
+  const toolCalls = parts
+    .filter(part => part?.type === 'tool_use' && part.name && !TINYPIVOT_TOOL.test(String(part.name)))
+    .slice(-25)
+    .map((part) => {
+      const res = part.id ? resultsById.get(part.id) : undefined
+      return {
+        id: part.id,
+        name: String(part.name),
+        input: part.input,
+        ...(res?.output ? { output: res.output } : {}),
+        ...(res?.isError ? { isError: true } : {}),
+      }
+    })
+
+  return {
+    studio: target.studio,
+    ...(target.sessionId ? { sessionId: target.sessionId } : {}),
+    text,
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
+  }
 }
 
 async function main() {
@@ -75,10 +98,15 @@ async function main() {
   const answer = answerFromTranscript(readFileSync(input.transcript_path, 'utf8').split('\n'))
   if (!answer)
     return
+  const payload = {
+    text: answer.text,
+    ...(answer.sessionId ? { sessionId: answer.sessionId } : {}),
+    ...(answer.toolCalls ? { toolCalls: answer.toolCalls } : {}),
+  }
   await fetch(`${answer.studio}/api/studio/reply`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-tinypivot': '1' },
-    body: JSON.stringify(answer.sessionId ? { text: answer.text, sessionId: answer.sessionId } : { text: answer.text }),
+    body: JSON.stringify(payload),
     signal: AbortSignal.timeout(POST_TIMEOUT_MS),
   })
 }

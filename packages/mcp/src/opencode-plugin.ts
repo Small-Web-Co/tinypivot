@@ -72,6 +72,34 @@ function toolText(output) {
   return output.content.map(part => (part?.type === "text" ? part.text ?? "" : "")).join("\\n");
 }
 
+/** Upstream tool calls in the latest turn so Studio can display data-source & filtering provenance. */
+function extractTurnToolCalls(messages) {
+  if (!Array.isArray(messages)) return [];
+  let start = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.info?.role === "user") {
+      start = i;
+      break;
+    }
+  }
+  const calls = [];
+  for (let i = start; i < messages.length; i++) {
+    for (const part of messages[i]?.parts ?? []) {
+      if (part?.type !== "tool" || typeof part.tool !== "string") continue;
+      if (part.tool.toLowerCase().includes("tinypivot")) continue;
+      const state = part.state ?? {};
+      calls.push({
+        id: part.id,
+        name: part.tool,
+        input: state.input,
+        output: typeof state.output === "string" ? state.output.slice(0, 3000) : undefined,
+        isError: state.status === "error",
+      });
+    }
+  }
+  return calls.slice(-25);
+}
+
 export const TinyPivotStudio = async ({ client }) => {
   /** Isolated Studio bridge state per OpenCode sessionID so concurrent chats never bleed. */
   const bridges = new Map();
@@ -195,16 +223,35 @@ export const TinyPivotStudio = async ({ client }) => {
       if (!wasFromStudio && relayKey === bridge.lastRelayedReply) return;
       bridge.lastRelayedReply = relayKey;
       const ask = wasFromStudio ? "" : lastUserText(res?.data);
-      await post(sessionID, bridge, "/api/studio/reply", ask ? { text, ask } : { text });
+      const toolCalls = extractTurnToolCalls(res?.data);
+      const payload = {
+        text,
+        ...(ask ? { ask } : {}),
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
+      };
+      await post(sessionID, bridge, "/api/studio/reply", payload);
     } catch (error) {
       console.error("[tinypivot] Could not read OpenCode's answer for the Studio:", error);
     }
+  }
+
+  async function syncTurnTrace(sessionID, bridge) {
+    if (!bridge?.studioUrl || !sessionID) return;
+    try {
+      const res = await client.session.messages({ path: { id: sessionID } });
+      const toolCalls = extractTurnToolCalls(res?.data);
+      if (toolCalls.length > 0) {
+        await post(sessionID, bridge, "/api/studio/agent-trace", { toolCalls });
+      }
+    } catch {}
   }
 
   return {
     "tool.execute.after": async (input, output) => {
       if (!String(input?.tool ?? "").toLowerCase().includes("tinypivot")) return;
       noticeToolText(input.sessionID, toolText(output));
+      const bridge = bridges.get(input.sessionID);
+      if (bridge) void syncTurnTrace(input.sessionID, bridge);
     },
     event: async ({ event }) => {
       const eventSessionId = event?.properties?.sessionID ?? event?.properties?.info?.id;

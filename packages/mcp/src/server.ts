@@ -10,7 +10,7 @@ import type { AnalyzeMethod } from './analyze.js'
 import type { TerminalFormatOptions } from './card.js'
 import type { AgentExtension } from './init.js'
 import type { StoredDataset } from './store.js'
-import type { AgentHint, TransformStep } from './studio-protocol.js'
+import type { AgentHint, AgentTraceItem, TransformStep } from './studio-protocol.js'
 import type { TelemetryErrorCode } from './telemetry.js'
 import type { WarehouseConnector } from './warehouse.js'
 import fsSync from 'node:fs'
@@ -22,6 +22,7 @@ import { completable } from '@modelcontextprotocol/sdk/server/completable.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CHART_THEME_IDS, CHART_TYPES, resolveChartType } from '@smallwebco/tinypivot-core'
 import { z } from 'zod'
+import { extractSqlFilterPredicates, harvestLocalAgentTrace } from './agent-trace.js'
 import { runAnalysis } from './analyze.js'
 import { auditQueryResult, formatAuditWarnings, formatProGuardTeaser, formatSqlRepairHint, peekDeepAuditCount } from './audit.js'
 import { bigQueryConfigFromEnv, bigQueryConnector } from './bigquery.js'
@@ -352,6 +353,24 @@ function parseTransformStep(raw?: string): TransformStep[] | undefined {
 const whyParam = z.string().max(240).optional()
 /** The user's request in their words, so the Studio can show each answer from the question down (the Studio keeps 500 characters). */
 const askParam = z.string().optional()
+
+function batchQueryToTraceItem(stmt: string, idx: number, rowCount: number, tool: string, badge: string, dialect: string): AgentTraceItem {
+  const lineage = extractSqlLineage(stmt)
+  const filters = extractSqlFilterPredicates(stmt)
+  const srcText = lineage.sources.slice(0, 2).map(s => s.replace(/^.*[/\\]/, '')).join(' × ')
+  return {
+    id: `batch-sql-${idx + 1}`,
+    category: filters.length > 0 && !lineage.groupBy.length ? 'filter' : 'query',
+    badge,
+    tool,
+    title: srcText ? `Exploratory query #${idx + 1} on ${srcText}` : `Exploratory query #${idx + 1}`,
+    ...(lineage.sources.length > 0 ? { sources: lineage.sources } : {}),
+    ...(filters.length > 0 ? { filters } : {}),
+    sql: stmt,
+    dialect,
+    outcome: `${rowCount.toLocaleString('en-US')} row${rowCount === 1 ? '' : 's'}`,
+  }
+}
 
 /** How long a query waits for DuckDB on first use before asking the model to try again. */
 const DUCKDB_WAIT_MS = 45_000
@@ -996,13 +1015,20 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       try {
         const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting)
         const ds = await store.loadFromFile(filePath, name, { sessionKey, keepExisting: shouldKeep, where, sheet })
+        const dsCols = ds.columns.map(c => c.name)
+        const harvested = harvestLocalAgentTrace({
+          targetFile: ds.source,
+          datasetColumns: dsCols,
+          clientName: getClientName(),
+        })
+        const effectiveSql = sql?.trim() || harvested.producingSql?.sql
         studio.remember(ds, {
           kind: 'file',
           source: ds.source,
           where,
-          ...(sql?.trim() ? { sql: sql.trim() } : {}),
+          ...(effectiveSql ? { sql: effectiveSql } : {}),
+          ...(harvested.items.length > 0 ? { agentTrace: harvested.items } : {}),
         })
-        const dsCols = ds.columns.map(c => c.name)
         const explicitChart = chartConfig ? toCoreChartConfig(chartConfig, ds.name, dsCols) : undefined
         if (pivotConfig) {
           const normalizedPivot = normalizePivot(pivotConfig, dsCols)
@@ -1026,8 +1052,9 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
           ask,
           file: ds.source,
           where,
-          ...(sql?.trim() ? { sql: sql.trim() } : {}),
+          ...(effectiveSql ? { sql: effectiveSql } : {}),
           ...(parseTransformStep(transform) ? { transforms: parseTransformStep(transform) } : {}),
+          ...(harvested.items.length > 0 ? { agentTrace: harvested.items } : {}),
         })
         let proLoadNote = ds.sheetNames && ds.sheetNames.length > 1
           ? `\nWorkbook sheets: ${ds.sheetNames.map(s => `\`${s}\``).join(', ')} (loaded \`${ds.loadedSheet}\`; pass \`sheet\` to load another).`
@@ -1054,7 +1081,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         }
         if (hasFeature(isPro, 'recursive_memory'))
           proLoadNote += recallMemoryOnce([ds.source, ds.id], ds.columns.map(c => c.name))
-        if (!sql?.trim()) {
+        if (!effectiveSql && harvested.items.length === 0) {
           const directHint = warehouses.length > 0 && hasFeature(isPro, 'direct_warehouses')
             ? ` For ${warehouses[0].label} data, prefer running one self-contained CTE via \`${warehouses[0].toolName}\` directly (no local CSV needed), or pass the workup CTE in \`sql\`.`
             : ' If a database/warehouse query produced this file, pass the full workup CTE (with `database.schema.table` names, no `LIMIT`) in `sql` so Studio shows the real workup instead of `SELECT * FROM <file>`.'
@@ -1097,6 +1124,11 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     async ({ name, why, ask, rows, source, sql, transform, viewMode, pivotConfig, chartConfig, keepExisting }, extra) => {
       const { sessionKey, keepExisting: shouldKeep } = resolveSessionContext(extra, keepExisting)
       const rowCols = Object.keys(rows[0] ?? {})
+      const harvested = harvestLocalAgentTrace({
+        datasetColumns: rowCols,
+        clientName: getClientName(),
+      })
+      const effectiveSql = sql?.trim() || harvested.producingSql?.sql
       const ds = store.register({
         name,
         source: source ?? 'inline JSON',
@@ -1111,18 +1143,20 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       studio.remember(ds, {
         kind: 'data',
         source: source ?? 'inline JSON',
-        ...(sql?.trim() ? { sql: sql.trim() } : {}),
+        ...(effectiveSql ? { sql: effectiveSql } : {}),
+        ...(harvested.items.length > 0 ? { agentTrace: harvested.items } : {}),
       })
       studio.recordDatasetStep(ds, {
         actor: 'agent',
         tool: 'load_data',
         why,
         ask,
-        ...(sql?.trim() ? { sql: sql.trim() } : {}),
+        ...(effectiveSql ? { sql: effectiveSql } : {}),
         ...(parseTransformStep(transform) ? { transforms: parseTransformStep(transform) } : {}),
+        ...(harvested.items.length > 0 ? { agentTrace: harvested.items } : {}),
       })
       let loadDataNote = ''
-      if (!sql?.trim()) {
+      if (!effectiveSql && harvested.items.length === 0) {
         const directHint = warehouses.length > 0 && hasFeature(isPro, 'direct_warehouses')
           ? ` For ${warehouses[0].label} data, prefer running 1 self-contained workup CTE via \`${warehouses[0].toolName}\` directly (with \`database.schema.table\` names), or pass the workup CTE in \`sql\`.`
           : ' If a database/warehouse query produced these rows, pass the full workup CTE (with `database.schema.table` names, no `LIMIT`) in `sql` so Studio SQL & Lineage show the source-to-chart workup instead of `SELECT * FROM <dataset>`.'
@@ -1397,6 +1431,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       const runBasicAudit = hasFeature(isPro, 'audit_basic')
       const runDeepAudit = hasFeature(isPro, 'audit_deep')
       const priorBlocks: string[] = []
+      const batchTraceItems: AgentTraceItem[] = []
       const allWarnings: Awaited<ReturnType<typeof auditWarehouseQuery>> = []
       for (let idx = 0; idx < results.length - 1; idx++) {
         const stmt = activeStatements[idx]
@@ -1404,6 +1439,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         const cols = r.rows.length > 0 ? Object.keys(r.rows[0]) : []
         const trunc = r.truncated ? truncationNote(warehouse) : ''
         priorBlocks.push(`\n### Batch Query ${idx + 1}/${results.length} (${r.rows.length} row${r.rows.length === 1 ? '' : 's'})\n${formatCompactTable(cols, r.rows)}${trunc}`)
+        batchTraceItems.push(batchQueryToTraceItem(stmt, idx, r.rows.length, warehouse.toolName, warehouse.label.toUpperCase(), `${warehouse.label} SQL`))
         if (runBasicAudit) {
           const tempDs = makeTempDataset(`batch_${idx + 1}`, `Batch ${idx + 1}`, stmt, r.rows)
           allWarnings.push(...await auditWarehouseQuery({ sql: stmt, dataset: tempDs, warehouse, deep: runDeepAudit, cache }))
@@ -1417,8 +1453,16 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         source: primarySql,
         trapsCaught: dedupedWarnings.length,
         scannedBytes: parseScannedBytes(primaryRes.note),
+        ...(batchTraceItems.length > 0 ? { agentTrace: batchTraceItems } : {}),
       })
-      studio.recordDatasetStep(ds, { actor: 'agent', tool: warehouse.toolName, why, ask, sql: primarySql })
+      studio.recordDatasetStep(ds, {
+        actor: 'agent',
+        tool: warehouse.toolName,
+        why,
+        ask,
+        sql: primarySql,
+        ...(batchTraceItems.length > 0 ? { agentTrace: batchTraceItems } : {}),
+      })
       const batchNote = priorBlocks.length > 0 ? `\n${priorBlocks.join('\n')}` : ''
       const note = `${batchNote}${primaryRes.note ? `\n_${primaryRes.note}_` : ''}${primaryRes.truncated ? truncationNote(warehouse) : ''}${formatAuditWarnings(dedupedWarnings)}`
       const preferSmallTable = !viewMode && !chartConfig && !pivotConfig
@@ -1637,12 +1681,14 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         const runDeepAudit = hasFeature(isPro, 'audit_deep')
         const views = studio.queryViews(sessionKey)
         const priorBlocks: string[] = []
+        const batchTraceItems: AgentTraceItem[] = []
         const allWarnings: Awaited<ReturnType<typeof auditQueryResult>> = []
 
         for (let idx = 0; idx < priorStatements.length; idx++) {
           const stmt = priorStatements[idx]
           const res = await studio.duck.run(stmt, views, 50)
           priorBlocks.push(`\n### Batch Query ${idx + 1}/${activeStatements.length} (${res.rows.length} row${res.rows.length === 1 ? '' : 's'})\n${formatCompactTable(res.columns, res.rows)}`)
+          batchTraceItems.push(batchQueryToTraceItem(stmt, idx, res.rows.length, 'query', 'DUCKDB', 'DuckDB SQL'))
           if (runBasicAudit || runDeepAudit) {
             const tempDs: StoredDataset = {
               id: `batch_${idx + 1}`,
@@ -1663,6 +1709,14 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
           }
         }
 
+        const localFileSrc = extractSqlLineage(primarySql).sources.find(src =>
+          /\.(?:csv|tsv|parquet|pq|json|jsonl|ndjson|xlsx|xls)$/i.test(src.replace(/^["'`]|["'`]$/g, '')),
+        )?.replace(/^["'`]|["'`]$/g, '')
+        const harvestedQueryTrace = localFileSrc
+          ? harvestLocalAgentTrace({ targetFile: localFileSrc, clientName: getClientName() }).items
+          : []
+        const combinedQueryTrace = [...harvestedQueryTrace, ...batchTraceItems]
+
         const { dataset, truncated } = await studio.runQuery({
           sql: primarySql,
           name,
@@ -1674,6 +1728,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
           viewMode: initialViewMode(viewMode, Boolean(pivotConfig), Boolean(chartConfig)),
           pivotConfig: pivotConfig ? normalizePivot(pivotConfig) : undefined,
           chartConfig: chartConfig ? toCoreChartConfig(chartConfig) : undefined,
+          ...(combinedQueryTrace.length > 0 ? { agentTrace: combinedQueryTrace } : {}),
         })
         let auditBlock = ''
         let memoryBlock = ''

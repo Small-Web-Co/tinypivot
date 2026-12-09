@@ -57,8 +57,39 @@ export interface TraceStep {
   source?: SourceFile
   /** Post-SQL data transforms (Python/TypeScript scripts, forecasts, statistical analyses) shown below SQL. */
   transforms?: TransformStep[]
+  /** Upstream agent trace steps related to data sources, queries, file development, and filtering. */
+  agentTrace?: AgentTraceItem[]
   /** For an answer: each number it quotes and whether the data backs it. */
   claims?: Claim[]
+}
+
+export type AgentTraceCategory = 'source' | 'query' | 'filter' | 'export' | 'transform' | 'inspect'
+
+export interface AgentTraceItem {
+  id: string
+  category: AgentTraceCategory
+  /** Compact engine or action badge, e.g. `SNOWFLAKE`, `POSTGRES → CSV`, `PYTHON`, `SHELL FILTER`, `PRE-FILTER`. */
+  badge: string
+  /** Originating agent tool name (e.g. `Bash`, `mcp__...`, `python3`, `load_file`). */
+  tool: string
+  /** Concise scannable 1-line summary of what was done. */
+  title: string
+  /** Upstream data sources (fully-qualified warehouse tables or input files) touched by this step. */
+  sources?: string[]
+  /** Explicit filter predicates / exclusions applied in this step. */
+  filters?: string[]
+  /** Output file path written or exported by this step, when applicable. */
+  outputFile?: string
+  /** Extracted SQL statement run in this step (directly inspectable in the SQL editor). */
+  sql?: string
+  /** SQL dialect label when `sql` is present (`Snowflake SQL`, `PostgreSQL SQL`, `DuckDB SQL`, etc.). */
+  dialect?: string
+  /** Non-SQL code or command (Python script, shell pipeline) when relevant. */
+  code?: string
+  /** Language tag for `code` (`python`, `bash`, `sql`, `typescript`). */
+  language?: string
+  /** Compact outcome summary when known (e.g. `10,120 rows`, `2023-01-01..2026-11-30`). */
+  outcome?: string
 }
 
 export interface TransformStep {

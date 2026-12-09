@@ -3,6 +3,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { formatCalloutTitle, resolveCalloutTone } from '../../packages/mcp/app/markdown'
+import { DataFilterTracePanel } from '../../packages/mcp/app/SqlPane'
 import { AnswerText, StudioPanel } from '../../packages/mcp/app/StudioPanel'
 
 ;
@@ -317,5 +318,116 @@ describe('studioPanel chat UX, auto-open last question, and Data Check modal', (
     expect(resolveCalloutTone('TIP')).toBe('tip')
     expect(resolveCalloutTone('IMPORTANT')).toBe('important')
     expect(resolveCalloutTone('CUSTOM_TOKEN')).toBe('info')
+  })
+
+  it('renders scannable Data Sources & Filtering Trace in RunCard, VerificationModal, and DataFilterTracePanel', () => {
+    const traceStep = {
+      id: 's-csv',
+      at: '2026-12-09T10:00:00Z',
+      actor: 'agent' as const,
+      tool: 'load_file',
+      datasetId: 'sales_q4',
+      datasetName: 'Q4 Enterprise ARR',
+      rows: 240,
+      file: '/tmp/q4_enterprise.csv',
+      where: [{ field: 'region', equals: ['NA', 'EMEA'] }],
+      sql: `SELECT region, net_arr FROM analytics.orders WHERE status = 'completed'`,
+      fingerprint: { rows: 240, hash: '1234567890abcdef' },
+      agentTrace: [
+        {
+          id: 'at-1',
+          category: 'export' as const,
+          badge: 'POSTGRES → CSV',
+          tool: 'Bash',
+          title: 'Exported analytics.orders → q4_enterprise.csv',
+          sources: ['analytics.orders'],
+          filters: [`status = 'completed'`, `is_test = false`],
+          outputFile: '/tmp/q4_enterprise.csv',
+          sql: `SELECT region, net_arr FROM analytics.orders WHERE status = 'completed'`,
+          dialect: 'PostgreSQL SQL',
+          outcome: '310 rows',
+        },
+        {
+          id: 'at-2',
+          category: 'filter' as const,
+          badge: 'PYTHON → CSV',
+          tool: 'Bash',
+          title: 'Filtered outliers in Python',
+          sources: ['/tmp/q4_enterprise.csv'],
+          filters: ['net_arr > 0'],
+          code: `df = df[df['net_arr'] > 0]`,
+          language: 'python',
+        },
+      ],
+    }
+
+    const { container } = renderPanel({
+      snapshot: makeSnapshot([
+        { id: 's-note', at: '2026-12-09T09:59:55Z', actor: 'user', tool: 'note', why: 'Show Q4 enterprise ARR from local CSV' },
+        traceStep,
+      ]),
+      activeDatasetId: 'sales_q4',
+      activeStepId: 's-csv',
+      attachment: null,
+      onClearAttachment: vi.fn(),
+      notify: vi.fn(),
+      busy: false,
+      onOpenStep: vi.fn(),
+      onEditSql: vi.fn(),
+      onNewSql: vi.fn(),
+      onOpenHistory: vi.fn(),
+      onSelectSession: vi.fn(),
+      onTogglePinSession: vi.fn(),
+      agentSide: 'left',
+      agentDock: 'left',
+      onToggleAgentSide: vi.fn(),
+      onDockAgentOuter: vi.fn(),
+    })
+
+    // RunCard displays distinct source & filter pills + chronological trace steps immediately on open
+    const runTrace = container.querySelector('.tp-run-trace')
+    expect(runTrace).not.toBeNull()
+    expect(runTrace?.textContent).toContain('analytics.orders')
+    expect(runTrace?.textContent).toContain(`status = 'completed'`)
+    expect(runTrace?.textContent).toContain('net_arr > 0')
+    expect(runTrace?.querySelectorAll('.tp-run-trace-step').length).toBeGreaterThanOrEqual(3)
+
+    // Clicking "Hide steps ▴" collapses the trace steps cleanly
+    const stepsBtn = runTrace?.querySelector<HTMLButtonElement>('.tp-run-link')
+    act(() => { stepsBtn?.click() })
+    expect(runTrace?.querySelectorAll('.tp-run-trace-step')).toHaveLength(0)
+
+    // DataFilterTracePanel renders SQL & Code inspection buttons cleanly
+    const onInspectSql = vi.fn()
+    const panelHost = document.createElement('div')
+    document.body.appendChild(panelHost)
+    const panelRoot = createRoot(panelHost)
+    act(() => {
+      panelRoot.render(
+        React.createElement(DataFilterTracePanel, {
+          items: traceStep.agentTrace,
+          defaultOpen: true,
+          onInspectSql,
+          notify: vi.fn(),
+        }),
+      )
+    })
+    cleanups.push(() => {
+      act(() => { panelRoot.unmount() })
+      panelHost.remove()
+    })
+
+    expect(panelHost.textContent).toContain('Data Sources & Filtering Trace')
+    expect(panelHost.textContent).toContain('2 steps · 2 sources · 3 filters')
+    const actBtns = panelHost.querySelectorAll<HTMLButtonElement>('.tp-trace-act-btn')
+    expect(actBtns).toHaveLength(2)
+    act(() => { actBtns[0].click() })
+    expect(onInspectSql).toHaveBeenCalledWith(
+      `SELECT region, net_arr FROM analytics.orders WHERE status = 'completed'`,
+      'postgres',
+      expect.objectContaining({ id: 'at-1' }),
+    )
+    act(() => { actBtns[1].click() })
+    expect(panelHost.querySelector('.tp-trace-code-box')?.textContent).toContain(`df = df[df['net_arr'] > 0]`)
   })
 })

@@ -1,13 +1,15 @@
 import type { ChartConfig, DataGridViewMode, PivotConfig } from '@smallwebco/tinypivot-core'
+import type { RawAgentToolCall } from './agent-trace.js'
 import type { ClaimSource } from './claims.js'
 import type { HistoryEntry, RecordInput } from './history.js'
 import type { SqlFormatter } from './sql-format.js'
 import type { RowFilter, StoredDataset } from './store.js'
-import type { AgentHint, Fingerprint, NoteAttachment, SourceFile, SqlConnectorInfo, StepActor, StepCheck, StepRevision, StudioFile, StudioNote, StudioSnapshot, TraceStep } from './studio-protocol.js'
+import type { AgentHint, AgentTraceItem, Fingerprint, NoteAttachment, SourceFile, SqlConnectorInfo, StepActor, StepCheck, StepRevision, StudioFile, StudioNote, StudioSnapshot, TraceStep } from './studio-protocol.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { AgentBridge } from './agent-bridge.js'
+import { extractAgentTraceFromCalls } from './agent-trace.js'
 import { checkClaims } from './claims.js'
 import { DuckDbRunner, quoteIdentifier, quoteLiteral, withinBudget } from './duckdb.js'
 import { HistoryStore, SESSIONS_DIR, UPLOADS_DIR } from './history.js'
@@ -38,6 +40,8 @@ export interface StudioQueryInput {
   viewFromStepId?: string
   /** Optional explicit SQL connector id (`'duckdb'`, `'query_snowflake'`, etc.) chosen in Studio. */
   connector?: string
+  /** Optional upstream agent trace steps related to data sources & filtering. */
+  agentTrace?: AgentTraceItem[]
 }
 
 const DEFAULT_CONNECTOR_META: Record<string, { label: string, dialect: string }> = {
@@ -508,21 +512,23 @@ export class Studio {
       ? savedSessions
       : [this.history.summarizeSession(this.sessionId, this.steps, pinned), ...savedSessions]
 
-    const originByDataset = new Map<string, { sql: string, tool?: string, transforms?: TraceStep['transforms'] }>()
+    const originByDataset = new Map<string, { sql: string, tool?: string, transforms?: TraceStep['transforms'], agentTrace?: TraceStep['agentTrace'] }>()
     const steps = this.steps.map((step) => {
       const ownSql = step.sql ?? (step.file ? fileStepSql(step.file, step.where) : undefined)
-      if ((ownSql || step.transforms?.length) && step.datasetId) {
+      if ((ownSql || step.transforms?.length || step.agentTrace?.length) && step.datasetId) {
         const prev = originByDataset.get(step.datasetId)
         originByDataset.set(step.datasetId, {
           sql: ownSql ?? prev?.sql ?? '',
           tool: ownSql ? step.tool : prev?.tool,
           transforms: step.transforms?.length ? step.transforms : prev?.transforms,
+          agentTrace: step.agentTrace?.length ? step.agentTrace : prev?.agentTrace,
         })
       }
       const inherited = step.datasetId ? originByDataset.get(step.datasetId) : undefined
       const editableSql = ownSql ?? (inherited?.sql || undefined)
       const sqlTool = ownSql ? step.tool : inherited?.tool
       const transforms = step.transforms?.length ? step.transforms : inherited?.transforms
+      const agentTrace = step.agentTrace?.length ? step.agentTrace : inherited?.agentTrace
       const formattedSql = editableSql ? this.formatted(editableSql, sqlfluffDialectForSql(editableSql, sqlTool)) : undefined
       return {
         ...step,
@@ -530,6 +536,7 @@ export class Studio {
         ...(formattedSql ? { formattedSql } : {}),
         ...(sqlTool && sqlTool !== step.tool ? { sqlTool } : {}),
         ...(transforms?.length ? { transforms } : {}),
+        ...(agentTrace?.length ? { agentTrace } : {}),
       }
     })
 
@@ -710,7 +717,7 @@ export class Studio {
   }
 
   /** Records a step about a dataset, filling in its name, size, columns, fingerprint, view and saved pull. */
-  recordDatasetStep(dataset: StoredDataset, step: Pick<TraceStep, 'actor' | 'tool' | 'why' | 'ask' | 'sql' | 'file' | 'where' | 'transforms'>): TraceStep {
+  recordDatasetStep(dataset: StoredDataset, step: Pick<TraceStep, 'actor' | 'tool' | 'why' | 'ask' | 'sql' | 'file' | 'where' | 'transforms' | 'agentTrace'>): TraceStep {
     const source = step.file ? sourceFile(step.file) : undefined
     return this.record({
       ...step,
@@ -841,8 +848,19 @@ export class Studio {
       keepExisting: input.keepExisting ?? true,
     })
     const shown = this.keepViewOf(input.viewFromStepId, dataset, sessionKey) ?? dataset
-    this.remember(shown, { kind: 'query', source: input.sql })
-    this.recordDatasetStep(shown, { actor: input.actor, tool: recordedTool, why: input.why, ask: input.ask, sql: input.sql })
+    this.remember(shown, {
+      kind: 'query',
+      source: input.sql,
+      ...(input.agentTrace?.length ? { agentTrace: input.agentTrace } : {}),
+    })
+    this.recordDatasetStep(shown, {
+      actor: input.actor,
+      tool: recordedTool,
+      why: input.why,
+      ask: input.ask,
+      sql: input.sql,
+      ...(input.agentTrace?.length ? { agentTrace: input.agentTrace } : {}),
+    })
     return { dataset: shown, truncated: result.truncated, connectorId: result.connectorId, connectorLabel: result.connectorLabel }
   }
 
@@ -1060,6 +1078,7 @@ export class Studio {
       actor: options.actor,
       tool: 'history',
       why: options.why,
+      ...(entry.agentTrace?.length ? { agentTrace: entry.agentTrace } : {}),
       ...(entry.kind === 'file'
         ? { file: entry.source, where: entry.where, ...(entry.sql ? { sql: entry.sql } : {}) }
         : { sql: entry.kind === 'data' ? entry.sql : entry.source }),
@@ -1160,6 +1179,55 @@ export class Studio {
   }
 
   /**
+   * Enriches the latest turn's dataset steps with upstream data-source & filtering tool calls
+   * pushed live by an agent harness plugin/hook (Claude Code Stop hook, OpenCode plugin, pi extension).
+   */
+  ingestAgentToolCalls(rawCalls: RawAgentToolCall[]): boolean {
+    if (!Array.isArray(rawCalls) || rawCalls.length === 0)
+      return false
+    const activeTurn = groupRuns(this.steps).at(-1)?.steps ?? this.steps
+    const candidates = activeTurn.filter(s => s.tool === 'load_file' || s.tool === 'load_data' || s.tool === 'query')
+    if (candidates.length === 0)
+      return false
+
+    let updated = false
+    for (const step of candidates) {
+      const harvested = extractAgentTraceFromCalls(rawCalls, {
+        targetFile: step.file,
+        datasetColumns: step.columns,
+      })
+      if (harvested.items.length === 0)
+        continue
+
+      const merged = mergeTraceItems(step.agentTrace ?? [], harvested.items)
+      const traceGrew = merged.length > (step.agentTrace?.length ?? 0)
+      const shouldPromoteSql = !step.sql?.trim()
+        && (step.tool === 'load_file' || step.tool === 'load_data')
+        && Boolean(harvested.producingSql?.sql)
+
+      if (!traceGrew && !shouldPromoteSql)
+        continue
+
+      step.agentTrace = merged
+      if (shouldPromoteSql && harvested.producingSql?.sql)
+        step.sql = harvested.producingSql.sql
+      if (step.historyId) {
+        this.history.updateProvenance(step.historyId, {
+          sql: step.sql,
+          agentTrace: step.agentTrace,
+        })
+      }
+      updated = true
+    }
+
+    if (updated) {
+      this.rewriteTraceFile()
+      this.changed()
+    }
+    return updated
+  }
+
+  /**
    * Re-checks a step: whether its source file is unchanged, and whether running its SQL again gives
    * the same rows. Results of queries are compared value by value (row order ignored); a file load
    * is compared by row count, since the file reader and SQL may type the same column differently.
@@ -1188,7 +1256,38 @@ export class Studio {
       return { kind: 'rerun', ok, detail: ok ? `Same ${again.rows.toLocaleString('en-US')} rows, same values.` : `Different result: ${again.rows.toLocaleString('en-US')} rows now, ${expected.rows.toLocaleString('en-US')} then${again.rows === expected.rows ? ', with changed values' : ''}.` }
     }
     catch (error) {
+      // When a local CSV file carries upstream warehouse provenance SQL and no live warehouse
+      // connector is connected yet, verify the local file snapshot in DuckDB instead of failing.
+      if (step.file && step.sql) {
+        try {
+          const localSql = fileStepSql(step.file, step.where)
+          const localRes = await this.duck.run(localSql, this.queryViews(sessionKey))
+          const ok = localRes.rows.length === expected.rows
+          return {
+            kind: 'rerun',
+            ok,
+            detail: ok
+              ? `Local file snapshot reproduces ${localRes.rows.length.toLocaleString('en-US')} rows (connect warehouse to re-run upstream SQL live).`
+              : `Local file now has ${localRes.rows.length.toLocaleString('en-US')} rows (expected ${expected.rows.toLocaleString('en-US')}).`,
+          }
+        }
+        catch {}
+      }
       return { kind: 'rerun', ok: false, detail: `Could not run it again: ${error instanceof Error ? error.message : String(error)}` }
     }
   }
+}
+
+function mergeTraceItems(existing: AgentTraceItem[], incoming: AgentTraceItem[]): AgentTraceItem[] {
+  const out = [...existing]
+  const sigOf = (item: AgentTraceItem) => `${item.category}|${(item.sql ?? item.code ?? item.title).replace(/\s+/g, ' ').trim().toLowerCase()}`
+  const seen = new Set(out.map(sigOf))
+  for (const item of incoming) {
+    const sig = sigOf(item)
+    if (!seen.has(sig)) {
+      seen.add(sig)
+      out.push(item)
+    }
+  }
+  return out.slice(-28)
 }

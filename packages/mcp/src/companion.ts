@@ -1,5 +1,6 @@
 import type { ChartThemePreset } from '@smallwebco/tinypivot-core'
 import type { AddressInfo } from 'node:net'
+import type { RawAgentToolCall } from './agent-trace.js'
 import type { NoteAttachment, StudioNote } from './studio-protocol.js'
 import fsSync, { unwatchFile, watchFile } from 'node:fs'
 import fs from 'node:fs/promises'
@@ -398,12 +399,21 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
     if (pathname === '/api/studio/reply') {
       if (!liveSessionId || (reqSessionId && reqSessionId !== liveSessionId))
         return sendJson(res, 409, { error: 'Session mismatch — this Studio belongs to a different conversation.', sessionId: liveSessionId })
+      if (Array.isArray(body.toolCalls))
+        studio.ingestAgentToolCalls(body.toolCalls as RawAgentToolCall[])
       const text = typeof body.text === 'string' ? body.text.trim() : ''
       if (!text)
         return sendJson(res, 400, { error: 'Send the reply text.' })
       const ask = typeof body.ask === 'string' && body.ask.trim() ? body.ask.trim().slice(0, 300) : undefined
       studio.reply(text.slice(0, 20_000), undefined, ask ? { ask } : {})
       return sendJson(res, 200, { ok: true, sessionId: studio.sessionId })
+    }
+    if (pathname === '/api/studio/agent-trace') {
+      if (!liveSessionId || (reqSessionId && reqSessionId !== liveSessionId))
+        return sendJson(res, 409, { error: 'Session mismatch — this Studio belongs to a different conversation.', sessionId: liveSessionId })
+      const toolCalls = Array.isArray(body.toolCalls) ? body.toolCalls as RawAgentToolCall[] : []
+      const updated = studio.ingestAgentToolCalls(toolCalls)
+      return sendJson(res, 200, { ok: true, updated, sessionId: studio.sessionId })
     }
     if (pathname === '/api/studio/agent-status') {
       if (!liveSessionId || (reqSessionId && reqSessionId !== liveSessionId))

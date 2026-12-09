@@ -5,7 +5,14 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildStandaloneHtmlReport } from '../../packages/mcp/src/export-html'
 import { HistoryStore } from '../../packages/mcp/src/history'
-import { buildDuckDbFileReadSql, buildStepLineage, composeFullWorkupSql, extractSqlLineage } from '../../packages/mcp/src/lineage'
+import {
+  buildDuckDbFileReadSql,
+  buildStepLineage,
+  collectDataAndFilterTrace,
+  composeFullWorkupSql,
+  extractSqlLineage,
+  summarizeTraceOverview,
+} from '../../packages/mcp/src/lineage'
 import { DatasetStore } from '../../packages/mcp/src/store'
 import { Studio } from '../../packages/mcp/src/studio'
 
@@ -393,5 +400,149 @@ describe('proof-of-work lineage & aggregation tracing', () => {
     const visNode = lineage.graph.nodes.find(n => n.kind === 'visual')
     expect(srcNode?.sql).toContain('read_csv_auto')
     expect(visNode?.sql).toContain('SUM(revenue)')
+  })
+
+  it('composes full CSV workups (upstream SQL + load_file where pre-filters + visual rollup) and preserves local DuckDB stepSql', () => {
+    expect(buildDuckDbFileReadSql('/tmp/deals.csv', [{ field: 'segment', equals: ['Enterprise', 'Mid-Market'] }])).toBe(
+      `SELECT *\nFROM read_csv_auto('/tmp/deals.csv')\nWHERE CAST(segment AS VARCHAR) IN ('Enterprise', 'Mid-Market')`,
+    )
+
+    const profileStep = {
+      id: 'step-prof',
+      at: '2026-12-09T09:00:00Z',
+      actor: 'agent' as const,
+      tool: 'profile',
+      file: '/tmp/deals.csv',
+      rows: 850,
+      why: 'Profiled raw deals export',
+    }
+    const loadCsvStep = {
+      id: 'step-load-csv',
+      at: '2026-12-09T09:00:05Z',
+      actor: 'agent' as const,
+      tool: 'load_file',
+      datasetId: 'deals_q4',
+      datasetName: 'Q4 Deals',
+      rows: 320,
+      columns: ['region', 'segment', 'net_arr'],
+      file: '/tmp/deals.csv',
+      where: [{ field: 'segment', equals: ['Enterprise'] }],
+      sql: `SELECT region, segment, amount AS net_arr FROM analytics.orders WHERE status = 'completed' AND order_date >= '2026-10-01'`,
+      agentTrace: [
+        {
+          id: 'tr-1',
+          category: 'inspect' as const,
+          badge: 'POSTGRES',
+          tool: 'Bash',
+          title: 'Checked distinct order statuses',
+          sources: ['analytics.orders'],
+          sql: 'SELECT DISTINCT status FROM analytics.orders',
+          dialect: 'PostgreSQL SQL',
+          outcome: '4 rows',
+        },
+        {
+          id: 'tr-2',
+          category: 'export' as const,
+          badge: 'POSTGRES',
+          tool: 'Bash',
+          title: 'Exported Q4 completed orders to deals.csv',
+          sources: ['analytics.orders'],
+          filters: [`status = 'completed'`, `order_date >= '2026-10-01'`],
+          outputFile: '/tmp/deals.csv',
+          sql: `SELECT region, segment, amount AS net_arr FROM analytics.orders WHERE status = 'completed' AND order_date >= '2026-10-01'`,
+          dialect: 'PostgreSQL SQL',
+          outcome: '850 rows',
+        },
+      ],
+    }
+
+    const workup = composeFullWorkupSql(loadCsvStep, [profileStep, loadCsvStep], {
+      viewMode: 'chart',
+      chartConfig: {
+        type: 'bar',
+        xAxis: { field: 'region' },
+        yAxis: { field: 'net_arr', aggregation: 'sum' },
+      },
+    })
+
+    expect(workup.isComposed).toBe(true)
+    expect(workup.isLocalFileOnly).toBe(false)
+    expect(workup.localFileName).toBe('deals.csv')
+    // Full SQL shows exploratory trace header + upstream export CTE + local WHERE pre-filter + chart rollup
+    expect(workup.fullSql).toContain('Checked distinct order statuses')
+    expect(workup.fullSql).toContain('FROM analytics.orders')
+    expect(workup.fullSql).toContain(`CAST(segment AS VARCHAR) IN ('Enterprise')`)
+    expect(workup.fullSql).toContain('SUM(net_arr) AS net_arr')
+    // Local stepSql remains runnable directly against the CSV in DuckDB
+    expect(workup.stepSql).toBe(
+      `SELECT *\nFROM read_csv_auto('/tmp/deals.csv')\nWHERE CAST(segment AS VARCHAR) IN ('Enterprise')`,
+    )
+
+    const traceItems = collectDataAndFilterTrace(loadCsvStep, [profileStep, loadCsvStep], {
+      viewMode: 'chart',
+      chartConfig: {
+        type: 'bar',
+        xAxis: { field: 'region' },
+        yAxis: { field: 'net_arr', aggregation: 'sum' },
+      },
+      filterFields: ['region'],
+    })
+    expect(traceItems.map(i => i.badge)).toEqual([
+      'PROFILE',
+      'POSTGRES',
+      'POSTGRES',
+      'FILE → DUCKDB',
+      'BAR CHART',
+    ])
+    const overview = summarizeTraceOverview(traceItems)
+    expect(overview.sources.map(s => s.label)).toEqual(expect.arrayContaining(['deals.csv', 'analytics.orders']))
+    expect(overview.filters).toEqual(expect.arrayContaining([
+      `status = 'completed'`,
+      `order_date >= '2026-10-01'`,
+      `segment = 'Enterprise'`,
+      'Interactive filter: region',
+    ]))
+  })
+
+  it('expands non-SQL Python/shell CSV development steps in the LineageGraph DAG with inspectable code', () => {
+    const pyCsvStep = {
+      id: 'step-py-csv',
+      at: '2026-12-09T09:10:00Z',
+      actor: 'agent' as const,
+      tool: 'load_file',
+      datasetId: 'clean_cohorts',
+      datasetName: 'Clean Cohorts',
+      rows: 48,
+      columns: ['cohort', 'retention'],
+      file: '/tmp/clean_cohorts.csv',
+      agentTrace: [
+        {
+          id: 'py-1',
+          category: 'export' as const,
+          badge: 'PYTHON → CSV',
+          tool: 'Bash',
+          title: 'Filtered test cohorts & exported clean_cohorts.csv',
+          sources: ['/data/raw_events.parquet'],
+          filters: [`df['users'] >= 20`, `~df['is_internal']`],
+          outputFile: '/tmp/clean_cohorts.csv',
+          code: `df = pd.read_parquet('/data/raw_events.parquet')\ndf = df[(df['users'] >= 20) & (~df['is_internal'])]\ndf.to_csv('/tmp/clean_cohorts.csv', index=False)`,
+          language: 'python',
+        },
+      ],
+    }
+
+    const lineage = buildStepLineage(pyCsvStep, [pyCsvStep], {
+      viewMode: 'chart',
+      chartConfig: {
+        type: 'line',
+        xAxis: { field: 'cohort' },
+        yAxis: { field: 'retention', aggregation: 'avg' },
+      },
+    })
+    const badges = lineage.graph.nodes.map(n => n.badge)
+    expect(badges).toEqual(['RAW SOURCE', 'PYTHON → CSV', 'FILE', 'DATA FRAME', 'LINE CHART'])
+    const pyNode = lineage.graph.nodes.find(n => n.badge === 'PYTHON → CSV')
+    expect(pyNode?.code).toContain('pd.read_parquet')
+    expect(pyNode?.language).toBe('python')
   })
 })
