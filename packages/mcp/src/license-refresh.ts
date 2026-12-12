@@ -89,8 +89,8 @@ function seatNotice(seats: RefreshReply['seats']): string | undefined {
   return `[tinypivot-mcp] Notice: this Team license was used on ${seats.used} installs in the last 30 days; it covers ${seats.limit} people. Add seats at https://tiny-pivot.com/pricing — nothing has been switched off.`
 }
 
-function renewalNotice(reply: RefreshReply, info: McpLicenseInfo): string | undefined {
-  const renewed = reply.key ? inspectMcpLicenseKey(reply.key) : undefined
+function renewalNotice(reply: RefreshReply, info: McpLicenseInfo, now?: Date): string | undefined {
+  const renewed = reply.key ? inspectMcpLicenseKey(reply.key, { now }) : undefined
   if (!renewed || renewed.status !== 'mcp' || renewed.licenseId !== info.licenseId || renewed.expiry! <= info.expiry!)
     return undefined
   const day = `${renewed.expiry!.slice(0, 4)}-${renewed.expiry!.slice(4, 6)}-${renewed.expiry!.slice(6, 8)}`
@@ -110,7 +110,7 @@ export interface RefreshOptions {
 /** Checks in with tiny-pivot.com when it is time; returns notices for stderr. Never throws. */
 export async function refreshLicense(key: string | undefined, options: RefreshOptions): Promise<string[]> {
   const file = options.file ?? licenseStorePath()
-  const info = inspectMcpLicenseKey(key)
+  const info = inspectMcpLicenseKey(key, { now: options.now })
   const saved = readSaved(file)
   if (!key || process.env.TINYPIVOT_LICENSE_REFRESH === '0' || !shouldRefresh(info, saved.checkedAt, options.now))
     return []
@@ -122,7 +122,7 @@ export async function refreshLicense(key: string | undefined, options: RefreshOp
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
     const reply = await res.json().catch(() => ({})) as RefreshReply
-    const renewal = res.ok ? renewalNotice(reply, info) : undefined
+    const renewal = res.ok ? renewalNotice(reply, info, options.now) : undefined
     writeSaved(file, { key: renewal ? reply.key : saved.key, checkedAt: (options.now ?? new Date()).getTime() })
     const message = res.ok ? undefined : reply.message && `[tinypivot-mcp] Notice: ${reply.message}`
     return [renewal, seatNotice(reply.seats), message].filter((n): n is string => Boolean(n))

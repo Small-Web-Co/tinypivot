@@ -1,30 +1,31 @@
 # TinyPivot
 
-**A data analysis studio for AI agents (MCP), plus lightweight React & Vue 3 data grids, pivot tables, charts and an embedded AI analyst.**
+**Lightweight React & Vue 3 data grids, pivot tables, charts & embedded AI analyst (`$49` one-time Pro) — plus a local Data Analysis Studio for AI agents (MCP).**
 
-**[TinyPivot MCP](https://tiny-pivot.com)** · **[Docs](https://tiny-pivot.com/docs)** · **[Live Demo](https://tiny-pivot.com/ui#demo)** · **[Pricing](https://tiny-pivot.com/pricing)** · **[npm (`@smallwebco/tinypivot-mcp`)](https://www.npmjs.com/package/@smallwebco/tinypivot-mcp)**
+**[React & Vue UI Library](https://tiny-pivot.com/ui)** · **[Live UI Demo](https://tiny-pivot.com/ui#demo)** · **[UI Pro ($49 once)](https://tiny-pivot.com/pricing?product=ui)** · **[TinyPivot MCP](https://tiny-pivot.com)** · **[MCP Docs](https://tiny-pivot.com/docs)** · **[Pricing](https://tiny-pivot.com/pricing)**
 
 ⭐ **If you find TinyPivot useful, please consider giving it a star!** It helps others discover the project.
 
-[![Live on Product Hunt](https://img.shields.io/badge/Product%20Hunt-TinyPivot%20Studio%20is%20live%20today-da552f?logo=producthunt&logoColor=white)](https://www.producthunt.com/products/tinypivot-studio?launch=tinypivot-studio)
+[![Product Hunt](https://img.shields.io/badge/Product%20Hunt-TinyPivot%20Studio-da552f?logo=producthunt&logoColor=white)](https://www.producthunt.com/products/tinypivot-studio?launch=tinypivot-studio)
 [![Star on GitHub](https://img.shields.io/github/stars/Small-Web-Co/tinypivot?style=social)](https://github.com/Small-Web-Co/tinypivot)
-[![MCP Package](https://img.shields.io/badge/npm-@smallwebco%2Ftinypivot--mcp-10b981)](https://www.npmjs.com/package/@smallwebco/tinypivot-mcp)
-[![Glama MCP Server](https://glama.ai/mcp/servers/Small-Web-Co/tinypivot/badges/score.svg)](https://glama.ai/mcp/servers/Small-Web-Co/tinypivot)
 [![React Package](https://img.shields.io/badge/npm-React-61dafb)](https://www.npmjs.com/package/@smallwebco/tinypivot-react)
 [![Vue Package](https://img.shields.io/badge/npm-Vue%203-42b883)](https://www.npmjs.com/package/@smallwebco/tinypivot-vue)
+[![MCP Package](https://img.shields.io/badge/npm-@smallwebco%2Ftinypivot--mcp-10b981)](https://www.npmjs.com/package/@smallwebco/tinypivot-mcp)
+[![Glama MCP Server](https://glama.ai/mcp/servers/Small-Web-Co/tinypivot/badges/score.svg)](https://glama.ai/mcp/servers/Small-Web-Co/tinypivot)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue)](https://www.typescriptlang.org/)
 
 ### One Engine, Three Ways to Use TinyPivot
 
 | Who it's for | Package | What it does |
 |---|---|---|
-| **AI Users & Data Analysts** | `@smallwebco/tinypivot-mcp` | Interactive Charts, Pivot Tables, Terminal Cards, Live Ghostty TUI, Drill-Through & Excel inside **Antigravity, Claude Code / Desktop (native Plugin), Cursor, OpenCode, Codex CLI & pi** (`npx @smallwebco/tinypivot-mcp@latest init`) |
-| **Frontend & SaaS Engineers** | `@smallwebco/tinypivot-react` / `-vue` | Lightweight Excel-like `<DataGrid />` with free Pivot Tables & Core Charts for React and Vue 3 apps |
-| **Product Teams** | Embedded AI Data Analyst (BYOK) | Natural-language SQL querying inside your web app using your own OpenAI/Anthropic key over DuckDB WASM or Postgres |
+| **Frontend & SaaS Engineers** | [`@smallwebco/tinypivot-react`](https://www.npmjs.com/package/@smallwebco/tinypivot-react) / [`-vue`](https://www.npmjs.com/package/@smallwebco/tinypivot-vue) | Lightweight Excel-like `<DataGrid />` with free Pivot Tables, Pro Charts, Drill-Through & Excel export — **[Live Demo](https://tiny-pivot.com/ui#demo)** · **[Pro from $49 once](https://tiny-pivot.com/pricing?product=ui)** (no subscription) |
+| **Product Teams** | Embedded AI Data Analyst (BYOK) | Natural-language SQL querying inside your React/Vue app using your own OpenAI/Anthropic key over DuckDB WASM or Postgres — included in **[UI Pro ($49+)](https://tiny-pivot.com/pricing?product=ui)** |
+| **AI Users & Data Analysts** | [`@smallwebco/tinypivot-mcp`](https://www.npmjs.com/package/@smallwebco/tinypivot-mcp) | Interactive Charts, Pivot Tables, Terminal Cards, Live Ghostty TUI, Drill-Through & Excel inside **Antigravity, Claude Code / Desktop (native Plugin), Cursor, OpenCode, Codex CLI & pi** (`npx @smallwebco/tinypivot-mcp@latest init`) |
 
-**Try the UI library online:**
+**Try the React & Vue UI library online:**
 [![React StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/Small-Web-Co/tinypivot/tree/master/examples/stackblitz-react)
 [![Vue StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/Small-Web-Co/tinypivot/tree/master/examples/stackblitz-vue)
+· **[Interactive 10k-row Demo](https://tiny-pivot.com/ui#demo)** · **[Buy UI Pro ($49 once)](https://tiny-pivot.com/pricing?product=ui)**
 
 ![TinyPivot Demo](https://bvallieres.com/images/tinypivot_demo.gif)
 
@@ -61,14 +62,14 @@ duckdb -csv -c "SELECT * FROM 'sales.parquet'" | npx @smallwebco/tinypivot-mcp@l
 
 > **Privacy & Optional Env Vars:** Row data, column names, SQL, and file paths never leave your machine. Disable minimal anonymous telemetry anytime with `TINYPIVOT_TELEMETRY=0` or `DO_NOT_TRACK=1`. Set `TINYPIVOT_LICENSE_KEY` for Pro/Team features and optionally `DATABASE_URL` (+ `TINYPIVOT_ALLOWED_TABLES`) for direct read-only PostgreSQL (`query_postgres`). See the full [In-Agent Analytics (MCP) Guide](https://tiny-pivot.com/docs) and [`packages/mcp/README.md`](./packages/mcp/README.md).
 
-## Why TinyPivot?
+## React & Vue 3 UI Library
 
 - **Focused**: A batteries-included analytics grid without adopting a broad enterprise suite
 - **Free Pivot Tables**: Sum aggregations, totals, and calculated fields included out of the box
-- **Pro Upgrade**: Advanced aggregations, charts, AI Data Analyst, and no watermark
+- **Pro Upgrade (`$49` once)**: Advanced aggregations, charts, drill-through, Excel export, AI Data Analyst, and no watermark — **[Buy UI Pro](https://tiny-pivot.com/pricing?product=ui)**
 - **AI Data Analyst** (Pro): Natural language queries with BYOK — use your own OpenAI/Anthropic key
-- **Framework Support**: First-class Vue 3 and React packages
-- **Lifetime License**: No subscriptions — buy once, use forever
+- **Framework Support**: First-class Vue 3 (`@smallwebco/tinypivot-vue`) and React (`@smallwebco/tinypivot-react`) packages
+- **Lifetime License**: No subscriptions — `$49` (1 app), `$149` (unlimited apps), or `$399` (10 devs)
 
 ## Features
 

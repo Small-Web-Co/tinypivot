@@ -1,19 +1,21 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import SiteMark from './SiteMark.vue'
 
 const links = [
+  { to: '/ui', label: 'React & Vue UI', badge: '$49 Pro' },
   { to: '/docs', label: 'Docs' },
   { to: '/whitepaper', label: 'White Paper' },
   { to: '/pricing', label: 'Pricing' },
-  { to: '/ui', label: 'UI library' },
 ] as const
 
 const GITHUB_URL = 'https://github.com/Small-Web-Co/tinypivot'
 
 const menuOpen = ref(false)
 const route = useRoute()
+const installTarget = computed(() => (route.path === '/ui' ? '/ui#quickstart' : '/#install'))
+
 watch(() => route.fullPath, () => {
   menuOpen.value = false
 })
@@ -30,12 +32,13 @@ watch(() => route.fullPath, () => {
       <nav class="nav-links" aria-label="Primary">
         <router-link v-for="link in links" :key="link.to" :to="link.to" class="nav-link">
           {{ link.label }}
+          <span v-if="'badge' in link" class="nav-badge">{{ link.badge }}</span>
         </router-link>
         <a :href="GITHUB_URL" class="nav-link" rel="noopener">GitHub</a>
       </nav>
 
       <div class="nav-actions">
-        <router-link to="/#install" class="btn btn-solid nav-install">
+        <router-link :to="installTarget" class="btn btn-solid nav-install">
           Install
         </router-link>
         <button
@@ -54,7 +57,8 @@ watch(() => route.fullPath, () => {
 
     <nav v-show="menuOpen" id="nav-menu" class="nav-menu" aria-label="Primary">
       <router-link v-for="link in links" :key="link.to" :to="link.to" class="nav-menu-link">
-        {{ link.label }}
+        <span>{{ link.label }}</span>
+        <span v-if="'badge' in link" class="nav-badge">{{ link.badge }}</span>
       </router-link>
       <a :href="GITHUB_URL" class="nav-menu-link" rel="noopener">GitHub ↗</a>
     </nav>
@@ -95,6 +99,9 @@ watch(() => route.fullPath, () => {
 
 .nav-link,
 .nav-menu-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-family: var(--font-mono);
   font-size: 0.74rem;
   font-weight: 500;
@@ -102,11 +109,29 @@ watch(() => route.fullPath, () => {
   text-transform: uppercase;
   text-decoration: none;
   color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.nav-badge {
+  padding: 2px 5px;
+  border: 1px solid var(--accent);
+  background: var(--paper-raised);
+  color: var(--accent);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.1;
 }
 
 .nav-link:hover,
 .nav-link.router-link-active {
   color: var(--ink);
+}
+
+.nav-link:hover .nav-badge,
+.nav-link.router-link-active .nav-badge {
+  background: var(--accent);
+  color: var(--paper);
 }
 
 .nav-actions {
@@ -159,6 +184,7 @@ watch(() => route.fullPath, () => {
 .nav-menu-link {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   min-height: 52px;
   border-bottom: 1px solid var(--rule);
   font-size: 0.82rem;
@@ -182,12 +208,26 @@ watch(() => route.fullPath, () => {
   .nav-links {
     display: flex;
     align-items: center;
-    gap: 28px;
+    gap: 16px;
+  }
+
+  .nav-links .nav-badge {
+    display: none;
   }
 
   .nav-toggle,
   .nav-menu {
     display: none !important;
+  }
+}
+
+@media (min-width: 920px) {
+  .nav-links {
+    gap: 24px;
+  }
+
+  .nav-links .nav-badge {
+    display: inline-block;
   }
 }
 </style>

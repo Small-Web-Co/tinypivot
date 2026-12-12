@@ -12,12 +12,17 @@ const router = useRouter()
 
 const products = [
   { value: 'mcp', label: 'TinyPivot MCP' },
-  { value: 'ui', label: 'React & Vue library' },
+  { value: 'ui', label: 'React & Vue UI ($49)' },
 ] as const
 
 const product = ref<Product>(route.query.product === 'ui' ? 'ui' : 'mcp')
+watch(() => route.query.product, (value) => {
+  product.value = value === 'ui' ? 'ui' : 'mcp'
+})
 watch(product, (value) => {
-  router.replace({ query: value === 'ui' ? { product: 'ui' } : {} })
+  const targetQuery = value === 'ui' ? 'ui' : undefined
+  if (route.query.product !== targetQuery)
+    router.replace({ query: targetQuery ? { product: targetQuery } : {} })
 })
 
 const visiblePlans = computed(() => plans[product.value])
@@ -61,6 +66,21 @@ const { pendingPlan, error, startCheckout } = useCheckout()
           @checkout="startCheckout"
         />
       </div>
+
+      <aside v-if="product === 'mcp'" class="ui-pricing-callout" aria-label="React and Vue UI library pricing">
+        <p>
+          <strong>Looking for the React &amp; Vue 3 UI library?</strong>
+          Free to ship with pivot tables; one-time Pro licenses start at <strong>$49</strong> (no subscription).
+        </p>
+        <div class="ui-pricing-actions">
+          <button type="button" class="btn btn-solid" @click="product = 'ui'">
+            See React &amp; Vue licenses ($49+) →
+          </button>
+          <router-link to="/ui#demo" class="faq-link">
+            Live UI demo →
+          </router-link>
+        </div>
+      </aside>
 
       <section v-if="product === 'mcp'" class="faq" aria-labelledby="faq-title">
         <h2 id="faq-title" class="heading">
@@ -127,6 +147,38 @@ const { pendingPlan, error, startCheckout } = useCheckout()
   font-family: var(--font-mono);
   font-size: 0.74rem;
   color: var(--ink-faint);
+}
+
+.ui-pricing-callout {
+  margin-top: 28px;
+  padding: 18px 20px;
+  border: var(--line);
+  background: var(--ledger);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+}
+
+.ui-pricing-callout p {
+  margin: 0;
+  max-width: 44rem;
+  font-size: 0.96rem;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.ui-pricing-callout strong {
+  color: var(--ink);
+}
+
+.ui-pricing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
 }
 
 @media (min-width: 768px) {

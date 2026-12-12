@@ -110,6 +110,14 @@ const proofStats = [
                     <a href="#install-options" class="hero-more-link">All install options ↓</a>
                   </li>
                 </ul>
+                <p class="hero-ui-strip">
+                  <span class="hero-ui-k mono">React &amp; Vue 3 UI</span>
+                  <span class="hero-ui-copy">Need a data grid &amp; pivot table in your app?</span>
+                  <span class="hero-ui-links">
+                    <router-link to="/ui#demo" class="text-link">Live demo →</router-link>
+                    <router-link to="/pricing?product=ui" class="text-link">Pro from $49 once →</router-link>
+                  </span>
+                </p>
               </div>
             </div>
             <div class="hero-side">
@@ -277,11 +285,16 @@ const proofStats = [
         </RetroWindow>
 
         <p class="ui-callout">
-          <strong>Building a web app?</strong>
-          TinyPivot also ships as a drop-in React &amp; Vue 3 data grid, pivot table, and chart library.
-          <router-link to="/ui#demo" class="text-link">
-            Try the UI library demo →
-          </router-link>
+          <strong>Building a React or Vue 3 app?</strong>
+          TinyPivot also ships as a lightweight data grid, pivot table, chart builder, and AI analyst — free to ship, one-time Pro licenses from $49.
+          <span class="ui-callout-links">
+            <router-link to="/ui#demo" class="text-link">
+              Try the UI library demo →
+            </router-link>
+            <router-link to="/pricing?product=ui" class="text-link">
+              UI Pro ($49 once) →
+            </router-link>
+          </span>
         </p>
       </div>
     </section>
@@ -597,6 +610,44 @@ const proofStats = [
 
 .ui-callout strong {
   color: var(--ink);
+}
+
+.ui-callout-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.hero-ui-strip {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-top: 1px dashed var(--rule);
+  background: var(--paper-raised);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.hero-ui-k {
+  padding: 2px 6px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.hero-ui-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
 }
 
 @media (min-width: 768px) {

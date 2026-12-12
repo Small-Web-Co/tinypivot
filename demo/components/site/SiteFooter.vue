@@ -7,10 +7,11 @@ const columns = [
   {
     title: 'Product',
     links: [
-      { to: '/whitepaper', label: 'White paper & benchmarks' },
+      { to: '/ui', label: 'React & Vue UI library' },
+      { to: '/pricing?product=ui', label: 'UI Pro ($49 once)' },
       { to: '/docs', label: 'MCP docs' },
-      { to: '/ui', label: 'React & Vue library' },
-      { to: '/pricing', label: 'Pricing' },
+      { to: '/whitepaper', label: 'White paper & benchmarks' },
+      { to: '/pricing', label: 'MCP pricing' },
       { href: `${GITHUB}/releases`, label: 'Changelog' },
     ],
   },
@@ -55,7 +56,7 @@ const columns = [
     <div class="wrap footer-grid">
       <div class="footer-brand">
         <span class="footer-mark"><SiteMark /> tinypivot</span>
-        <p>The data-analysis MCP server and Studio for AI agents. Rows stay local; the model gets the summary.</p>
+        <p>Lightweight React &amp; Vue 3 data grid and pivot library, plus a local data-analysis MCP server and Studio for AI agents.</p>
       </div>
       <div v-for="col in columns" :key="col.title" class="footer-col">
         <p class="label">

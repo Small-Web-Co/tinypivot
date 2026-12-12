@@ -2,7 +2,7 @@
 
 A lightweight data grid with free pivot tables, Pro charts, and optional AI-powered data exploration for React. **Under 40KB gzipped** — 10x smaller than AG Grid.
 
-**[Live Demo](https://tiny-pivot.com)** · **[Buy License](https://tiny-pivot.com/pricing?product=ui)**
+**[Live Demo](https://tiny-pivot.com/ui#demo)** · **[Docs & Themes](https://tiny-pivot.com/ui)** · **[Pro License ($49 once)](https://tiny-pivot.com/pricing?product=ui)**
 
 [![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/Small-Web-Co/tinypivot/tree/master/examples/stackblitz-react)
 
