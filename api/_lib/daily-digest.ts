@@ -6,7 +6,7 @@
  * vs. local dev/benchmark traffic and automated MCP crawlers.
  */
 
-import { queryScannerAnons } from './scanner-filter.js'
+import { AUTOMATED_HARNESS_CLIENT_PATTERNS, queryScannerAnons } from './scanner-filter.js'
 import { getSqlClient } from './telemetry-store.js'
 
 export interface McpSummary {
@@ -187,8 +187,7 @@ export async function queryDailyDigest(options: {
         WHERE ts >= now() - (${hours}::int * INTERVAL '1 hour')
           AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
           AND COALESCE(client, '') NOT LIKE '%-local'
-          AND COALESCE(client, '') NOT LIKE '%-probe'
-          AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+          AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       ),
       per_anon AS (
         SELECT
@@ -237,7 +236,7 @@ export async function queryDailyDigest(options: {
       SELECT COUNT(*)::int AS hits
       FROM telemetry_events
       WHERE ts >= now() - INTERVAL '24 hours'
-        AND (COALESCE(client, '') LIKE '%-probe' OR COALESCE(client, '') LIKE 'mcpwatch%')
+        AND COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[])
     `,
     scannerAnonIds.length > 0
       ? sql`
@@ -263,8 +262,7 @@ export async function queryDailyDigest(options: {
       WHERE ts >= now() - INTERVAL '24 hours'
         AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       GROUP BY 1
       ORDER BY tool_calls DESC, starts DESC, events DESC
       LIMIT 10
@@ -280,8 +278,7 @@ export async function queryDailyDigest(options: {
         AND tool IS NOT NULL
         AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       GROUP BY 1
       ORDER BY calls DESC
       LIMIT 8
@@ -296,8 +293,7 @@ export async function queryDailyDigest(options: {
         AND event = 'gate_hit'
         AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       GROUP BY 1
       ORDER BY hits DESC
       LIMIT 8
@@ -312,8 +308,7 @@ export async function queryDailyDigest(options: {
         AND error_code IS NOT NULL
         AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       GROUP BY 1, 2
       ORDER BY hits DESC
       LIMIT 8
@@ -404,8 +399,7 @@ export async function queryDailyDigest(options: {
           WHERE ts >= now() - INTERVAL '24 hours'
             AND COALESCE(anon_id, '') = ANY(${excluded}::text[])
             AND COALESCE(client, '') NOT LIKE '%-local'
-            AND COALESCE(client, '') NOT LIKE '%-probe'
-            AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+            AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
           GROUP BY anon_id
           ORDER BY tool_calls DESC, starts DESC, events DESC
           LIMIT 8
@@ -437,8 +431,7 @@ export async function queryDailyDigest(options: {
           AND anon_id IS NOT NULL
           AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
           AND COALESCE(client, '') NOT LIKE '%-local'
-          AND COALESCE(client, '') NOT LIKE '%-probe'
-          AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+          AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
         GROUP BY 1, 2
       )
       SELECT
@@ -469,8 +462,7 @@ export async function queryDailyDigest(options: {
           AND anon_id IS NOT NULL
           AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
           AND COALESCE(client, '') NOT LIKE '%-local'
-          AND COALESCE(client, '') NOT LIKE '%-probe'
-          AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+          AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
         GROUP BY 1, 2
       )
       SELECT

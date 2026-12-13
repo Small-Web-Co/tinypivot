@@ -3,7 +3,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildDailyDigestEmail, sendDailyDigestEmail } from '../../api/_lib/daily-digest'
 import { buildPublishWindowMap, nextUtcDay } from '../../api/_lib/growth-snapshot'
-import { classifyScannerAnons } from '../../api/_lib/scanner-filter'
+import { AUTOMATED_HARNESS_CLIENT_PATTERNS, classifyScannerAnons, isAutomatedHarnessClient } from '../../api/_lib/scanner-filter'
 import { parseTelemetryRecord, persistTelemetryEvent, resolveTelemetryTimestamp } from '../../api/_lib/telemetry-store'
 import cronGrowthHandler from '../../api/cron/growth'
 import handler from '../../api/telemetry'
@@ -380,6 +380,24 @@ describe('classifyScannerAnons', () => {
     expect(classified.has('ve-real-human')).toBe(false)
     expect(classified.has('it-real-human')).toBe(false)
     expect(classified.has('us-real-human')).toBe(false)
+  })
+
+  it('classifies automated MCP directory harnesses and probes without matching real clients', () => {
+    expect(AUTOMATED_HARNESS_CLIENT_PATTERNS).toEqual([
+      '%-probe',
+      'mcpwatch%',
+      'testedmcp%',
+      'toolmenu',
+      'toolmenu-%',
+    ])
+
+    for (const bot of ['mcpwatch-probe', 'registry-probe', 'testedmcp-harness', 'TestedMCP', 'toolmenu', 'ToolMenu', 'toolmenu-cli']) {
+      expect(isAutomatedHarnessClient(bot), bot).toBe(true)
+    }
+
+    for (const human of ['claude-code', 'opencode', 'pi', 'AstraAeon', 'antigravity-client', 'cursor', '', null, undefined]) {
+      expect(isAutomatedHarnessClient(human), String(human)).toBe(false)
+    }
   })
 })
 

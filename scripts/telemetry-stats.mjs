@@ -31,6 +31,14 @@ const GITHUB_REPOS = [
   'Small-Web-Co/tinypivot-plugin',
 ]
 
+const AUTOMATED_HARNESS_CLIENT_PATTERNS = [
+  '%-probe',
+  'mcpwatch%',
+  'testedmcp%',
+  'toolmenu',
+  'toolmenu-%',
+]
+
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS telemetry_events (
     id         BIGSERIAL PRIMARY KEY,
@@ -301,8 +309,7 @@ async function detectScannerAnons(sql, excludedAnons, lookbackDays = 30) {
         AND anon_id IS NOT NULL
         AND NOT (anon_id = ANY(${excludedAnons}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
     ),
     per_anon AS (
       SELECT
@@ -360,8 +367,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
         AND (${excludeLocal} = false OR (
           NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
           AND COALESCE(client, '') NOT LIKE '%-local'
-          AND COALESCE(client, '') NOT LIKE '%-probe'
-          AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+          AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
         ))
     ),
     per_anon AS (
@@ -393,7 +399,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     SELECT COUNT(*)::int AS hits
     FROM telemetry_events
     WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
-      AND (COALESCE(client, '') LIKE '%-probe' OR COALESCE(client, '') LIKE 'mcpwatch%')
+      AND COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[])
   `
 
   const [scannerStats] = excludeLocal && scannerAnons.length > 0
@@ -420,8 +426,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
       AND (${excludeLocal} = false OR (
         NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       ))
     GROUP BY 1
     ORDER BY 1 DESC
@@ -439,8 +444,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
       AND (${excludeLocal} = false OR (
         NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       ))
     GROUP BY 1
     ORDER BY active_anons DESC, anons DESC, events DESC
@@ -460,8 +464,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
       AND (${excludeLocal} = false OR (
         NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       ))
     GROUP BY 1
     ORDER BY calls DESC
@@ -479,8 +482,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
       AND (${excludeLocal} = false OR (
         NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       ))
     GROUP BY 1, 2
     ORDER BY hits DESC
@@ -498,8 +500,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
       AND (${excludeLocal} = false OR (
         NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       ))
     GROUP BY 1
     ORDER BY hits DESC
@@ -517,8 +518,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
       AND (${excludeLocal} = false OR (
         NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       ))
   `.catch(() => [{ tokens_saved: '0', usd_saved: 0, local_actions: 0, saving_anons: 0 }])
 
@@ -535,8 +535,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
       AND (${excludeLocal} = false OR (
         NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       ))
     GROUP BY 1
     ORDER BY tokens_saved DESC, events DESC
@@ -554,8 +553,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
       AND (${excludeLocal} = false OR (
         NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
         AND COALESCE(client, '') NOT LIKE '%-local'
-        AND COALESCE(client, '') NOT LIKE '%-probe'
-        AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
       ))
     GROUP BY 1
     ORDER BY active_anons DESC, anons DESC, events DESC
@@ -575,8 +573,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
         WHERE ts >= now() - (${days}::int * INTERVAL '1 day')
           AND COALESCE(anon_id, '') = ANY(${excludedAnons}::text[])
           AND COALESCE(client, '') NOT LIKE '%-local'
-          AND COALESCE(client, '') NOT LIKE '%-probe'
-          AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+          AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
         GROUP BY anon_id
         ORDER BY tool_calls DESC, events DESC
       `

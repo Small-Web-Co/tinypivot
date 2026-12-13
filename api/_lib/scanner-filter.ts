@@ -13,6 +13,30 @@ import type { NeonQueryFunction } from '@neondatabase/serverless'
 
 export type ScannerKind = 'burst_init' | 'publish_sandbox'
 
+/**
+ * SQL ILIKE patterns for known automated MCP directory crawlers, health probes,
+ * and schema/tool-menu test harnesses (e.g. MCPWatch, TestedMCP, toolmenu).
+ * Excluded from real-user metrics and counted in the probe/harness footnote.
+ */
+export const AUTOMATED_HARNESS_CLIENT_PATTERNS: string[] = [
+  '%-probe',
+  'mcpwatch%',
+  'testedmcp%',
+  'toolmenu',
+  'toolmenu-%',
+]
+
+export function isAutomatedHarnessClient(client: string | null | undefined): boolean {
+  const normalized = (client ?? '').trim().toLowerCase()
+  if (!normalized)
+    return false
+  return normalized.endsWith('-probe')
+    || normalized.startsWith('mcpwatch')
+    || normalized.startsWith('testedmcp')
+    || normalized === 'toolmenu'
+    || normalized.startsWith('toolmenu-')
+}
+
 export interface AnonBehaviorSummary {
   anonId: string
   country: string
@@ -109,8 +133,7 @@ export async function queryScannerAnons(
       AND anon_id IS NOT NULL
       AND NOT (anon_id = ANY(${excludedAnons}::text[]))
       AND COALESCE(client, '') NOT LIKE '%-local'
-      AND COALESCE(client, '') NOT LIKE '%-probe'
-      AND COALESCE(client, '') NOT LIKE 'mcpwatch%'
+      AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
     GROUP BY anon_id
   ` as Array<Record<string, unknown>>
 
