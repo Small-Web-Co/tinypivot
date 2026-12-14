@@ -82,6 +82,11 @@ export const marketingGuides = [
     description: 'Add an interactive Vue 3 data grid and pivot table to a Nuxt 3 app with TinyPivot. SSR-safe ClientOnly setup, sorting, filtering, CSV export, and Sum pivot tables free.',
   },
   {
+    slug: 'react-pivot-table-charts',
+    title: 'React Pivot Table with Charts | TinyPivot',
+    description: 'Add a React pivot table with a drag-and-drop chart builder using TinyPivot. Free Sum pivots and CSV export; Pro adds 6 chart types with a one-time license.',
+  },
+  {
     slug: 'bigquery-mcp-server',
     title: 'BigQuery MCP Server for Claude Code & Cursor | TinyPivot',
     description: 'Connect Claude Code, Claude Desktop, or Cursor directly to Google BigQuery with 0-scan schema search, read-only SQL guardrails, and an interactive local Studio.',
