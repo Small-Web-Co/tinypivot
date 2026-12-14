@@ -37,8 +37,8 @@ All keywords below are `queued` and ready for content generation.
 | React data grid calculated fields | feature | react-datagrid-calculated-fields | drafted |
 | Vue 3 data grid column resize | feature | vue-datagrid-column-resize | drafted |
 | Next.js data grid pivot table | feature | nextjs-datagrid-pivot-table | drafted |
-| Nuxt 3 data grid pivot table | feature | nuxt-datagrid-pivot-table | queued |
-| React pivot table with charts | feature | react-pivot-table-charts | queued |
+| Nuxt 3 data grid pivot table | feature | nuxt-datagrid-pivot-table | drafted |
+| React pivot table with charts | feature | react-pivot-table-charts | drafted |
 | Vue pivot table with charts | feature | vue-pivot-table-charts | queued |
 | React data grid AI analyst | feature | react-datagrid-ai-analyst | queued |
 | Vue data grid AI analyst | feature | vue-datagrid-ai-analyst | queued |

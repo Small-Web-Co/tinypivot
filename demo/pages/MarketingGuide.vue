@@ -539,6 +539,55 @@ const guides: Record<string, Guide> = {
       },
     ],
   },
+  'react-pivot-table-charts': {
+    title: 'React Pivot Table with Charts',
+    eyebrow: 'React Feature Guide',
+    description: 'Add a React pivot table with a drag-and-drop chart builder using TinyPivot. Free Sum pivots and CSV export; Pro adds 6 chart types with a one-time license.',
+    intro: 'Most users who build a pivot table in React soon ask for a chart of the same numbers. TinyPivot for React pairs a pivot table with a drag-and-drop chart builder inside one component, so users can move from a summary table to a visualization without leaving the grid.',
+    sections: [
+      {
+        title: 'Pivot tables are free; the chart builder is Pro',
+        paragraphs: [
+          'The free tier of @smallwebco/tinypivot-react includes the data grid, a pivot table with Sum aggregation and totals, calculated fields, CSV export, and 22 themes. A small watermark is shown.',
+          'The chart builder is part of TinyPivot Pro. If you only need to evaluate the pivot workflow, the free tier is a complete starting point, and you can add Pro later without changing your integration.',
+        ],
+      },
+      {
+        title: 'How the chart builder works',
+        paragraphs: [
+          'Users switch from the grid to the Chart view, pick a chart type, and drag fields into place. Dimension fields (text or date) go on the X-axis, measure fields (numbers) go on the Y-axis, and an optional field can be added as Color/Series for grouped charts.',
+          'Charts respect the filters applied in the grid, so users can filter to a region or period first and then visualize just that subset.',
+        ],
+        bullets: [
+          'Six chart types: bar, line, area, pie, donut, and radar',
+          'Drag-and-drop X-axis, Y-axis, and Color/Series fields',
+          'Fields are classified automatically as dimension, measure, or temporal',
+          'Override the detected roles with the fieldRoleOverrides prop when needed',
+        ],
+      },
+      {
+        title: 'Setting it up in React',
+        paragraphs: [
+          'Install @smallwebco/tinypivot-react, import the DataGrid component and its stylesheet, and pass an array of plain objects as data. After you activate a Pro license, the chart view is available from the same component.',
+          'If your values arrive as numeric strings, cast them to numbers before passing them in. Native numbers are treated as measures, while low-cardinality numeric strings can be mistaken for category IDs.',
+        ],
+      },
+      {
+        title: 'Choosing the right chart for your pivot',
+        paragraphs: [
+          'Use bar charts to compare categories or rank results, line charts for trends over time, and area charts for volume trends. Pie and donut charts suit part-to-whole questions with few categories, and radar charts compare several metrics at once.',
+          'A pivot table is usually the better view when readers need exact figures and totals. A chart is better for spotting patterns. Having both in one component lets users switch as the question changes.',
+        ],
+      },
+      {
+        title: 'Size and licensing',
+        paragraphs: [
+          'The React package is approximately 40 KB gzipped. Pro is a one-time perpetual purchase rather than a subscription: Single ($49), Unlimited ($149), or Team ($399), and one license covers both the React and Vue packages.',
+          'Pro also adds all aggregations, pivot drill-through, styled XLSX export, session persistence, watermark removal, and an optional BYOK AI Data Analyst that works with OpenAI, Anthropic, or OpenRouter.',
+        ],
+      },
+    ],
+  },
   'bigquery-mcp-server': {
     title: 'BigQuery MCP Server for Claude Code & Cursor',
     eyebrow: 'MCP Warehouse Guide',
