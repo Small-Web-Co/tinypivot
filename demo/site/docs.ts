@@ -59,7 +59,7 @@ export const harnesses: HarnessSetup[] = [
   {
     id: 'warehouses',
     label: 'Direct warehouses',
-    summary: 'Read-only SQL that runs in Snowflake, BigQuery, Databricks, ClickHouse, MySQL or Postgres (included in Free), so totals cover every row. init --connect reuses the sign-ins your warehouse tools already keep (gcloud, the Snowflake and Databricks CLIs, ~/.my.cnf, clickhouse client) and saves only a pointer to them, never a password.',
+    summary: 'Read-only SQL that runs in Snowflake, BigQuery, Databricks, ClickHouse, MySQL or Postgres (Pro — $49 once per machine), so totals cover every row. init --connect reuses the sign-ins your warehouse tools already keep (gcloud, the Snowflake and Databricks CLIs, ~/.my.cnf, clickhouse client) and saves only a pointer to them, never a password.',
     filename: 'shell',
     code: `# Find warehouse sign-ins on this machine and switch them on:\n${INIT_COMMAND} --connect\n\n# Or choose which ones:\n${INIT_COMMAND} --connect=bigquery,snowflake`,
   },

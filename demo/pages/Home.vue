@@ -257,7 +257,7 @@ const proofStats = [
       <div class="wrap">
         <header class="section-head">
           <p class="label">
-            Works with files &amp; warehouses · Free
+            Direct warehouse connections · Pro ($49 once)
           </p>
           <h2 id="warehouses-title" class="heading">
             Query where the data lives. <em>Skip the export.</em>

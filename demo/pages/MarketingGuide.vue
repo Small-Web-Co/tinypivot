@@ -718,7 +718,7 @@ const guides: Record<string, Guide> = {
             ['Install & runtime', '1-command Node/npx setup (npx @smallwebco/tinypivot-mcp@latest init); downloads DuckDB automatically', 'Python / uvx (uvx mcp-server-duckdb) pointed at a local .duckdb file or MotherDuck token'],
             ['Excel (.xlsx) & messy files', 'Native multi-sheet .xlsx loader with automatic preamble/header detection and workbook notes', 'Relies on DuckDB extensions/SQL; messy title banners and multi-sheet headers need manual SQL or Python prep'],
             ['Charts, pivots & UI', 'Built-in localhost Studio (D3 charts, pivot tables, SQL lineage, 2× social cards) + Unicode terminal charts & Ghostty TUI', 'SQL text/table output only — pair with Python/matplotlib or Streamlit for charts'],
-            ['Cloud warehouses', 'Direct read-only BigQuery, Snowflake, Databricks, ClickHouse, MySQL, and Postgres included in Free', 'MotherDuck cloud DuckDB databases (plus DuckDB attach extensions configured manually)'],
+            ['Cloud warehouses', 'Direct read-only BigQuery, Snowflake, Databricks, ClickHouse, MySQL, and Postgres on Pro ($49 once)', 'MotherDuck cloud DuckDB databases (plus DuckDB attach extensions configured manually)'],
             ['Read/write & persistence', 'Read-only SQL over files & warehouses (named views persist per session); never mutates source databases', 'Supports persistent local .duckdb files and optional read/write mode when configured'],
             ['SQL guardrails & stats', 'Basic rate/empty-filter checks + explain_change & ab_test on Free; deep join fan-out, partial-period, SRM, regression & cohort checks on Pro', 'None built in — relies on the LLM to spot SQL logic or statistical traps'],
             ['Best for', 'Ad-hoc business & data analysis in Claude Code/Cursor where you want visual charts, pivots, Excel support, and verified numbers', 'MotherDuck users or developers who want a minimal, pure-SQL DuckDB MCP with read/write .duckdb database support'],
@@ -925,7 +925,7 @@ const isMcpGuide = computed(() => guide.value.product === 'mcp')
 
         <section v-if="isMcpGuide" class="install-section">
           <h2>Start locally in one command</h2>
-          <p>Free tier includes unlimited local rows, all 6 read-only warehouse connectors, and TinyPivot Studio — no signup or API key.</p>
+          <p>Free tier includes unlimited local files, 3 deep-audit trap previews, and TinyPivot Studio — no signup or API key. Pro ($49 once) unlocks all 6 read-only warehouse connectors.</p>
           <div class="install-grid">
             <div>
               <h3>One-command setup (Claude, Cursor, pi, Antigravity)</h3>
