@@ -51,9 +51,18 @@ export interface ExternalUserActivity {
   events: number
   starts?: number
   toolCalls: number
+  gateHits?: number
   isReturning?: boolean
   daysSeen?: number
   firstSeenDay?: string
+}
+
+export interface ProGateDigestEntry {
+  feature: string
+  anons: number
+  hits: number
+  hits24h?: number
+  lastDay?: string
 }
 
 export interface WeeklyMcpCohortRow {
@@ -124,7 +133,7 @@ export interface DailyDigestData {
   mcpDaily14d?: DailyMcpInstallPoint[]
   mcpMau6m?: MonthlyMcpMauPoint[]
   topTools7d: Array<{ tool: string, calls: number, errors: number }>
-  topGates7d: Array<{ feature: string, anons: number, hits: number }>
+  topGates7d: ProGateDigestEntry[]
   topErrors7d: Array<{ errorCode: string, tool: string, hits: number }>
   npm: NpmPackageDigest[]
   github: GithubRepoDigest[]
@@ -282,7 +291,8 @@ export async function queryDailyDigest(options: {
           COALESCE(MAX(tier), 'free') AS tier,
           COUNT(*)::int AS events,
           COUNT(*) FILTER (WHERE event = 'server_start')::int AS starts,
-          COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls
+          COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls,
+          COUNT(*) FILTER (WHERE event = 'gate_hit')::int AS gate_hits
         FROM telemetry_events
         WHERE ts >= now() - INTERVAL '24 hours'
           AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
@@ -310,6 +320,7 @@ export async function queryDailyDigest(options: {
         r.events,
         r.starts,
         r.tool_calls,
+        r.gate_hits,
         COALESCE(h.first_ts < now() - INTERVAL '24 hours', false) AS is_returning,
         COALESCE(h.days_seen, 1)::int AS days_seen,
         to_char(h.first_ts AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS first_seen_day
@@ -338,7 +349,9 @@ export async function queryDailyDigest(options: {
       SELECT
         COALESCE(feature, '(unknown)') AS feature,
         COUNT(DISTINCT anon_id)::int AS anons,
-        COUNT(*)::int AS hits
+        COUNT(*)::int AS hits,
+        COUNT(*) FILTER (WHERE ts >= now() - INTERVAL '24 hours')::int AS hits_24h,
+        to_char(MAX(ts) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS last_day
       FROM telemetry_events
       WHERE ts >= now() - INTERVAL '7 days'
         AND event = 'gate_hit'
@@ -692,6 +705,7 @@ export async function queryDailyDigest(options: {
       events: Number(r.events ?? 0),
       starts: Number(r.starts ?? 0),
       toolCalls: Number(r.tool_calls ?? 0),
+      ...(r.gate_hits !== undefined ? { gateHits: Number(r.gate_hits) } : {}),
       ...(r.is_returning !== undefined ? { isReturning: Boolean(r.is_returning) } : {}),
       ...(r.days_seen !== undefined ? { daysSeen: Number(r.days_seen) } : {}),
       ...(r.first_seen_day ? { firstSeenDay: String(r.first_seen_day) } : {}),
@@ -755,6 +769,8 @@ export async function queryDailyDigest(options: {
       feature: String(r.feature),
       anons: Number(r.anons ?? 0),
       hits: Number(r.hits ?? 0),
+      hits24h: Number(r.hits_24h ?? 0),
+      ...(r.last_day ? { lastDay: String(r.last_day) } : {}),
     })),
     topErrors7d: (topErrors as Array<Record<string, unknown>>).map(r => ({
       errorCode: String(r.error_code),
@@ -972,6 +988,106 @@ function renderMcpRetentionText(retention?: McpRetentionSnapshot): string[] {
   return lines
 }
 
+interface ProGateDescription {
+  label: string
+  kind: 'soft teaser' | 'hard block'
+  meaning: string
+}
+
+const PRO_GATE_META: Record<string, ProGateDescription> = {
+  audit_deep: {
+    label: 'Deep Data Audit Teaser',
+    kind: 'soft teaser',
+    meaning: 'Pro Guard flagged a real query trap (join fan-out, partial period, NULL drop, outlier, duplicate IDs, or mixed currency) on a Free query and showed the upgrade link.',
+  },
+  analyze_pro: {
+    label: 'Pro Statistical Analysis',
+    kind: 'hard block',
+    meaning: 'Blocked a Pro-only analyze method (multivariate regression, right-censored cohorts, anomaly/change-point detection) and prompted to upgrade.',
+  },
+  theme: {
+    label: 'Pro Visual Theme',
+    kind: 'soft teaser',
+    meaning: 'Requested a Pro chart or Studio theme on the Free tier.',
+  },
+  direct_warehouses: {
+    label: 'Direct Warehouse Access',
+    kind: 'hard block',
+    meaning: 'Attempted a Pro-gated direct warehouse query or profile.',
+  },
+  white_label_export: {
+    label: 'White-Label Export',
+    kind: 'hard block',
+    meaning: 'Requested a Pro white-label HTML or Excel export.',
+  },
+  claim_gate: {
+    label: 'Claim Verification Gate',
+    kind: 'soft teaser',
+    meaning: 'Triggered Pro closed-loop claim verification.',
+  },
+  profile_relational: {
+    label: 'Deep Relational Profiling',
+    kind: 'soft teaser',
+    meaning: 'Triggered Pro deep relational trap profiling.',
+  },
+  recursive_memory: {
+    label: 'Recursive Data Memory',
+    kind: 'soft teaser',
+    meaning: 'Triggered Pro cross-session data lesson recall.',
+  },
+}
+
+function renderProGatesHtml(gates: ProGateDigestEntry[]): string {
+  if (gates.length === 0)
+    return ''
+
+  const itemsHtml = gates.map((g) => {
+    const meta = PRO_GATE_META[g.feature]
+    const newBadge = g.hits24h && g.hits24h > 0
+      ? '<span style="background:#f6ecd4;color:#8a6318;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:5px;">24h</span>'
+      : ''
+    const kindTag = meta
+      ? ` <span style="color:#6d665a;font-size:11px;">(${esc(meta.kind)})</span>`
+      : ''
+    const lastPart = g.lastDay ? `, last ${fmtMonthDay(g.lastDay)}` : ''
+    const titleHtml = meta
+      ? `${newBadge}<strong>${esc(meta.label)}</strong> <code>${esc(g.feature)}</code>${kindTag}`
+      : `${newBadge}<code>${esc(g.feature)}</code>`
+    const meaningHtml = meta
+      ? `<div style="font-size:11.5px;color:#6d665a;margin-top:2px;line-height:1.35;">${esc(meta.meaning)}</div>`
+      : ''
+    return `
+      <li style="margin:0 0 7px;font-size:13px;line-height:1.4;">
+        ${titleHtml}: <strong>${plural(g.hits, 'time')}</strong> (${plural(g.anons, 'user')}${esc(lastPart)})
+        ${meaningHtml}
+      </li>
+    `
+  }).join('')
+
+  return `
+    <div style="margin-top:14px;">
+      <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#8a6318;margin-bottom:6px;">Pro Upgrade Prompts Triggered (7d)</div>
+      <ul style="margin:0;padding-left:18px;">${itemsHtml}</ul>
+    </div>
+  `
+}
+
+function renderProGatesText(gates: ProGateDigestEntry[]): string[] {
+  if (gates.length === 0)
+    return []
+
+  const lines = ['Pro Upgrade Prompts Triggered (7d):']
+  for (const g of gates) {
+    const meta = PRO_GATE_META[g.feature]
+    const lastPart = g.lastDay ? `, last ${fmtMonthDay(g.lastDay)}` : ''
+    const label = meta ? `${meta.label} [${g.feature}, ${meta.kind}]` : g.feature
+    lines.push(`  - ${label}: ${plural(g.hits, 'time')} (${plural(g.anons, 'user')}${lastPart})`)
+    if (meta)
+      lines.push(`    ${meta.meaning}`)
+  }
+  return lines
+}
+
 function formatUserTenureHtml(u: ExternalUserActivity): string {
   if (u.isReturning) {
     const dayPart = u.daysSeen && u.daysSeen >= 2 ? `day ${u.daysSeen}` : ''
@@ -1108,9 +1224,12 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
           : `installed &amp; opened ${plural(starts, 'time')} (no tool calls yet)`
         : 'ran init (not opened yet)'
     const tenureHtml = formatUserTenureHtml(u)
+    const gateHtml = u.gateHits && u.gateHits > 0
+      ? ` <span style="background:#f6ecd4;color:#8a6318;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;">${esc(plural(u.gateHits, 'Pro prompt'))}</span>`
+      : ''
     return `
       <li style="margin:0 0 7px;font-size:13px;color:#1f1d1a;line-height:1.4;">
-        ${badge}${retentionBadge}<strong>${esc(fmtCountry(u.country))}</strong> · ${esc(fmtOs(u.os))} · ${esc(u.client)} — ${activity}${tenureHtml}
+        ${badge}${retentionBadge}<strong>${esc(fmtCountry(u.country))}</strong> · ${esc(fmtOs(u.os))} · ${esc(u.client)} — ${activity}${tenureHtml}${gateHtml}
         <span style="color:#8a8275;font-size:11px;font-family:ui-monospace,Menlo,monospace;">(${esc(u.anonPrefix)})</span>
       </li>
     `
@@ -1152,14 +1271,7 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
       </div>`
     : ''
 
-  const gatesHtml = data.topGates7d.length > 0
-    ? `<div style="margin-top:14px;">
-        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:6px;">Pro Upgrade Prompts Triggered (7d)</div>
-        <ul style="margin:0;padding-left:18px;">
-          ${data.topGates7d.map(g => `<li style="margin:0 0 4px;font-size:13px;"><code>${esc(g.feature)}</code>: <strong>${plural(g.hits, 'time')}</strong> (${plural(g.anons, 'user')})</li>`).join('')}
-        </ul>
-      </div>`
-    : ''
+  const gatesHtml = renderProGatesHtml(data.topGates7d)
 
   const errorsHtml = data.topErrors7d.length > 0
     ? `<div style="margin-top:14px;">
@@ -1286,9 +1398,11 @@ ${data.subscribers
               ? `opened ${plural(u.starts ?? 0, 'time')}`
               : `installed & opened ${plural(u.starts ?? 0, 'time')}`
             : 'ran init (not opened yet)'
-      return `  - ${fmtCountry(u.country)} (${fmtOs(u.os)}, ${u.client}): ${activity}${formatUserRetentionTagText(u)} [${u.anonPrefix}]`
+      const gateTag = u.gateHits && u.gateHits > 0 ? `, ${plural(u.gateHits, 'Pro prompt')}` : ''
+      return `  - ${fmtCountry(u.country)} (${fmtOs(u.os)}, ${u.client}): ${activity}${gateTag}${formatUserRetentionTagText(u)} [${u.anonPrefix}]`
     }),
     ...renderMcpRetentionText(data.mcpRetention),
+    ...renderProGatesText(data.topGates7d),
     ...(filteredParts.length > 0 ? [`Ignored: ${filteredParts.join(' · ')}.`] : []),
     ...(ownUsers24h.length > 0
       ? [`Your devices (not counted above): ${ownUsers24h.map(u => `${fmtCountry(u.country)}/${fmtOs(u.os)} (${plural(u.toolCalls, 'tool call')}) [${u.anonPrefix}]`).join('; ')}`]

@@ -495,9 +495,12 @@ describe('daily usage digest email', () => {
       mcp24h: { ...sampleDigest.mcp24h, uniqueAnons: 2, activeAnons: 1, startedOnlyAnons: 1, initOnlyAnons: 0, toolCalls: 17 },
       mcp7d: { ...sampleDigest.mcp7d, uniqueAnons: 9, activeAnons: 4, startedOnlyAnons: 4, initOnlyAnons: 1, toolCalls: 43 },
       recentExternalUsers24h: [
-        { anonPrefix: '2c680c70', client: 'codex-mcp-client', os: 'win32', country: 'CN', tier: 'free', events: 96, starts: 79, toolCalls: 17, isReturning: true, daysSeen: 2, firstSeenDay: '2026-12-11' },
+        { anonPrefix: '2c680c70', client: 'codex-mcp-client', os: 'win32', country: 'CN', tier: 'free', events: 96, starts: 79, toolCalls: 17, gateHits: 2, isReturning: true, daysSeen: 2, firstSeenDay: '2026-12-11' },
         { anonPrefix: 'bd84a650', client: 'pi', os: 'win32', country: 'US', tier: 'free', events: 1, starts: 1, toolCalls: 0, isReturning: true, daysSeen: 2, firstSeenDay: '2026-12-15' },
         { anonPrefix: 'abcd1234', client: 'claude-code', os: 'darwin', country: 'US', tier: 'free', events: 2, starts: 2, toolCalls: 0, isReturning: false, daysSeen: 1, firstSeenDay: '2026-12-17' },
+      ],
+      topGates7d: [
+        { feature: 'audit_deep', anons: 1, hits: 2, hits24h: 1, lastDay: '2026-12-15' },
       ],
       mcpRetention: {
         totalUsers: 16,
@@ -519,6 +522,11 @@ describe('daily usage digest email', () => {
     expect(html).toContain('>returning</span>')
     expect(html).toContain('>new</span>')
     expect(html).toContain('day 2 (since Dec 11)')
+    expect(html).toContain('2 Pro prompts')
+    expect(html).toContain('Deep Data Audit Teaser')
+    expect(html).toContain('soft teaser')
+    expect(html).toContain('Pro Guard flagged a real query trap')
+    expect(html).toContain('last Dec 15')
     expect(html).toContain('opened 1 time (no tool calls in 24h)')
     expect(html).toContain('Retention &amp; Weekly Cohorts')
     expect(html).toContain('<strong>16</strong> total users')
@@ -528,13 +536,15 @@ describe('daily usage digest email', () => {
     expect(html).toContain('(67%)')
     expect(html).toContain('>—<')
 
-    expect(text).toContain('China (Windows, codex-mcp-client): 17 tool calls (returning, day 2, since Dec 11) [2c680c70]')
+    expect(text).toContain('China (Windows, codex-mcp-client): 17 tool calls, 2 Pro prompts (returning, day 2, since Dec 11) [2c680c70]')
     expect(text).toContain('United States (Windows, pi): opened 1 time (returning, day 2, since Dec 15) [bd84a650]')
     expect(text).toContain('United States (macOS, claude-code): installed & opened 2 times (new) [abcd1234]')
     expect(text).toContain('Retention (all-time): 16 total users, 6 returning (38%, 2+ days), 5 active')
     expect(text).toContain('New vs Returning:     24h=1 new / 1 returning | 7d=7 new / 2 returning')
     expect(text).toContain('  - Nov 30: 6 (1 act) | 2+d=2 (33%) | W+1=2 (33%) | W+2+=1 (17%)')
     expect(text).toContain('  - Dec 14: 3 (2 act) | 2+d=2 (67%) | W+1=- | W+2+=-')
+    expect(text).toContain('Pro Upgrade Prompts Triggered (7d):')
+    expect(text).toContain('Deep Data Audit Teaser [audit_deep, soft teaser]: 2 times (1 user, last Dec 15)')
   })
 
   it('skips sending when unconfigured and posts to Resend when configured', async () => {
