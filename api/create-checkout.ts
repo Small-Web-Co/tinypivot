@@ -147,9 +147,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           allow_promotion_codes: true,
         },
       },
-      consent_collection: {
-        promotions: 'auto',
-      },
       automatic_tax: {
         enabled: true,
       },
