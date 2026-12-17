@@ -51,6 +51,29 @@ export interface ExternalUserActivity {
   events: number
   starts?: number
   toolCalls: number
+  isReturning?: boolean
+  daysSeen?: number
+  firstSeenDay?: string
+}
+
+export interface WeeklyMcpCohortRow {
+  cohortWeek: string
+  users: number
+  activeUsers: number
+  returnedMultiDay: number
+  returnedW1: number | null
+  returnedW2Plus: number | null
+}
+
+export interface McpRetentionSnapshot {
+  totalUsers: number
+  returningUsers: number
+  activeUsers: number
+  new24h: number
+  returning24h: number
+  new7d: number
+  returning7d: number
+  cohorts: WeeklyMcpCohortRow[]
 }
 
 export interface DailyNpmInstallPoint {
@@ -96,6 +119,7 @@ export interface DailyDigestData {
   }
   ownActivity24h?: ExternalUserActivity[]
   recentExternalUsers24h: ExternalUserActivity[]
+  mcpRetention?: McpRetentionSnapshot
   npmDaily14d?: DailyNpmInstallPoint[]
   mcpDaily14d?: DailyMcpInstallPoint[]
   mcpMau6m?: MonthlyMcpMauPoint[]
@@ -176,7 +200,7 @@ export async function queryDailyDigest(options: {
 
   const excluded = options.excludedAnons ?? parseExcludedAnons()
   const now = options.now ?? new Date()
-  const { scannerAnonIds } = await queryScannerAnons(sql, excluded, 30)
+  const { scannerAnonIds } = await queryScannerAnons(sql, excluded, 90)
   const realUserExcluded = [...excluded, ...scannerAnonIds]
 
   const queryMcpWindow = async (hours: number): Promise<McpSummary> => {
@@ -229,7 +253,7 @@ export async function queryDailyDigest(options: {
     }
   }
 
-  const [mcp24h, mcp7d, crawlerRow, scanner24hRow, recentUsers, topTools, topGates, topErrors, npmTrend, npmLatest, ghRows, subRow, recentSubRows, ownUsers, npmDailyRows, mcpDailyRows, mcpMauRows] = await Promise.all([
+  const [mcp24h, mcp7d, crawlerRow, scanner24hRow, recentUsers, topTools, topGates, topErrors, npmTrend, npmLatest, ghRows, subRow, recentSubRows, ownUsers, npmDailyRows, mcpDailyRows, mcpMauRows, retentionSummaryRows, weeklyCohortRows] = await Promise.all([
     queryMcpWindow(24),
     queryMcpWindow(168),
     sql`
@@ -249,22 +273,49 @@ export async function queryDailyDigest(options: {
         `
       : Promise.resolve([{ anons: 0, hits: 0 }]),
     sql`
+      WITH recent AS (
+        SELECT
+          anon_id,
+          COALESCE(MAX(client), '(unknown)') AS client,
+          COALESCE(MAX(os), '?') AS os,
+          COALESCE(MAX(country), '?') AS country,
+          COALESCE(MAX(tier), 'free') AS tier,
+          COUNT(*)::int AS events,
+          COUNT(*) FILTER (WHERE event = 'server_start')::int AS starts,
+          COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls
+        FROM telemetry_events
+        WHERE ts >= now() - INTERVAL '24 hours'
+          AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
+          AND COALESCE(client, '') NOT LIKE '%-local'
+          AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
+        GROUP BY anon_id
+      ),
+      history AS (
+        SELECT
+          anon_id,
+          MIN(ts) AS first_ts,
+          COUNT(DISTINCT date_trunc('day', ts AT TIME ZONE 'UTC'))::int AS days_seen
+        FROM telemetry_events
+        WHERE anon_id IN (SELECT anon_id FROM recent WHERE anon_id IS NOT NULL)
+          AND COALESCE(client, '') NOT LIKE '%-local'
+          AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
+        GROUP BY anon_id
+      )
       SELECT
-        left(COALESCE(anon_id, 'unknown'), 8) AS anon_prefix,
-        COALESCE(MAX(client), '(unknown)') AS client,
-        COALESCE(MAX(os), '?') AS os,
-        COALESCE(MAX(country), '?') AS country,
-        COALESCE(MAX(tier), 'free') AS tier,
-        COUNT(*)::int AS events,
-        COUNT(*) FILTER (WHERE event = 'server_start')::int AS starts,
-        COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls
-      FROM telemetry_events
-      WHERE ts >= now() - INTERVAL '24 hours'
-        AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
-        AND COALESCE(client, '') NOT LIKE '%-local'
-        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
-      GROUP BY 1
-      ORDER BY tool_calls DESC, starts DESC, events DESC
+        left(COALESCE(r.anon_id, 'unknown'), 8) AS anon_prefix,
+        r.client,
+        r.os,
+        r.country,
+        r.tier,
+        r.events,
+        r.starts,
+        r.tool_calls,
+        COALESCE(h.first_ts < now() - INTERVAL '24 hours', false) AS is_returning,
+        COALESCE(h.days_seen, 1)::int AS days_seen,
+        to_char(h.first_ts AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS first_seen_day
+      FROM recent r
+      LEFT JOIN history h ON h.anon_id = r.anon_id
+      ORDER BY r.tool_calls DESC, r.starts DESC, r.events DESC
       LIMIT 10
     `,
     sql`
@@ -474,6 +525,109 @@ export async function queryDailyDigest(options: {
       GROUP BY m.month_start
       ORDER BY m.month_start ASC
     `,
+    sql`
+      WITH real_events AS (
+        SELECT
+          anon_id,
+          ts,
+          event,
+          date_trunc('day', ts AT TIME ZONE 'UTC')::date AS day
+        FROM telemetry_events
+        WHERE anon_id IS NOT NULL
+          AND NOT (anon_id = ANY(${realUserExcluded}::text[]))
+          AND COALESCE(client, '') NOT LIKE '%-local'
+          AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
+      ),
+      per_user AS (
+        SELECT
+          anon_id,
+          MIN(ts) AS first_ts,
+          MAX(ts) AS last_ts,
+          COUNT(DISTINCT day)::int AS days_seen,
+          BOOL_OR(event = 'tool_call') AS ever_active,
+          BOOL_OR(ts >= now() - INTERVAL '24 hours') AS seen_24h,
+          BOOL_OR(ts >= now() - INTERVAL '7 days') AS seen_7d
+        FROM real_events
+        GROUP BY anon_id
+      )
+      SELECT
+        COUNT(*)::int AS total_users,
+        COUNT(*) FILTER (WHERE days_seen >= 2 AND (last_ts - first_ts) >= INTERVAL '1 hour')::int AS returning_users,
+        COUNT(*) FILTER (WHERE ever_active)::int AS active_users,
+        COUNT(*) FILTER (WHERE seen_24h AND first_ts >= now() - INTERVAL '24 hours')::int AS new_24h,
+        COUNT(*) FILTER (WHERE seen_24h AND first_ts < now() - INTERVAL '24 hours')::int AS returning_24h,
+        COUNT(*) FILTER (WHERE seen_7d AND first_ts >= now() - INTERVAL '7 days')::int AS new_7d,
+        COUNT(*) FILTER (WHERE seen_7d AND first_ts < now() - INTERVAL '7 days')::int AS returning_7d
+      FROM per_user
+    `,
+    sql`
+      WITH real_events AS (
+        SELECT
+          anon_id,
+          ts,
+          event,
+          date_trunc('day', ts AT TIME ZONE 'UTC')::date AS day,
+          date_trunc('week', ts AT TIME ZONE 'UTC')::date AS wk
+        FROM telemetry_events
+        WHERE anon_id IS NOT NULL
+          AND NOT (anon_id = ANY(${realUserExcluded}::text[]))
+          AND COALESCE(client, '') NOT LIKE '%-local'
+          AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
+      ),
+      annotated AS (
+        SELECT
+          anon_id,
+          ts,
+          event,
+          day,
+          wk,
+          MIN(wk) OVER (PARTITION BY anon_id) AS cohort_wk
+        FROM real_events
+      ),
+      per_user AS (
+        SELECT
+          anon_id,
+          cohort_wk,
+          MIN(ts) AS first_ts,
+          MAX(ts) AS last_ts,
+          COUNT(DISTINCT day)::int AS days_seen,
+          BOOL_OR(event = 'tool_call') AS ever_active,
+          BOOL_OR(wk = cohort_wk + 7) AS ret_w1,
+          BOOL_OR(wk >= cohort_wk + 14) AS ret_w2plus
+        FROM annotated
+        GROUP BY anon_id, cohort_wk
+      ),
+      cohorts AS (
+        SELECT
+          cohort_wk,
+          COUNT(*)::int AS users,
+          COUNT(*) FILTER (WHERE ever_active)::int AS active_users,
+          COUNT(*) FILTER (WHERE days_seen >= 2 AND (last_ts - first_ts) >= INTERVAL '1 hour')::int AS returned_multi_day,
+          CASE
+            WHEN cohort_wk + 7 <= date_trunc('week', now() AT TIME ZONE 'UTC')::date
+              THEN COUNT(*) FILTER (WHERE ret_w1)::int
+            ELSE NULL
+          END AS returned_w1,
+          CASE
+            WHEN cohort_wk + 14 <= date_trunc('week', now() AT TIME ZONE 'UTC')::date
+              THEN COUNT(*) FILTER (WHERE ret_w2plus)::int
+            ELSE NULL
+          END AS returned_w2plus
+        FROM per_user
+        GROUP BY cohort_wk
+        ORDER BY cohort_wk DESC
+        LIMIT 6
+      )
+      SELECT
+        to_char(cohort_wk, 'YYYY-MM-DD') AS cohort_week,
+        users,
+        active_users,
+        returned_multi_day,
+        returned_w1,
+        returned_w2plus
+      FROM cohorts
+      ORDER BY cohort_wk ASC
+    `,
   ])
 
   const latestMap = new Map<string, { day: string, value: number, isPublishWindow: boolean }>()
@@ -538,7 +692,29 @@ export async function queryDailyDigest(options: {
       events: Number(r.events ?? 0),
       starts: Number(r.starts ?? 0),
       toolCalls: Number(r.tool_calls ?? 0),
+      ...(r.is_returning !== undefined ? { isReturning: Boolean(r.is_returning) } : {}),
+      ...(r.days_seen !== undefined ? { daysSeen: Number(r.days_seen) } : {}),
+      ...(r.first_seen_day ? { firstSeenDay: String(r.first_seen_day) } : {}),
     }))
+
+  const retentionStats = (retentionSummaryRows as Array<Record<string, unknown>>)[0]
+  const mcpRetention: McpRetentionSnapshot = {
+    totalUsers: Number(retentionStats?.total_users ?? 0),
+    returningUsers: Number(retentionStats?.returning_users ?? 0),
+    activeUsers: Number(retentionStats?.active_users ?? 0),
+    new24h: Number(retentionStats?.new_24h ?? 0),
+    returning24h: Number(retentionStats?.returning_24h ?? 0),
+    new7d: Number(retentionStats?.new_7d ?? 0),
+    returning7d: Number(retentionStats?.returning_7d ?? 0),
+    cohorts: (weeklyCohortRows as Array<Record<string, unknown>>).map(r => ({
+      cohortWeek: String(r.cohort_week),
+      users: Number(r.users ?? 0),
+      activeUsers: Number(r.active_users ?? 0),
+      returnedMultiDay: Number(r.returned_multi_day ?? 0),
+      returnedW1: r.returned_w1 != null ? Number(r.returned_w1) : null,
+      returnedW2Plus: r.returned_w2plus != null ? Number(r.returned_w2plus) : null,
+    })),
+  }
 
   const scanner24h = (scanner24hRow as Array<Record<string, unknown>>)[0]
 
@@ -552,6 +728,7 @@ export async function queryDailyDigest(options: {
     subscribers,
     ownActivity24h: mapUserRows(ownUsers),
     recentExternalUsers24h: mapUserRows(recentUsers),
+    mcpRetention,
     npmDaily14d: (npmDailyRows as Array<Record<string, unknown>>).map(r => ({
       day: String(r.day),
       react: Number(r.react ?? 0),
@@ -702,6 +879,125 @@ function fmtMonthShort(ym: string): string {
   return m >= 1 && m <= 12 ? MONTH_NAMES[m - 1] : ym
 }
 
+function fmtMonthDay(isoDay: string): string {
+  const m = Number.parseInt(isoDay.slice(5, 7), 10)
+  const d = Number.parseInt(isoDay.slice(8, 10), 10)
+  if (m >= 1 && m <= 12 && Number.isFinite(d))
+    return `${MONTH_NAMES[m - 1]} ${d}`
+  return isoDay
+}
+
+function fmtPct(part: number, whole: number): number {
+  return whole > 0 ? Math.round((part / whole) * 100) : 0
+}
+
+function fmtCohortCellHtml(count: number | null, total: number): string {
+  if (count === null)
+    return '<span style="color:#b0a89b;">—</span>'
+  if (count === 0)
+    return '<span style="color:#8a8275;">0</span>'
+  return `<strong style="color:#145a39;">${count}</strong> <span style="color:#6d665a;font-size:10.5px;">(${fmtPct(count, total)}%)</span>`
+}
+
+function fmtCohortCellText(count: number | null, total: number): string {
+  if (count === null)
+    return '-'
+  if (count === 0)
+    return '0'
+  return `${count} (${fmtPct(count, total)}%)`
+}
+
+function renderMcpRetentionHtml(retention?: McpRetentionSnapshot): string {
+  if (!retention || retention.totalUsers === 0)
+    return ''
+
+  const retPct = fmtPct(retention.returningUsers, retention.totalUsers)
+  const cohortRowsHtml = retention.cohorts.map(c => `
+    <tr>
+      <td style="padding:6px 4px;border-bottom:1px solid #eee9df;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;font-weight:600;color:#1f1d1a;white-space:nowrap;">${esc(fmtMonthDay(c.cohortWeek))}</td>
+      <td style="padding:6px 4px;border-bottom:1px solid #eee9df;text-align:right;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#1f1d1a;white-space:nowrap;"><strong>${c.users}</strong> <span style="color:#6d665a;font-size:10.5px;">(${c.activeUsers})</span></td>
+      <td style="padding:6px 4px;border-bottom:1px solid #eee9df;text-align:right;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;white-space:nowrap;">${fmtCohortCellHtml(c.returnedMultiDay, c.users)}</td>
+      <td style="padding:6px 4px;border-bottom:1px solid #eee9df;text-align:right;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;white-space:nowrap;">${fmtCohortCellHtml(c.returnedW1, c.users)}</td>
+      <td style="padding:6px 4px;border-bottom:1px solid #eee9df;text-align:right;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;white-space:nowrap;">${fmtCohortCellHtml(c.returnedW2Plus, c.users)}</td>
+    </tr>
+  `).join('')
+
+  const cohortTableHtml = cohortRowsHtml
+    ? `
+      <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin-top:8px;">
+        <thead>
+          <tr>
+            <th style="text-align:left;padding:5px 4px;font-size:10px;text-transform:uppercase;color:#6d665a;border-bottom:1px solid #dfd9cd;">Week</th>
+            <th style="text-align:right;padding:5px 4px;font-size:10px;text-transform:uppercase;color:#6d665a;border-bottom:1px solid #dfd9cd;">New (Act)</th>
+            <th style="text-align:right;padding:5px 4px;font-size:10px;text-transform:uppercase;color:#6d665a;border-bottom:1px solid #dfd9cd;">2+ Days</th>
+            <th style="text-align:right;padding:5px 4px;font-size:10px;text-transform:uppercase;color:#6d665a;border-bottom:1px solid #dfd9cd;">W+1</th>
+            <th style="text-align:right;padding:5px 4px;font-size:10px;text-transform:uppercase;color:#6d665a;border-bottom:1px solid #dfd9cd;">W+2+</th>
+          </tr>
+        </thead>
+        <tbody>${cohortRowsHtml}</tbody>
+      </table>
+      <div style="margin-top:5px;font-size:10px;color:#777064;">2+ Days = came back on another day (≥1h span). W+1 / W+2+ = active again the next week / 2+ weeks later.</div>
+    `
+    : ''
+
+  return `
+    <div style="margin-top:12px;padding-top:10px;border-top:1px solid #eee9df;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#524d44;margin-bottom:6px;">Retention &amp; Weekly Cohorts</div>
+      <div style="font-size:12.5px;color:#1f1d1a;line-height:1.45;">
+        <strong>${retention.totalUsers}</strong> total users · <strong style="color:#4f2f8c;">${retention.returningUsers} returning</strong> (${retPct}%, 2+ days) · ${retention.activeUsers} active
+      </div>
+      <div style="font-size:11.5px;color:#5e584e;margin-top:2px;">
+        24h: <strong>${retention.new24h}</strong> new, <strong style="color:${retention.returning24h > 0 ? '#4f2f8c' : '#5e584e'};">${retention.returning24h}</strong> returning &nbsp;·&nbsp; 7d: <strong>${retention.new7d}</strong> new, <strong style="color:${retention.returning7d > 0 ? '#4f2f8c' : '#5e584e'};">${retention.returning7d}</strong> returning
+      </div>
+      ${cohortTableHtml}
+    </div>
+  `
+}
+
+function renderMcpRetentionText(retention?: McpRetentionSnapshot): string[] {
+  if (!retention || retention.totalUsers === 0)
+    return []
+
+  const retPct = fmtPct(retention.returningUsers, retention.totalUsers)
+  const lines = [
+    `Retention (all-time): ${retention.totalUsers} total users, ${retention.returningUsers} returning (${retPct}%, 2+ days), ${retention.activeUsers} active`,
+    `New vs Returning:     24h=${retention.new24h} new / ${retention.returning24h} returning | 7d=${retention.new7d} new / ${retention.returning7d} returning`,
+  ]
+  if (retention.cohorts.length > 0) {
+    lines.push('Weekly Cohorts (Week | New (Act) | 2+ Days | W+1 | W+2+):')
+    for (const c of retention.cohorts) {
+      lines.push(`  - ${fmtMonthDay(c.cohortWeek)}: ${c.users} (${c.activeUsers} act) | 2+d=${fmtCohortCellText(c.returnedMultiDay, c.users)} | W+1=${fmtCohortCellText(c.returnedW1, c.users)} | W+2+=${fmtCohortCellText(c.returnedW2Plus, c.users)}`)
+    }
+  }
+  return lines
+}
+
+function formatUserTenureHtml(u: ExternalUserActivity): string {
+  if (u.isReturning) {
+    const dayPart = u.daysSeen && u.daysSeen >= 2 ? `day ${u.daysSeen}` : ''
+    const sincePart = u.firstSeenDay ? `since ${fmtMonthDay(u.firstSeenDay)}` : ''
+    const detail = dayPart && sincePart ? `${dayPart} (${sincePart})` : (dayPart || sincePart)
+    return detail ? ` <span style="color:#4f2f8c;font-size:11.5px;">· ${esc(detail)}</span>` : ''
+  }
+  if (u.isReturning === false && u.daysSeen && u.daysSeen >= 2)
+    return ` <span style="color:#6d665a;font-size:11.5px;">· ${u.daysSeen}d</span>`
+  return ''
+}
+
+function formatUserRetentionTagText(u: ExternalUserActivity): string {
+  if (u.isReturning === true) {
+    const parts = ['returning']
+    if (u.daysSeen && u.daysSeen >= 2)
+      parts.push(`day ${u.daysSeen}`)
+    if (u.firstSeenDay)
+      parts.push(`since ${fmtMonthDay(u.firstSeenDay)}`)
+    return ` (${parts.join(', ')})`
+  }
+  if (u.isReturning === false)
+    return ' (new)'
+  return ''
+}
+
 function renderMcpMauChartHtml(points: MonthlyMcpMauPoint[]): string {
   if (points.length === 0)
     return ''
@@ -795,18 +1091,26 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     const isActive = u.toolCalls > 0
     const starts = u.starts ?? 0
     const badge = isActive
-      ? '<span style="background:#dff3e8;color:#145a39;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:6px;">active</span>'
+      ? '<span style="background:#dff3e8;color:#145a39;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:5px;">active</span>'
       : starts > 0
-        ? '<span style="background:#e2f0f7;color:#1e5d7a;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:6px;">opened</span>'
-        : '<span style="background:#f6ecd4;color:#8a6318;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:6px;">installed</span>'
+        ? '<span style="background:#e2f0f7;color:#1e5d7a;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:5px;">opened</span>'
+        : '<span style="background:#f6ecd4;color:#8a6318;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:5px;">installed</span>'
+    const retentionBadge = u.isReturning === true
+      ? '<span style="background:#ece6f8;color:#4f2f8c;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:6px;">returning</span>'
+      : u.isReturning === false
+        ? '<span style="background:#f0ece3;color:#5e584e;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:6px;">new</span>'
+        : ''
     const activity = isActive
       ? `<strong>${plural(u.toolCalls, 'tool call')}</strong>`
       : starts > 0
-        ? `installed &amp; opened ${plural(starts, 'time')} (no tool calls yet)`
+        ? u.isReturning
+          ? `opened ${plural(starts, 'time')} (no tool calls in 24h)`
+          : `installed &amp; opened ${plural(starts, 'time')} (no tool calls yet)`
         : 'ran init (not opened yet)'
+    const tenureHtml = formatUserTenureHtml(u)
     return `
       <li style="margin:0 0 7px;font-size:13px;color:#1f1d1a;line-height:1.4;">
-        ${badge}<strong>${esc(fmtCountry(u.country))}</strong> · ${esc(fmtOs(u.os))} · ${esc(u.client)} — ${activity}
+        ${badge}${retentionBadge}<strong>${esc(fmtCountry(u.country))}</strong> · ${esc(fmtOs(u.os))} · ${esc(u.client)} — ${activity}${tenureHtml}
         <span style="color:#8a8275;font-size:11px;font-family:ui-monospace,Menlo,monospace;">(${esc(u.anonPrefix)})</span>
       </li>
     `
@@ -872,9 +1176,13 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     </li>
   `).join('')
 
+  const mcpRetentionHtml = renderMcpRetentionHtml(data.mcpRetention)
   const mcpChartHtml = renderMcpInstallsChartHtml(data.mcpDaily14d ?? [])
   const mcpMauChartHtml = renderMcpMauChartHtml(data.mcpMau6m ?? [])
   const npmChartHtml = renderNpmInstallsChartHtml(data.npmDaily14d ?? [])
+  const kpiRetentionLineHtml = data.mcpRetention
+    ? `<div style="font-size:11px;color:#4f2f8c;font-weight:600;margin-top:2px;">${data.mcpRetention.new24h} new · ${data.mcpRetention.returning24h} returning (24h)</div>`
+    : ''
 
   const recentSubs = data.subscribers?.recent ?? []
   const subscriberRowsHtml = recentSubs.length > 0
@@ -899,14 +1207,15 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
 
     <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:14px;">
       <tr>
-        <td width="50%" style="padding:0 5px 8px 0;">
+        <td width="50%" valign="top" style="padding:0 5px 8px 0;vertical-align:top;">
           <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:10px 12px;">
             <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#6d665a;font-weight:700;">Real MCP Users (24h / 7d)</div>
             <div style="font-size:20px;font-weight:800;color:#141311;margin:2px 0;">${realUsers24h} <span style="font-size:13px;font-weight:600;color:#6d665a;">/ ${realUsers7d} in 7d</span></div>
             <div style="font-size:11px;color:#5e584e;">${data.mcp24h.activeAnons} active · ${startedOnly24h} opened · ${data.mcp24h.initOnlyAnons} init-only · ${plural(data.mcp24h.toolCalls, 'tool call')}</div>
+            ${kpiRetentionLineHtml}
           </div>
         </td>
-        <td width="50%" style="padding:0 0 8px 5px;">
+        <td width="50%" valign="top" style="padding:0 0 8px 5px;vertical-align:top;">
           <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:10px 12px;">
             <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#6d665a;font-weight:700;">React Daily Installs (30d Avg)</div>
             <div style="font-size:20px;font-weight:800;color:#141311;margin:2px 0;">${react?.curWkdayAvg != null ? esc(react.curWkdayAvg) : '—'}<span style="font-size:13px;font-weight:600;color:#6d665a;">/day</span></div>
@@ -921,6 +1230,7 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
       ${likelyUsersHtml}
       ${ownUsersHtml}
       ${filteredNoteHtml}
+      ${mcpRetentionHtml}
       ${mcpChartHtml}
       ${mcpMauChartHtml}
       ${toolsHtml}
@@ -972,10 +1282,13 @@ ${data.subscribers
       const activity = u.toolCalls > 0
         ? plural(u.toolCalls, 'tool call')
         : (u.starts ?? 0) > 0
-            ? `installed & opened ${plural(u.starts ?? 0, 'time')}`
+            ? u.isReturning
+              ? `opened ${plural(u.starts ?? 0, 'time')}`
+              : `installed & opened ${plural(u.starts ?? 0, 'time')}`
             : 'ran init (not opened yet)'
-      return `  - ${fmtCountry(u.country)} (${fmtOs(u.os)}, ${u.client}): ${activity} [${u.anonPrefix}]`
+      return `  - ${fmtCountry(u.country)} (${fmtOs(u.os)}, ${u.client}): ${activity}${formatUserRetentionTagText(u)} [${u.anonPrefix}]`
     }),
+    ...renderMcpRetentionText(data.mcpRetention),
     ...(filteredParts.length > 0 ? [`Ignored: ${filteredParts.join(' · ')}.`] : []),
     ...(ownUsers24h.length > 0
       ? [`Your devices (not counted above): ${ownUsers24h.map(u => `${fmtCountry(u.country)}/${fmtOs(u.os)} (${plural(u.toolCalls, 'tool call')}) [${u.anonPrefix}]`).join('; ')}`]

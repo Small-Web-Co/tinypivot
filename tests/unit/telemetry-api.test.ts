@@ -488,6 +488,55 @@ describe('daily usage digest email', () => {
     expect(text).toContain('Your devices (not counted above): United States/macOS (6 tool calls) [24f68755]')
   })
 
+  it('renders returning vs new user badges, tenure, and weekly cohort retention snapshot', () => {
+    const { html, text } = buildDailyDigestEmail({
+      ...sampleDigest,
+      generatedAt: '2026-12-17T12:00:00.000Z',
+      mcp24h: { ...sampleDigest.mcp24h, uniqueAnons: 2, activeAnons: 1, startedOnlyAnons: 1, initOnlyAnons: 0, toolCalls: 17 },
+      mcp7d: { ...sampleDigest.mcp7d, uniqueAnons: 9, activeAnons: 4, startedOnlyAnons: 4, initOnlyAnons: 1, toolCalls: 43 },
+      recentExternalUsers24h: [
+        { anonPrefix: '2c680c70', client: 'codex-mcp-client', os: 'win32', country: 'CN', tier: 'free', events: 96, starts: 79, toolCalls: 17, isReturning: true, daysSeen: 2, firstSeenDay: '2026-12-11' },
+        { anonPrefix: 'bd84a650', client: 'pi', os: 'win32', country: 'US', tier: 'free', events: 1, starts: 1, toolCalls: 0, isReturning: true, daysSeen: 2, firstSeenDay: '2026-12-15' },
+        { anonPrefix: 'abcd1234', client: 'claude-code', os: 'darwin', country: 'US', tier: 'free', events: 2, starts: 2, toolCalls: 0, isReturning: false, daysSeen: 1, firstSeenDay: '2026-12-17' },
+      ],
+      mcpRetention: {
+        totalUsers: 16,
+        returningUsers: 6,
+        activeUsers: 5,
+        new24h: 1,
+        returning24h: 1,
+        new7d: 7,
+        returning7d: 2,
+        cohorts: [
+          { cohortWeek: '2026-11-30', users: 6, activeUsers: 1, returnedMultiDay: 2, returnedW1: 2, returnedW2Plus: 1 },
+          { cohortWeek: '2026-12-07', users: 6, activeUsers: 2, returnedMultiDay: 2, returnedW1: 1, returnedW2Plus: null },
+          { cohortWeek: '2026-12-14', users: 3, activeUsers: 2, returnedMultiDay: 2, returnedW1: null, returnedW2Plus: null },
+        ],
+      },
+    })
+
+    expect(html).toContain('1 new · 1 returning (24h)')
+    expect(html).toContain('>returning</span>')
+    expect(html).toContain('>new</span>')
+    expect(html).toContain('day 2 (since Dec 11)')
+    expect(html).toContain('opened 1 time (no tool calls in 24h)')
+    expect(html).toContain('Retention &amp; Weekly Cohorts')
+    expect(html).toContain('<strong>16</strong> total users')
+    expect(html).toContain('6 returning</strong> (38%, 2+ days)')
+    expect(html).toContain('Nov 30')
+    expect(html).toContain('(33%)')
+    expect(html).toContain('(67%)')
+    expect(html).toContain('>—<')
+
+    expect(text).toContain('China (Windows, codex-mcp-client): 17 tool calls (returning, day 2, since Dec 11) [2c680c70]')
+    expect(text).toContain('United States (Windows, pi): opened 1 time (returning, day 2, since Dec 15) [bd84a650]')
+    expect(text).toContain('United States (macOS, claude-code): installed & opened 2 times (new) [abcd1234]')
+    expect(text).toContain('Retention (all-time): 16 total users, 6 returning (38%, 2+ days), 5 active')
+    expect(text).toContain('New vs Returning:     24h=1 new / 1 returning | 7d=7 new / 2 returning')
+    expect(text).toContain('  - Nov 30: 6 (1 act) | 2+d=2 (33%) | W+1=2 (33%) | W+2+=1 (17%)')
+    expect(text).toContain('  - Dec 14: 3 (2 act) | 2+d=2 (67%) | W+1=- | W+2+=-')
+  })
+
   it('skips sending when unconfigured and posts to Resend when configured', async () => {
     vi.stubEnv('RESEND_API_KEY', '')
     vi.stubEnv('REPORT_EMAIL', '')

@@ -353,7 +353,7 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     : [...new Set([localAnonId, ...configuredExcluded].filter(Boolean))]
   const excludeLocal = !includeSelf
   const scannerAnons = excludeLocal
-    ? await detectScannerAnons(sql, excludedAnons, Math.max(30, days))
+    ? await detectScannerAnons(sql, excludedAnons, Math.max(90, days))
     : []
   const realUserExcluded = excludeLocal
     ? [...new Set([...excludedAnons, ...scannerAnons])]
@@ -560,6 +560,84 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     LIMIT 15
   `
 
+  const weeklyCohorts = await sql`
+    WITH real_events AS (
+      SELECT
+        anon_id,
+        ts,
+        event,
+        date_trunc('day', ts AT TIME ZONE 'UTC')::date AS day,
+        date_trunc('week', ts AT TIME ZONE 'UTC')::date AS wk
+      FROM telemetry_events
+      WHERE anon_id IS NOT NULL
+        AND (${excludeLocal} = false OR (
+          NOT (anon_id = ANY(${realUserExcluded}::text[]))
+          AND COALESCE(client, '') NOT LIKE '%-local'
+          AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
+        ))
+    ),
+    annotated AS (
+      SELECT anon_id, ts, event, day, wk, MIN(wk) OVER (PARTITION BY anon_id) AS cohort_wk
+      FROM real_events
+    ),
+    per_user AS (
+      SELECT
+        anon_id,
+        cohort_wk,
+        MIN(ts) AS first_ts,
+        MAX(ts) AS last_ts,
+        COUNT(DISTINCT day)::int AS days_seen,
+        BOOL_OR(event = 'tool_call') AS ever_active,
+        BOOL_OR(wk = cohort_wk + 7) AS ret_w1,
+        BOOL_OR(wk >= cohort_wk + 14) AS ret_w2plus
+      FROM annotated
+      GROUP BY anon_id, cohort_wk
+    )
+    SELECT
+      to_char(cohort_wk, 'YYYY-MM-DD') AS cohort_week,
+      COUNT(*)::int AS users,
+      COUNT(*) FILTER (WHERE ever_active)::int AS active_users,
+      COUNT(*) FILTER (WHERE days_seen >= 2 AND (last_ts - first_ts) >= INTERVAL '1 hour')::int AS returned_multi_day,
+      CASE
+        WHEN cohort_wk + 7 <= date_trunc('week', now() AT TIME ZONE 'UTC')::date
+          THEN COUNT(*) FILTER (WHERE ret_w1)::int
+        ELSE NULL
+      END AS returned_w1,
+      CASE
+        WHEN cohort_wk + 14 <= date_trunc('week', now() AT TIME ZONE 'UTC')::date
+          THEN COUNT(*) FILTER (WHERE ret_w2plus)::int
+        ELSE NULL
+      END AS returned_w2plus
+    FROM per_user
+    GROUP BY cohort_wk
+    ORDER BY cohort_wk ASC
+  `.catch(() => [])
+
+  const returningUsers = await sql`
+    SELECT
+      LEFT(anon_id, 8) AS anon_prefix,
+      COALESCE(MODE() WITHIN GROUP (ORDER BY country), '?') AS country,
+      COALESCE(MODE() WITHIN GROUP (ORDER BY os), '?') AS os,
+      COALESCE(MODE() WITHIN GROUP (ORDER BY client), '(unknown)') AS client,
+      to_char(MIN(ts) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS first_day,
+      to_char(MAX(ts) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS last_day,
+      COUNT(DISTINCT date_trunc('day', ts AT TIME ZONE 'UTC'))::int AS days_seen,
+      COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls,
+      COUNT(*) FILTER (WHERE event = 'server_start')::int AS starts
+    FROM telemetry_events
+    WHERE anon_id IS NOT NULL
+      AND (${excludeLocal} = false OR (
+        NOT (anon_id = ANY(${realUserExcluded}::text[]))
+        AND COALESCE(client, '') NOT LIKE '%-local'
+        AND NOT (COALESCE(client, '') ILIKE ANY(${AUTOMATED_HARNESS_CLIENT_PATTERNS}::text[]))
+      ))
+    GROUP BY anon_id
+    HAVING COUNT(DISTINCT date_trunc('day', ts AT TIME ZONE 'UTC')) >= 2
+      AND (MAX(ts) - MIN(ts)) >= INTERVAL '1 hour'
+    ORDER BY days_seen DESC, tool_calls DESC, last_day DESC
+    LIMIT 15
+  `.catch(() => [])
+
   const ownDevices = excludeLocal && excludedAnons.length > 0
     ? await sql`
         SELECT
@@ -684,6 +762,20 @@ async function runStats(sql, { days, includeSelf }, configuredExcluded = []) {
     console.log('\nBy Country:')
     for (const r of byCountry)
       console.log(`  ${r.country.padEnd(10)} active=${String(r.active_anons).padStart(4)}  anons=${String(r.anons).padStart(4)}  events=${String(r.events).padStart(5)}`)
+  }
+  if (weeklyCohorts.length > 0) {
+    const allUsers = weeklyCohorts.reduce((s, r) => s + Number(r.users), 0)
+    const allRet = weeklyCohorts.reduce((s, r) => s + Number(r.returned_multi_day), 0)
+    const allAct = weeklyCohorts.reduce((s, r) => s + Number(r.active_users), 0)
+    const pct = (n, d) => (n === null ? '-' : d > 0 && n > 0 ? `${n} (${Math.round((n / d) * 100)}%)` : String(n))
+    console.log(`\nRetention & Weekly Cohorts (all-time: ${allUsers} users, ${allRet} returning [${allUsers > 0 ? Math.round((allRet / allUsers) * 100) : 0}%], ${allAct} active):`)
+    for (const r of weeklyCohorts)
+      console.log(`  ${r.cohort_week}  new=${String(r.users).padStart(3)} (act=${String(r.active_users).padStart(2)})  2+d=${pct(r.returned_multi_day, r.users).padEnd(9)}  W+1=${pct(r.returned_w1, r.users).padEnd(9)}  W+2+=${pct(r.returned_w2plus, r.users)}`)
+  }
+  if (returningUsers.length > 0) {
+    console.log('\nReturning Users (2+ days, >=1h span):')
+    for (const u of returningUsers)
+      console.log(`  ${u.anon_prefix}  ${String(u.days_seen).padStart(2)}d (${u.first_day} -> ${u.last_day})  ${u.country.padEnd(4)} ${u.os.padEnd(7)} ${u.client.padEnd(18)} tools=${String(u.tool_calls).padStart(3)}  starts=${String(u.starts).padStart(3)}`)
   }
   if (ownDevices.length > 0) {
     console.log('\nYour Devices (flagged, excluded from totals):')
