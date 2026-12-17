@@ -804,13 +804,19 @@ export async function auditQueryResult(options: {
   return [...staticWarnings, ...joinWarnings, ...periodWarnings, ...filterWarnings, ...outlierWarnings, ...dupCurrWarnings]
 }
 
-/** Checks whether any Pro deep audit guard triggers on a Free-tier query without exposing Pro diagnostics. Returns 0 when clean. */
-export async function peekDeepAuditCount(options: {
+export interface DeepAuditPeekSummary {
+  count: number
+  warnings: AuditWarning[]
+  titles: string[]
+}
+
+/** Evaluates deep audit traps on a Free-tier query so the server can deliver 3 full previews or a named locked alert. */
+export async function peekDeepAuditSummary(options: {
   sql: string
   dataset: StoredDataset
   duck: DuckDbRunner
   views: QueryView[]
-}): Promise<number> {
+}): Promise<DeepAuditPeekSummary> {
   const { sql, dataset, duck, views } = options
   const [joinWarnings, periodWarnings, filterWarnings, outlierWarnings, dupCurrWarnings] = await Promise.all([
     auditJoinFanout(sql, duck, views),
@@ -826,14 +832,37 @@ export async function peekDeepAuditCount(options: {
     ...outlierWarnings,
     ...dupCurrWarnings,
   ]
-  return new Map(deepOnly.map(w => [`${w.kind}:${w.title}`, w])).size
+  const deduped = [...new Map(deepOnly.map(w => [`${w.kind}:${w.title}`, w])).values()]
+  return {
+    count: deduped.length,
+    warnings: deduped,
+    titles: deduped.map(w => w.title),
+  }
 }
 
-/** Formats a non-spoiler 1-line Pro Guard preview when Free tier hits a genuine deep analytical trap. */
-export function formatProGuardTeaser(count: number): string {
+/** Checks whether any Pro deep audit guard triggers on a Free-tier query. Returns 0 when clean. */
+export async function peekDeepAuditCount(options: {
+  sql: string
+  dataset: StoredDataset
+  duck: DuckDbRunner
+  views: QueryView[]
+}): Promise<number> {
+  return (await peekDeepAuditSummary(options)).count
+}
+
+/** Formats a Pro Guard notice naming the exact traps detected while locking the detail & fix behind Pro. */
+export function formatProGuardTeaser(count: number, titles: string[] = []): string {
   if (count <= 0)
     return ''
-  return `\n> **[TinyPivot Pro Guard]** ${count} deep data-integrity check${count === 1 ? '' : 's'} flagged on this query (join fan-out, partial period, NULL drop, outlier, duplicate ID, or mixed-currency audit). Unlock full diagnostics, auto-fix hints & Recursive Data Memory with TinyPivot Pro: https://tiny-pivot.com/pricing`
+  const named = titles.length > 0
+    ? `: ${titles.map(t => `**${t}**`).join(', ')}`
+    : ' (join fan-out, partial period, NULL drop, outlier, duplicate ID, or mixed-currency audit)'
+  return `\n> **[TinyPivot Pro Guard]** ${count} deep data-integrity ${count === 1 ? 'trap' : 'traps'} detected on this query${named}. Unlock exact diagnostics, SQL fix hints & Recursive Data Memory ($49 once, no subscription): https://tiny-pivot.com/pricing`
+}
+
+/** Footer appended to the first 3 full deep-audit previews on Free tier. */
+export function formatProGuardPreviewFooter(used: number, limit: number): string {
+  return `\n> **[TinyPivot Pro Preview ${used}/${limit}]** Deep data-integrity guard caught this trap. Unlock unlimited deep audits, live warehouses & full stats for $49 once (no subscription): https://tiny-pivot.com/pricing`
 }
 
 /** Formats non-empty audit warnings into a concise, high-signal block for the LLM. */

@@ -614,7 +614,7 @@ const guides: Record<string, Guide> = {
       {
         title: 'When teams upgrade to Pro',
         paragraphs: [
-          'Free has no row cap and no trial clock. Upgrade to Pro ($149/yr or $399 lifetime) when outputs go to executives or clients and you need deep SQL trap audits, Recursive Data Memory across sessions, drill-through, all 13 themes, and white-label HTML / styled Excel exports.',
+          'Free has no row cap and no trial clock on local files, plus 3 free deep-audit trap previews. Upgrade to Pro ($49 once for 1st machine, $44 each additional — no subscription) for direct warehouses, unlimited deep SQL trap audits, Recursive Data Memory across sessions, drill-through, all 13 themes, and white-label HTML / styled Excel exports.',
         ],
       },
     ],
@@ -714,7 +714,7 @@ const guides: Record<string, Guide> = {
           caption: 'Feature and pricing comparison as of December 2026',
           columns: ['Dimension', 'TinyPivot MCP (@smallwebco/tinypivot-mcp)', 'MotherDuck mcp-server-duckdb'],
           rows: [
-            ['Price & license', 'Free ($0 forever, unlimited local rows, 6 read-only warehouses); Pro $149/yr or $399 lifetime; Team $699/yr (5 seats)', 'Free & open source (MIT); optional paid MotherDuck cloud account for hosted databases'],
+            ['Price & license', 'Free ($0 forever, unlimited local rows); Pro $49 once per machine ($44 each additional — 10% off, no subscription) adds 6 direct warehouses, deep audits & exports', 'Free & open source (MIT); optional paid MotherDuck cloud account for hosted databases'],
             ['Install & runtime', '1-command Node/npx setup (npx @smallwebco/tinypivot-mcp@latest init); downloads DuckDB automatically', 'Python / uvx (uvx mcp-server-duckdb) pointed at a local .duckdb file or MotherDuck token'],
             ['Excel (.xlsx) & messy files', 'Native multi-sheet .xlsx loader with automatic preamble/header detection and workbook notes', 'Relies on DuckDB extensions/SQL; messy title banners and multi-sheet headers need manual SQL or Python prep'],
             ['Charts, pivots & UI', 'Built-in localhost Studio (D3 charts, pivot tables, SQL lineage, 2× social cards) + Unicode terminal charts & Ghostty TUI', 'SQL text/table output only — pair with Python/matplotlib or Streamlit for charts'],
@@ -766,7 +766,7 @@ const guides: Record<string, Guide> = {
           caption: 'Architecture, connectors, and workflow comparison as of December 2026',
           columns: ['Dimension', 'TinyPivot MCP (@smallwebco/tinypivot-mcp)', 'Google MCP Toolbox (genai-toolbox)'],
           rows: [
-            ['Price & license', 'Free ($0 forever for all 6 direct read-only warehouses + unlimited local files); Pro $149/yr or $399 lifetime', 'Free & open source (Apache-2.0); pay only for cloud hosting if deployed remotely'],
+            ['Price & license', 'Free ($0 forever for unlimited local files); Pro $49 once per machine ($44 each additional, no subscription) unlocks all 6 direct read-only warehouses & deep audits', 'Free & open source (Apache-2.0); pay only for cloud hosting if deployed remotely'],
             ['Primary job', 'Ad-hoc data analysis, schema exploration, visual charts, pivot tables, and SQL trap auditing inside coding agents', 'Serving curated, parameterized database tools (read or write) to production AI agents and IDE workflows'],
             ['Setup effort', 'npx @smallwebco/tinypivot-mcp@latest init --connect reuses existing gcloud, Snowflake, Databricks, MySQL, and ClickHouse sign-ins; no YAML required', 'Install Go binary or container, define sources and parameterized SQL tools in tools.yaml, and configure auth/connection pools'],
             ['Database coverage', 'BigQuery, Snowflake, Databricks, ClickHouse, MySQL, PostgreSQL + local CSV, Parquet, JSON, and Excel (.xlsx) via DuckDB', 'Broad 30+ database catalog: BigQuery, AlloyDB, Cloud SQL, Spanner, Postgres, MySQL, Snowflake, SQL Server, Firestore, Neo4j, Redis, and more'],
@@ -817,7 +817,7 @@ const guides: Record<string, Guide> = {
           caption: 'Ad-hoc Python/pandas in Claude Code vs TinyPivot MCP (December 2026)',
           columns: ['Dimension', 'TinyPivot MCP (@smallwebco/tinypivot-mcp)', 'Claude Code + Python / pandas in Bash'],
           rows: [
-            ['Price & setup', 'Free forever for unlimited local rows & 6 warehouses (npx @smallwebco/tinypivot-mcp@latest init); Pro $149/yr or $399 lifetime', '$0 extra software cost; uses your existing Python venv (pandas, openpyxl, duckdb, matplotlib)'],
+            ['Price & setup', 'Free forever for unlimited local files (npx @smallwebco/tinypivot-mcp@latest init); Pro $49 once per machine ($44 each additional, no subscription)', '$0 extra software cost; uses your existing Python venv (pandas, openpyxl, duckdb, matplotlib)'],
             ['Follow-up slicing & pivoting', '$0 in LLM tokens — filter, sort, switch chart types, drag pivot fields, or edit SQL directly in localhost Studio', 'Every new slice, sort, or chart variation requires another agent turn, script rewrite, and token spend'],
             ['Silent analytical traps', 'Automated SQL & statistical guardrails catch join fan-out, partial trailing periods, NULL drops, non-additive rates, and SRM', 'Python faithfully executes whatever bug the LLM wrote (e.g., fan-out joins or averaging pre-computed rates) with zero warning'],
             ['Measured benchmark accuracy', '93.3% Free → 100% Pro (90/90) across 5 models on 18 trap-laden tasks; 25% faster overall & 2.1× faster on Hard DS', '91.1% baseline (82/90) with full Bash + Python access; small/local models dropped to 78% (Inkling 2 Mini) on trap tasks'],

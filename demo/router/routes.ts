@@ -186,7 +186,7 @@ export const routeDefinitions = [
     component: () => import('../pages/Pricing.vue'),
     meta: {
       title: 'TinyPivot Pricing — MCP Server & React/Vue Library',
-      description: 'TinyPivot MCP Free: unlimited local rows, direct warehouses, charts, pivots and Studio with no signup. Pro adds deep checks, one-step statistics, memory and Excel export from $149/year or $399 once. React & Vue library licenses from $49.',
+      description: 'TinyPivot MCP Free: unlimited local rows, charts, pivots and Studio with no signup. Pro is $49 once per machine ($44 each additional, no subscription) for direct warehouses, deep trap checks, one-step statistics, memory and Excel export. React & Vue library licenses from $49.',
     },
   },
   {

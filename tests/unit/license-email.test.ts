@@ -31,12 +31,23 @@ describe('buildLicenseEmail', () => {
     expect(email.text).toContain(`npx @smallwebco/tinypivot-mcp@latest init --license=${SAMPLE_PRO_KEY}`)
   })
 
-  it('adds 5-seat sharing instructions for Team plans', () => {
-    const email = buildLicenseEmail(SAMPLE_TEAM_KEY, 'mcp_team_yearly')
+  it('adds multi-machine sharing instructions for Team and multi-seat MCP Pro plans', () => {
+    const team = buildLicenseEmail(SAMPLE_TEAM_KEY, 'mcp_team_yearly')
+    expect(team.html).toContain('TinyPivot MCP — Team 5 Seats (Yearly)')
+    expect(team.html).toContain('Sharing across 5 machines')
+    expect(team.text).toContain('Sharing across 5 machines')
 
-    expect(email.html).toContain('TinyPivot MCP — Team 5 Seats (Yearly)')
-    expect(email.html).toContain('Sharing with your team (up to 5 seats)')
-    expect(email.text).toContain('Sharing with your team (up to 5 seats)')
+    const multiSeat = buildLicenseEmail('TP-MCPP.pi_abc123-sig-20991231', 'mcp_pro', { seats: 5 })
+    expect(multiSeat.html).toContain('TinyPivot MCP — Pro (5 machines)')
+    expect(multiSeat.html).toContain('Sharing across 5 machines')
+    expect(multiSeat.html).toContain('deactivate')
+    expect(multiSeat.html).toContain('perpetual for v1.x (no subscription)')
+    expect(multiSeat.text).toContain('npx @smallwebco/tinypivot-mcp@latest deactivate')
+
+    const singleSeat = buildLicenseEmail('TP-MCPP.pi_one-sig-20991231', 'mcp_pro', { seats: 1 })
+    expect(singleSeat.html).toContain('TinyPivot MCP — Pro (1 machine)')
+    expect(singleSeat.html).not.toContain('Sharing across')
+    expect(singleSeat.html).toContain('deactivate')
   })
 
   it('uses perpetual wording for MCP lifetime and UI plans, and prefixes [TEST] in dev', () => {

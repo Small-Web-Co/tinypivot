@@ -194,13 +194,13 @@ describe('query_bigquery tool', () => {
     expect(warehousesFromEnv({})).toEqual([])
   })
 
-  it('runs read-only BigQuery queries on Free tier without requiring a Pro key', async () => {
+  it('gates direct BigQuery queries behind TinyPivot Pro on Free tier', async () => {
     const rows = [{ region: 'EMEA', mrr: 120 }]
     const { client, jobs } = await connect(undefined, { rows })
     const result = await client.callTool({ name: 'query_bigquery', arguments: { sql: 'SELECT region, SUM(mrr) AS mrr FROM sales.orders GROUP BY 1', why: 'test' } })
-    expect(result.isError).toBeFalsy()
-    expect(text(result)).toContain('BigQuery scanned 2.5 MB')
-    expect(jobs).toHaveLength(2)
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('requires a TinyPivot Pro license')
+    expect(jobs).toHaveLength(0)
   })
 
   it('charts the result for Pro and says what the query scanned', async () => {

@@ -302,7 +302,7 @@ describe('server analyze(warehouse, table) wiring & Pro gating', () => {
     expect(proText).toContain('Cohort Retention')
     await proClient.close()
 
-    // Free succeeds on Free methods (explain_change) directly on the warehouse, and gates Pro-only methods (cohort_retention)
+    // Free gates direct warehouse analysis (even on Free methods like explain_change) behind Pro
     const { server: freeServer } = createTinyPivotMcpServer({
       warehouses: [connector],
     })
@@ -320,7 +320,9 @@ describe('server analyze(warehouse, table) wiring & Pro gating', () => {
         params: { periodField: 'date', numerator: 'conversions', denominator: 'sessions', dimensions: ['channel'] },
       },
     })
-    expect(freeExplain.isError).toBeFalsy()
+    expect(freeExplain.isError).toBe(true)
+    const freeExplainText = (freeExplain.content as Array<{ text?: string }>).map(c => c.text ?? '').join('\n')
+    expect(freeExplainText).toContain('requires TinyPivot Pro')
 
     const freeCohort = await freeClient.callTool({
       name: 'analyze',

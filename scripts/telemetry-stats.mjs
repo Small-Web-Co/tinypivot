@@ -89,6 +89,25 @@ const SCHEMA_STATEMENTS = [
     unsubscribed_at   TIMESTAMPTZ
   )`,
   `CREATE INDEX IF NOT EXISTS idx_update_subscribers_active ON update_subscribers (subscribed_at DESC) WHERE unsubscribed_at IS NULL`,
+  `CREATE TABLE IF NOT EXISTS mcp_licenses (
+    license_id  TEXT PRIMARY KEY,
+    seats       INTEGER NOT NULL DEFAULT 1,
+    plan        TEXT NOT NULL DEFAULT 'mcp_pro',
+    email       TEXT,
+    session_id  TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS mcp_license_activations (
+    license_id   TEXT NOT NULL REFERENCES mcp_licenses(license_id) ON DELETE CASCADE,
+    machine_hash TEXT NOT NULL,
+    os           TEXT,
+    label        TEXT,
+    activated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (license_id, machine_hash)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_mcp_license_activations_seen ON mcp_license_activations (license_id, last_seen_at ASC)`,
 ]
 
 function readLocalAnonId() {

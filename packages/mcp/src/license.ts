@@ -4,6 +4,7 @@ import { isLicenseExpired, LICENSE_PUBLIC_KEY_PEM, parseLicenseKey } from '@smal
 const MCP_TYPE_CODES = new Set(['MCPP', 'MCPT'])
 const UI_TYPE_CODES = new Set(['PRO1', 'PROU', 'PROT'])
 const DEMO_TOKEN_PREFIX = 'TPDEMO'
+const ACTIVATION_TOKEN_PREFIX = 'TPACT'
 
 let activePublicKeyPem = LICENSE_PUBLIC_KEY_PEM
 
@@ -123,4 +124,44 @@ export function isValidDemoToken(
     parts[3],
     options.publicKeyPem ?? activePublicKeyPem,
   )
+}
+
+export interface VerifiedActivationToken {
+  licenseId: string
+  machineHash: string
+  seats: number
+}
+
+/**
+ * Verify a server-minted offline machine activation token:
+ * `TPACT.<licenseId>.<machineHash>.<seats>.<signature>`
+ */
+export function verifyActivationToken(
+  token: string | null | undefined,
+  expectedLicenseId: string,
+  expectedMachineHash: string,
+  options: { publicKeyPem?: string } = {},
+): VerifiedActivationToken | null {
+  const trimmed = token?.trim()
+  if (!trimmed)
+    return null
+  const parts = trimmed.split('.')
+  if (parts.length !== 5 || parts[0] !== ACTIVATION_TOKEN_PREFIX)
+    return null
+  const [, licenseId, machineHash, seatsRaw, signature] = parts
+  const seats = Number.parseInt(seatsRaw, 10)
+  if (
+    licenseId !== expectedLicenseId
+    || machineHash !== expectedMachineHash.toLowerCase()
+    || !Number.isFinite(seats)
+    || seats < 1
+  ) {
+    return null
+  }
+  const ok = verifyDerSignatureSync(
+    `${ACTIVATION_TOKEN_PREFIX}|${licenseId}|${machineHash}|${seats}`,
+    signature,
+    options.publicKeyPem ?? activePublicKeyPem,
+  )
+  return ok ? { licenseId, machineHash, seats } : null
 }

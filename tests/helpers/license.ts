@@ -7,7 +7,8 @@ function toBase64Url(buf: Buffer): string {
 
 export interface TestLicenseSigner {
   publicKeyPem: string
-  signLicense: (typeCode: 'MCPP' | 'MCPT' | 'PRO1' | 'PROU' | 'PROT', expiry?: string) => string
+  privateKeyPem: string
+  signLicense: (typeCode: 'MCPP' | 'MCPT' | 'PRO1' | 'PROU' | 'PROT', expiry?: string, licenseId?: string) => string
   signDemoToken: (origin?: string, expiryMs?: number) => string
   restore: () => void
 }
@@ -33,9 +34,11 @@ export function installTestLicenseKeypair(): TestLicenseSigner {
 
   return {
     publicKeyPem: publicKey,
-    signLicense(typeCode, expiry = '20991231') {
-      const payload = `TP-${typeCode}-${expiry}`
-      return `TP-${typeCode}-${signPayload(payload)}-${expiry}`
+    privateKeyPem: privateKey,
+    signLicense(typeCode, expiry = '20991231', licenseId?: string) {
+      const segment = licenseId ? `${typeCode}.${licenseId}` : typeCode
+      const payload = `TP-${segment}-${expiry}`
+      return `TP-${segment}-${signPayload(payload)}-${expiry}`
     },
     signDemoToken(origin = 'https://tiny-pivot.com', expiryMs = Date.now() + 60 * 60 * 1000) {
       const encodedOrigin = toBase64Url(Buffer.from(origin, 'utf8'))

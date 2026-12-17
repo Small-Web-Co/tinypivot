@@ -29,6 +29,7 @@ import {
 import { claimEvent } from './_lib/idempotency.js'
 import { buildLicenseEmail } from './_lib/license-email.js'
 import { expiryAfter, mintLicenseKey, PERPETUAL_EXPIRY } from './_lib/license.js'
+import { upsertMcpLicense } from './_lib/mcp-seats.js'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
   apiVersion: '2025-02-24.acacia',
@@ -39,6 +40,7 @@ const PLAN_CODES: Record<string, string> = {
   single: 'PRO1',
   unlimited: 'PROU',
   team: 'PROT',
+  mcp_pro: 'MCPP',
   mcp_pro_yearly: 'MCPP',
   mcp_pro_lifetime: 'MCPP',
   mcp_team_yearly: 'MCPT',
@@ -51,9 +53,17 @@ const PLAN_PRICES: Record<string, string | undefined> = {
   single: process.env.STRIPE_PRICE_SINGLE || 'price_1SZZLxBMwUz92tuidNM2wzOn',
   unlimited: process.env.STRIPE_PRICE_UNLIMITED || 'price_1SZZMFBMwUz92tuiMy5AZ4xD',
   team: process.env.STRIPE_PRICE_TEAM || 'price_1SZZMWBMwUz92tuibrSiGNhb',
+  mcp_pro: process.env.STRIPE_PRICE_MCP_SEAT_FIRST || 'price_1UneA8BMwUz92tui52dEtCMI',
   mcp_pro_yearly: process.env.STRIPE_PRICE_MCP_PRO_YEARLY || 'price_1UfR6nBMwUz92tuiR83KcMYF',
   mcp_pro_lifetime: process.env.STRIPE_PRICE_MCP_PRO_LIFETIME || 'price_1UfRhNBMwUz92tuiDxc0F0Ht',
   mcp_team_yearly: process.env.STRIPE_PRICE_MCP_TEAM_YEARLY || 'price_1UfR73BMwUz92tuiNd8bx6A7',
+}
+
+function resolvePurchasedSeats(plan: string, rawSeats?: string): number {
+  if (plan === 'mcp_team_yearly')
+    return 5
+  const parsed = Number.parseInt(rawSeats ?? '', 10)
+  return Number.isFinite(parsed) && parsed >= 1 ? Math.min(100, parsed) : 1
 }
 
 /** The purchase a key belongs to and when it ends: yearly keys run to the paid period's end plus grace. */
@@ -75,9 +85,10 @@ async function licenseTerms(plan: string, session: Stripe.Checkout.Session): Pro
  * A signed key (ECDSA P-256; the public key ships in the library). UI library keys are perpetual;
  * MCP keys carry the Stripe subscription or payment they belong to, and yearly ones an end date.
  */
-async function generateLicenseKey(plan: string, session: Stripe.Checkout.Session): Promise<string> {
+async function generateLicenseKey(plan: string, session: Stripe.Checkout.Session): Promise<{ licenseKey: string, licenseId?: string }> {
   const { licenseId, expiry } = await licenseTerms(plan, session)
-  return mintLicenseKey(PLAN_CODES[plan] || 'PRO1', expiry, licenseId)
+  const licenseKey = await mintLicenseKey(PLAN_CODES[plan] || 'PRO1', expiry, licenseId)
+  return { licenseKey, licenseId }
 }
 
 // Local development detection (only affects the email sender/subject)
@@ -151,13 +162,14 @@ async function sendResendEmail(msg: ResendMessage): Promise<boolean> {
 /**
  * Send license email via Resend
  */
-async function sendLicenseEmail(email: string, licenseKey: string, plan: string): Promise<boolean> {
+async function sendLicenseEmail(email: string, licenseKey: string, plan: string, seats?: number): Promise<boolean> {
   if (!process.env.RESEND_API_KEY) {
     // Fallback delivery path when email is not configured.
     console.warn('⚠️ RESEND_API_KEY not set - license NOT emailed. Manual fulfillment required.')
     console.log('LICENSE FOR MANUAL FULFILLMENT:', {
       email: maskEmail(email),
       plan,
+      seats,
       licenseKey,
     })
     return false
@@ -168,7 +180,7 @@ async function sendLicenseEmail(email: string, licenseKey: string, plan: string)
     ? 'TinyPivot <onboarding@resend.dev>'
     : 'TinyPivot <license@tiny-pivot.com>'
 
-  const emailContent = buildLicenseEmail(licenseKey, plan, { isDev })
+  const emailContent = buildLicenseEmail(licenseKey, plan, { isDev, seats })
   console.log(`📧 Sending license email to ${maskEmail(email)}... (${isDev ? 'DEV MODE' : 'PRODUCTION'})`)
 
   return sendResendEmail({
@@ -422,11 +434,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const email = session.customer_details?.email
+    const seats = plan.startsWith('mcp_') ? resolvePurchasedSeats(plan, session.metadata?.seats) : undefined
 
     if (email) {
-      const licenseKey = await generateLicenseKey(plan, session)
-      const emailSent = await sendLicenseEmail(email, licenseKey, plan)
-      console.log(`📋 License issued | Session: ${session.id} | Plan: ${plan} | Email: ${maskEmail(email)} | Sent: ${emailSent ? 'YES' : 'NO'}`)
+      const { licenseKey, licenseId } = await generateLicenseKey(plan, session)
+      if (plan.startsWith('mcp_') && licenseId && seats) {
+        await upsertMcpLicense({
+          licenseId,
+          seats,
+          plan,
+          email,
+          sessionId: session.id,
+        })
+      }
+      const emailSent = await sendLicenseEmail(email, licenseKey, plan, seats)
+      console.log(`📋 License issued | Session: ${session.id} | Plan: ${plan}${seats ? ` (${seats} seat${seats === 1 ? '' : 's'})` : ''} | Email: ${maskEmail(email)} | Sent: ${emailSent ? 'YES' : 'NO'}`)
     }
     else {
       console.error('⚠️ No email found in checkout session!')

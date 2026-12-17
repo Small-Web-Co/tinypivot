@@ -24,7 +24,7 @@ import { CHART_THEME_IDS, CHART_TYPES, resolveChartType } from '@smallwebco/tiny
 import { z } from 'zod'
 import { extractSqlFilterPredicates, harvestLocalAgentTrace } from './agent-trace.js'
 import { runAnalysis } from './analyze.js'
-import { auditQueryResult, formatAuditWarnings, formatProGuardTeaser, formatSqlRepairHint, peekDeepAuditCount } from './audit.js'
+import { auditQueryResult, formatAuditWarnings, formatProGuardPreviewFooter, formatProGuardTeaser, formatSqlRepairHint, peekDeepAuditSummary } from './audit.js'
 import { bigQueryConfigFromEnv, bigQueryConnector } from './bigquery.js'
 import { CHANNEL_NOTIFICATION, claudeChannelEnabled } from './claude-channel.js'
 import { clickHouseConfigFromEnv, clickHouseConnector } from './clickhouse.js'
@@ -44,7 +44,7 @@ import { inferModelFromClient, MODEL_CATALOG, tokensToUsd } from './pricing.js'
 import { formatProfile, formatProLoadTraps, profileDirectory } from './profile.js'
 import { snowflakeConfigFromEnv, snowflakeConnector } from './snowflake.js'
 import { sqlfluffDialectForSql } from './sql-format.js'
-import { chartConfigFromPivot, DatasetStore, datasetView, DEFAULT_SESSION_KEY, formatSavingsReport, FREE_TIER_ROW_LIMIT } from './store.js'
+import { chartConfigFromPivot, consumeFreeDeepAuditPreview, DatasetStore, datasetView, DEFAULT_SESSION_KEY, formatSavingsReport, FREE_TIER_ROW_LIMIT } from './store.js'
 import { agentLabel, Studio } from './studio.js'
 import { describeChartForText, formatDatasetSummary, formatPivotSummary } from './summary.js'
 import { bucketRowCount, classifyErrorCode, recordTelemetry } from './telemetry.js'
@@ -1747,15 +1747,36 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
           const dedupedWarnings = [...new Map(allWarnings.map(w => [`${w.kind}:${w.title}`, w])).values()]
           auditBlock = formatAuditWarnings(dedupedWarnings)
           if (!runDeepAudit) {
-            const proFlagCount = await peekDeepAuditCount({
+            const deepSummary = await peekDeepAuditSummary({
               sql: primarySql,
               dataset,
               duck: studio.duck,
               views: studio.queryViews(sessionKey),
             })
-            if (proFlagCount > 0) {
+            if (deepSummary.count > 0) {
               recordGateHit('audit_deep', 'query')
-              auditBlock += formatProGuardTeaser(proFlagCount)
+              const preview = consumeFreeDeepAuditPreview()
+              if (preview.allowed) {
+                const combined = [...new Map([...dedupedWarnings, ...deepSummary.warnings].map(w => [`${w.kind}:${w.title}`, w])).values()]
+                auditBlock = formatAuditWarnings(combined) + formatProGuardPreviewFooter(preview.used, preview.limit)
+                dataset.proGuardAlert = {
+                  count: deepSummary.count,
+                  titles: deepSummary.titles,
+                  locked: false,
+                  previewsUsed: preview.used,
+                  previewsLimit: preview.limit,
+                }
+              }
+              else {
+                auditBlock += formatProGuardTeaser(deepSummary.count, deepSummary.titles)
+                dataset.proGuardAlert = {
+                  count: deepSummary.count,
+                  titles: deepSummary.titles,
+                  locked: true,
+                  previewsUsed: preview.limit,
+                  previewsLimit: preview.limit,
+                }
+              }
             }
           }
           if (hasFeature(isPro, 'recursive_memory') && dedupedWarnings.length > 0 && sqlSources.length > 0) {

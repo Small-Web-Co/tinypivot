@@ -3,7 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { inspectMcpLicenseKey } from './license.js'
+import { inspectMcpLicenseKey, verifyActivationToken } from './license.js'
 
 /**
  * Yearly licenses carry the end of the paid period. While the subscription is active, TinyPivot
@@ -13,8 +13,11 @@ import { inspectMcpLicenseKey } from './license.js'
  * machine keeps working until the key's own end date.
  */
 export const LICENSE_REFRESH_URL = 'https://tiny-pivot.com/api/license-refresh'
+export const LICENSE_ACTIVATE_URL = 'https://tiny-pivot.com/api/license-activate'
+export const LICENSE_DEACTIVATE_URL = 'https://tiny-pivot.com/api/license-deactivate'
 
 const DAY_MS = 86_400_000
+const HEARTBEAT_DAYS = 7
 const RENEW_WITHIN_DAYS = 30
 const TIMEOUT_MS = 5000
 
@@ -130,5 +133,209 @@ export async function refreshLicense(key: string | undefined, options: RefreshOp
   catch {
     // Offline or tiny-pivot.com unreachable: try again next start; the key keeps working until it ends.
     return []
+  }
+}
+
+interface SavedActivationEntry {
+  token: string
+  seats: number
+  lastSeenAt: number
+}
+
+type SavedActivationStore = Record<string, SavedActivationEntry>
+
+export function activationStorePath(env: NodeJS.ProcessEnv = process.env): string {
+  const base = env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), '.config')
+  return path.join(base, 'tinypivot', 'activation.json')
+}
+
+function readActivations(file: string): SavedActivationStore {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return parsed && typeof parsed === 'object' ? parsed as SavedActivationStore : {}
+  }
+  catch {
+    return {}
+  }
+}
+
+function writeActivations(file: string, store: SavedActivationStore): void {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 })
+  }
+  catch {
+    // Read-only filesystem: activation will re-verify on next start.
+  }
+}
+
+/** Stable, zero-PII 16-hex-char fingerprint for this machine (uses OS hardware ID when present, else host+home). */
+export function getMachineHash(): string {
+  let machineId = ''
+  if (process.platform === 'linux') {
+    for (const p of ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
+      try {
+        machineId = fs.readFileSync(p, 'utf8').trim()
+        if (machineId)
+          break
+      }
+      catch {}
+    }
+  }
+  const basis = machineId
+    ? `${process.platform}|${process.arch}|${machineId}`
+    : `${process.platform}|${process.arch}|${os.hostname()}|${os.homedir()}`
+  return crypto.createHash('sha256').update(`tinypivot-machine:${basis}`).digest('hex').slice(0, 16)
+}
+
+export function requiresMachineActivation(info: McpLicenseInfo): boolean {
+  return info.status === 'mcp' && Boolean(info.licenseId) && !info.licenseId!.startsWith('sub_')
+}
+
+export interface MachineActivationResult {
+  ok: boolean
+  blocked?: boolean
+  cached?: boolean
+  offlineFallback?: boolean
+  seats?: number
+  activeSeats?: number
+  message?: string
+}
+
+export interface MachineActivationOptions {
+  file?: string
+  machineHash?: string
+  url?: string
+  now?: Date
+  fetchFn?: typeof fetch
+  publicKeyPem?: string
+  timeoutMs?: number
+}
+
+interface ActivateApiResponse {
+  ok?: boolean
+  code?: string
+  token?: string
+  seats?: number
+  activeSeats?: number
+  removed?: boolean
+  message?: string
+}
+
+/**
+ * Ensures a purchased per-machine MCP key is activated on this machine.
+ * Once activated, a signed `TPACT` token is cached locally so future runs work 100% offline.
+ */
+export async function ensureMachineActivated(
+  key: string | undefined,
+  options: MachineActivationOptions = {},
+): Promise<MachineActivationResult> {
+  const info = inspectMcpLicenseKey(key, { now: options.now, publicKeyPem: options.publicKeyPem })
+  if (!key || !requiresMachineActivation(info))
+    return { ok: true }
+  if (process.env.TINYPIVOT_LICENSE_ACTIVATE === '0')
+    return { ok: true, offlineFallback: true }
+
+  const licenseId = info.licenseId!
+  const machineHash = options.machineHash ?? getMachineHash()
+  const file = options.file ?? activationStorePath()
+  const nowMs = (options.now ?? new Date()).getTime()
+  const store = readActivations(file)
+  const cached = store[licenseId]
+  const verified = cached
+    ? verifyActivationToken(cached.token, licenseId, machineHash, { publicKeyPem: options.publicKeyPem })
+    : null
+
+  const endpoint = options.url ?? process.env.TINYPIVOT_ACTIVATE_URL?.trim() ?? LICENSE_ACTIVATE_URL
+  const doFetch = options.fetchFn ?? fetch
+
+  if (verified) {
+    // Already activated on this machine — works 100% offline; refresh last_seen_at in background weekly.
+    if (nowMs - (cached.lastSeenAt ?? 0) >= HEARTBEAT_DAYS * DAY_MS) {
+      void doFetch(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ key, machineHash, os: process.platform }),
+        signal: AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS),
+      }).then((res) => {
+        if (res.ok) {
+          store[licenseId] = { ...cached, lastSeenAt: nowMs }
+          writeActivations(file, store)
+        }
+      }).catch(() => {})
+    }
+    return { ok: true, cached: true, seats: verified.seats }
+  }
+
+  try {
+    const res = await doFetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key, machineHash, os: process.platform }),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 2500),
+    })
+    const reply = await res.json().catch(() => ({})) as ActivateApiResponse
+    if (res.ok && reply.ok && reply.token) {
+      const tokenCheck = verifyActivationToken(reply.token, licenseId, machineHash, { publicKeyPem: options.publicKeyPem })
+      if (tokenCheck) {
+        store[licenseId] = { token: reply.token, seats: tokenCheck.seats, lastSeenAt: nowMs }
+        writeActivations(file, store)
+        return { ok: true, seats: reply.seats ?? tokenCheck.seats, activeSeats: reply.activeSeats }
+      }
+    }
+    if (res.status === 403 || reply.code === 'seat_limit' || reply.code === 'expired') {
+      return {
+        ok: false,
+        blocked: true,
+        seats: reply.seats,
+        activeSeats: reply.activeSeats,
+        message: reply.message || 'Machine seat limit reached for this license.',
+      }
+    }
+    return { ok: true, offlineFallback: true }
+  }
+  catch {
+    // Offline or firewall: allow provisional offline use until activation can complete.
+    return { ok: true, offlineFallback: true }
+  }
+}
+
+export async function deactivateMachineLicense(
+  key: string | undefined,
+  options: MachineActivationOptions = {},
+): Promise<{ ok: boolean, removed?: boolean, seats?: number, activeSeats?: number, message?: string }> {
+  const info = inspectMcpLicenseKey(key, { now: options.now, publicKeyPem: options.publicKeyPem })
+  if (!key || info.status !== 'mcp') {
+    return { ok: false, message: 'No valid TinyPivot MCP license key found to deactivate.' }
+  }
+
+  const machineHash = options.machineHash ?? getMachineHash()
+  const file = options.file ?? activationStorePath()
+  const store = readActivations(file)
+  if (info.licenseId && store[info.licenseId]) {
+    delete store[info.licenseId]
+    writeActivations(file, store)
+  }
+
+  if (!requiresMachineActivation(info)) {
+    return { ok: true, removed: true, seats: info.typeCode === 'MCPT' ? 5 : 1, activeSeats: 0 }
+  }
+
+  const endpoint = options.url ?? process.env.TINYPIVOT_DEACTIVATE_URL?.trim() ?? LICENSE_DEACTIVATE_URL
+  try {
+    const res = await (options.fetchFn ?? fetch)(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key, machineHash }),
+      signal: AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS),
+    })
+    const reply = await res.json().catch(() => ({})) as ActivateApiResponse
+    if (res.ok && reply.ok) {
+      return { ok: true, removed: reply.removed, seats: reply.seats, activeSeats: reply.activeSeats }
+    }
+    return { ok: false, message: reply.message || `Deactivation failed (HTTP ${res.status}).` }
+  }
+  catch (err) {
+    return { ok: false, message: `Could not reach tiny-pivot.com to deactivate: ${err instanceof Error ? err.message : String(err)}` }
   }
 }

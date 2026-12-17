@@ -3,12 +3,40 @@
  * Option ids are the `plan` values accepted by /api/create-checkout.
  */
 
+export const MCP_FIRST_SEAT_PRICE = 49
+export const MCP_EXTRA_SEAT_PRICE = 44
+export const MCP_MAX_SEATS = 100
+
+export function computeMcpSeatPricing(rawSeats: number): {
+  seats: number
+  total: number
+  savings: number
+  perSeatAvg: number
+} {
+  const seats = Math.max(1, Math.min(MCP_MAX_SEATS, Math.floor(Number.isFinite(rawSeats) ? rawSeats : 1)))
+  const total = MCP_FIRST_SEAT_PRICE + Math.max(0, seats - 1) * MCP_EXTRA_SEAT_PRICE
+  const fullPrice = seats * MCP_FIRST_SEAT_PRICE
+  return {
+    seats,
+    total,
+    savings: fullPrice - total,
+    perSeatAvg: Math.round((total / seats) * 100) / 100,
+  }
+}
+
 export interface BillingOption {
   id: string
   label: string
   price: string
   period: string
   note: string
+}
+
+export interface SeatPricingConfig {
+  firstSeat: number
+  extraSeat: number
+  maxSeats: number
+  presets: number[]
 }
 
 export type PlanAction
@@ -21,6 +49,7 @@ export interface Plan {
   featured?: boolean
   options: BillingOption[]
   defaultOptionId: string
+  seatPricing?: SeatPricingConfig
   /** One line on who the plan is for, shown under its name. */
   tagline?: string
   lead?: string
@@ -39,14 +68,13 @@ export const plans: Record<Product, Plan[]> = {
     {
       id: 'mcp-free',
       name: 'TinyPivot Free',
-      tagline: 'For trying it on your real data, with no limits on size.',
+      tagline: 'For local CSV, Excel, Parquet and JSON analysis, with no row cap.',
       options: [freeOption('No signup, no API key, no trial clock.')],
       defaultOptionId: 'free',
       features: [
         'Unlimited rows from CSV, Excel, Parquet and JSON files',
-        'Direct read-only connections to BigQuery, Snowflake, Databricks, ClickHouse, MySQL and Postgres (with 0-scan schema search)',
         'Charts, pivots and the Studio, with the SQL behind every number',
-        'Basic checks and dialect fix hints on every query',
+        'Basic SQL checks, dialect repair hints & 3 free deep-audit trap previews',
         'Two one-step analyses: explain a change, and A/B test',
         'Offline HTML report export',
       ],
@@ -56,38 +84,32 @@ export const plans: Record<Product, Plan[]> = {
       id: 'mcp-pro',
       name: 'TinyPivot Pro',
       featured: true,
-      tagline: 'For when the answer goes in front of someone who will act on it.',
+      tagline: 'Pay once per machine. No subscription. 10% off every additional seat.',
       options: [
-        { id: 'mcp_pro_yearly', label: 'Yearly', price: '$149', period: '/year', note: '$12.42/mo, billed yearly. Key works offline.' },
-        { id: 'mcp_pro_lifetime', label: 'Lifetime', price: '$399', period: 'once', note: 'Pay once. Every v1.x update included.' },
+        {
+          id: 'mcp_pro',
+          label: 'One-time',
+          price: `$${MCP_FIRST_SEAT_PRICE}`,
+          period: 'once · 1 machine',
+          note: 'Pay once for all v1.x updates. Works offline after activation.',
+        },
       ],
-      defaultOptionId: 'mcp_pro_yearly',
+      defaultOptionId: 'mcp_pro',
+      seatPricing: {
+        firstSeat: MCP_FIRST_SEAT_PRICE,
+        extraSeat: MCP_EXTRA_SEAT_PRICE,
+        maxSeats: MCP_MAX_SEATS,
+        presets: [1, 3, 5, 10],
+      },
       lead: 'Everything in Free, plus',
       features: [
-        'Deep checks that catch double-counting joins, half-finished periods, dropped missing values and outliers',
-        'The full statistics shelf in one step each: trustworthy A/B tests, regressions that control for other factors, cohort retention, seasonal anomalies',
-        'Memory that learns your data between sessions, cutting repeat schema tokens by 47%',
-        'Drill into the rows behind any cell, plus 9+ aggregations (median, std dev, % of total…)',
-        'Formatted Excel and white-label HTML exports, all 13 themes',
-        '1-call deep warehouse trap profiling (join fan-out, NULLs, mixed currencies, partial periods)',
+        'Direct read-only warehouse connections: BigQuery, Snowflake, Databricks, ClickHouse, MySQL & Postgres',
+        'Unlimited deep trap audits that catch join fan-out, half-finished periods, dropped NULLs, mixed currencies and outliers with SQL fix hints',
+        'The full statistics shelf in one step each: SRM + Holm-Bonferroni A/B tests, controlled regression, right-censored cohorts, seasonal anomalies',
+        'Memory that learns your data between sessions, plus 1-call deep warehouse trap profiling',
+        'Formatted Excel (.xlsx) and white-label HTML exports, all 13 themes, cell drill-through and 9+ aggregations',
       ],
       proof: { text: 'In our tests, every model reached 100% correct with Pro', to: '/whitepaper#internal' },
-      action: { kind: 'checkout' },
-    },
-    {
-      id: 'mcp-team',
-      name: 'TinyPivot Team',
-      tagline: 'For a small data team sharing one setup.',
-      options: [
-        { id: 'mcp_team_yearly', label: 'Yearly', price: '$699', period: '/year', note: 'Up to 5 people: $11.65 each per month, billed yearly.' },
-      ],
-      defaultOptionId: 'mcp_team_yearly',
-      lead: 'Everything in Pro, plus',
-      features: [
-        'One shared key for up to 5 people',
-        'Works offline, with no SSO or account wall',
-        'Priority email support and proper tax invoices',
-      ],
       action: { kind: 'checkout' },
     },
   ],
@@ -134,6 +156,18 @@ export const licenseNote = 'Already have a React/Vue library key (TP-PRO…)? It
 /** Objections a buyer has before paying for the agent sidecar. Every answer is backed by the docs or the product. */
 export const mcpFaq = [
   {
+    q: 'Is there any subscription?',
+    a: 'No. TinyPivot MCP Pro is $49 once for your first machine and $44 (10% off) for every additional machine. Your license covers every v1.x update with no recurring bill.',
+  },
+  {
+    q: 'How does per-machine licensing work?',
+    a: 'When you run init --license=YOUR_KEY on a machine, TinyPivot activates that machine once and stores a signed offline token locally — so it keeps working offline forever after. Buying multiple seats issues one shared key covering that many machines.',
+  },
+  {
+    q: 'What if I buy a new laptop or wipe my machine?',
+    a: 'Run "npx @smallwebco/tinypivot-mcp@latest deactivate" on the old machine to free its seat immediately. If a machine dies or is wiped before you deactivate, inactive slots are automatically released after 30 days.',
+  },
+  {
     q: 'Does my data leave my computer?',
     a: 'No. Your files are read on your machine with DuckDB, and the agent sees query results, not your raw files. The only thing sent anywhere is a small anonymous usage ping, which you can switch off.',
     link: { label: 'Privacy details', to: '/docs#privacy' },
@@ -150,15 +184,7 @@ export const mcpFaq = [
   },
   {
     q: 'Is Free a cut-down trial?',
-    a: 'No. Free has no row limit and no time limit, so you can judge it on your real data. Pro adds the deep checks and statistics that matter when the answer has to be right.',
-  },
-  {
-    q: 'Do I need an account?',
-    a: 'Not for Free. Pro is a license key you add to your setup, and it is checked offline, so there is no login and nothing to break on a plane or behind a firewall.',
-  },
-  {
-    q: 'Yearly or lifetime?',
-    a: 'Lifetime costs $399 once and includes every v1.x update, so it pays for itself in under three years compared with $149 a year.',
+    a: 'No. Free has no row limit and no time limit on local files, plus 3 free deep-audit trap previews so you can see the Trust Layer catch a real mistake before paying.',
   },
   {
     q: 'How do I know the checks actually help?',

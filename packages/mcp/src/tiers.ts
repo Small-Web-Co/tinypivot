@@ -22,20 +22,20 @@ export type FeatureKey
 
 /**
  * Current Free vs. Pro split:
- * - Free includes unlimited local rows (always accurate, never truncated), direct read-only
- *   warehouse connections (BigQuery, Snowflake, Databricks, ClickHouse, MySQL, Postgres) with
- *   0-scan schema profiling + BM25 catalog search, core SQL guardrails (non-additive warnings,
- *   zero-row case hints, dialect SQL repair), `analyze` explain_change & basic ab_test,
+ * - Free includes unlimited local rows (CSV, Excel, Parquet, JSON — always accurate, never truncated),
+ *   core SQL guardrails (non-additive warnings, zero-row case hints, dialect SQL repair),
+ *   3 free deep-audit trap previews, `analyze` explain_change & basic ab_test,
  *   Studio IDE + Lineage, and offline HTML export (with a subtle TinyPivot footer).
- * - Pro unlocks the Trust Layer across both local files and warehouses: 1-call deep trap
- *   profiling, deep relational/statistical audits (join fan-out, partial-period, NULL exclusion,
- *   mixed currency, duplicate IDs, outliers), Recursive Data Memory, SRM + Holm-Bonferroni guards,
+ * - Pro ($49 once for 1st machine, $44 each additional — no subscription) unlocks direct read-only
+ *   warehouse connections (BigQuery, Snowflake, Databricks, ClickHouse, MySQL, Postgres), the full
+ *   Trust Layer (unlimited deep relational/statistical audits, 1-call deep trap profiling, Recursive
+ *   Data Memory, closed-loop claim verification), full `analyze` stats shelf (SRM + Holm-Bonferroni,
  *   controlled multivariate regression, right-censored cohorts, seasonal anomaly/change-point
- *   detection, closed-loop claim verification, 10 themes, and white-label HTML / Excel exports.
+ *   detection), all 13 themes, drill-through, 9+ aggregations, and white-label HTML / Excel exports.
  */
 export const FEATURE_TIERS: Record<FeatureKey, Tier> = {
   unlimited_rows: 'free',
-  direct_warehouses: 'free',
+  direct_warehouses: 'pro',
   audit_basic: 'free',
   sql_repair_hints: 'free',
   analyze_basic: 'free',

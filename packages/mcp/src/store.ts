@@ -79,6 +79,48 @@ export function markUpdatesPrompted(): boolean {
   return mergePreferences({ updatesPrompted: true })
 }
 
+export const FREE_DEEP_AUDIT_PREVIEW_LIMIT = 3
+
+/**
+ * Tracks how many full Pro Guard deep-audit previews this machine has consumed on Free tier.
+ * In unit tests (`VITEST`), falls back to an override env var (`TINYPIVOT_FREE_PREVIEWS_USED`)
+ * or 0 without writing to the user's real `~/.config/tinypivot/preferences.json`.
+ */
+export function getFreeDeepAuditPreviewsUsed(): number {
+  const envOverride = process.env.TINYPIVOT_FREE_PREVIEWS_USED?.trim()
+  if (envOverride !== undefined && envOverride !== '') {
+    const n = Number.parseInt(envOverride, 10)
+    return Number.isFinite(n) && n >= 0 ? n : 0
+  }
+  if (process.env.VITEST)
+    return 0
+  try {
+    const raw = fsSync.readFileSync(getPreferencesPath(), 'utf8')
+    const parsed = JSON.parse(raw) as { freeDeepAuditPreviewsUsed?: unknown }
+    const n = typeof parsed.freeDeepAuditPreviewsUsed === 'number' ? parsed.freeDeepAuditPreviewsUsed : 0
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0
+  }
+  catch {
+    return 0
+  }
+}
+
+export function consumeFreeDeepAuditPreview(
+  limit = FREE_DEEP_AUDIT_PREVIEW_LIMIT,
+): { allowed: boolean, used: number, limit: number } {
+  const current = getFreeDeepAuditPreviewsUsed()
+  if (current >= limit)
+    return { allowed: false, used: limit, limit }
+  const next = current + 1
+  if (process.env.VITEST) {
+    process.env.TINYPIVOT_FREE_PREVIEWS_USED = String(next)
+  }
+  else {
+    mergePreferences({ freeDeepAuditPreviewsUsed: next })
+  }
+  return { allowed: true, used: next, limit }
+}
+
 export function loadSavedStudioLayout(): Record<string, unknown> | undefined {
   try {
     const raw = fsSync.readFileSync(getPreferencesPath(), 'utf8')
@@ -235,6 +277,14 @@ export const SAMPLE_DATASET_ID = 'sample_sales'
 export const DEFAULT_SESSION_KEY = 'default'
 const MAX_STORED_DATASETS = 24
 
+export interface ProGuardAlert {
+  count: number
+  titles: string[]
+  locked: boolean
+  previewsUsed?: number
+  previewsLimit?: number
+}
+
 export interface StoredDataset {
   id: string
   name: string
@@ -252,6 +302,8 @@ export interface StoredDataset {
   chartConfig?: Partial<ChartConfig>
   /** Columns offered as dashboard filters above every view, when the user asked for them. */
   filterFields?: string[]
+  /** Deep audit Pro Guard alert attached to the latest Free-tier query result. */
+  proGuardAlert?: ProGuardAlert
 }
 
 /** How a dataset is shown: its view and dashboard filters, as every Studio and widget payload sends them. */
@@ -261,6 +313,7 @@ export function datasetView(ds: StoredDataset) {
     pivotConfig: ds.pivotConfig ?? null,
     chartConfig: ds.chartConfig ?? null,
     filterFields: ds.filterFields ?? [],
+    proGuardAlert: ds.proGuardAlert ?? null,
   }
 }
 

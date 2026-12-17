@@ -40,8 +40,8 @@ const { pendingPlan, error, startCheckout } = useCheckout()
           Free to start. <em>Pro when the numbers have to be right.</em>
         </h1>
         <p v-if="product === 'mcp'" class="lede">
-          Free is the full MCP server and Studio on your files and warehouses: no row limit, no signup, no trial clock.
-          Pro adds the deep trap checks and one-step statistics that took every model in our tests to 100% correct.
+          Free is the full local MCP server and Studio for CSV, Excel, Parquet and JSON files: no row limit, no signup, no trial clock.
+          Pro is a one-time per-machine license ($49 first machine, $44 each additional — no subscription) unlocking direct warehouses, deep trap checks and one-step statistics.
           <router-link to="/whitepaper" class="wp-inline-link">
             See the results →
           </router-link>
@@ -63,7 +63,7 @@ const { pendingPlan, error, startCheckout } = useCheckout()
           :key="plan.id"
           :plan="plan"
           :pending-plan="pendingPlan"
-          @checkout="startCheckout"
+          @checkout="(optionId, seats) => startCheckout(optionId, seats)"
         />
       </div>
 

@@ -9,7 +9,7 @@ import { startCompanionServer, STUDIO_IDLE_STOP_MS, STUDIO_INACTIVITY_STOP_MS } 
 import { computeGainReport, formatGainReport } from './gain.js'
 import { formatSessionList, HistoryStore } from './history.js'
 import { runInitCommand } from './init.js'
-import { refreshLicense } from './license-refresh.js'
+import { deactivateMachineLicense, ensureMachineActivated, refreshLicense } from './license-refresh.js'
 import { isMcpLicenseKey, isValidDemoToken } from './license.js'
 import { autoDetectWarehouses, createTinyPivotMcpServer, loadAppHtml, resolveLicenseKey } from './server.js'
 import { DatasetStore, FREE_TIER_ROW_LIMIT, getPreferencesPath, loadSavedVisualTheme, parseDelimitedText, SAMPLE_DATASET_ID, saveVisualThemePreference } from './store.js'
@@ -647,6 +647,25 @@ async function main() {
       process.exitCode = exitCode
     return
   }
+  if (args[0] === 'deactivate') {
+    const jsonMode = args.includes('--json')
+    const licenseArg = args.find(a => a.startsWith('--license='))?.slice('--license='.length).trim()
+    const key = licenseArg || resolveLicenseKey()
+    const result = await deactivateMachineLicense(key)
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2))
+    }
+    else if (result.ok) {
+      const seatInfo = result.seats ? ` (${result.activeSeats ?? 0} of ${result.seats} seats active)` : ''
+      console.log(`✓ Deactivated TinyPivot Pro on this machine${seatInfo}. You can now activate it on another machine.`)
+    }
+    else {
+      console.error(result.message || 'Could not deactivate this machine.')
+    }
+    if (!result.ok)
+      process.exitCode = 1
+    return
+  }
   if (args[0] === 'theme' || args[0] === 'themes') {
     const exitCode = await runThemeCommand(args.slice(1))
     if (exitCode !== 0)
@@ -655,7 +674,14 @@ async function main() {
   }
 
   const rawLicenseKey = resolveLicenseKey()
-  const licenseKey = isMcpLicenseKey(rawLicenseKey) ? rawLicenseKey : undefined
+  let licenseKey = isMcpLicenseKey(rawLicenseKey) ? rawLicenseKey : undefined
+  if (licenseKey) {
+    const activation = await ensureMachineActivated(licenseKey)
+    if (!activation.ok && activation.blocked) {
+      console.error(`[tinypivot-mcp] ${activation.message || 'Machine seat limit reached — running on Free tier.'}`)
+      licenseKey = undefined
+    }
+  }
   const rawDemoToken = process.env.TINYPIVOT_DEMO_TOKEN
   const demoToken = isValidDemoToken(rawDemoToken) ? rawDemoToken : undefined
   const isPro = Boolean(licenseKey || demoToken)

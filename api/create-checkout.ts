@@ -9,8 +9,20 @@ import { checkRateLimit } from './_lib/rate-limit.js'
 
 interface PlanConfig {
   priceId: string | undefined
+  extraSeatPriceId?: string
   mode: 'payment' | 'subscription'
   cancelPath: string
+}
+
+function parseRequestedSeats(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw))
+    return Math.max(1, Math.min(100, Math.floor(raw)))
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Number.parseInt(raw, 10)
+    if (Number.isFinite(parsed))
+      return Math.max(1, Math.min(100, parsed))
+  }
+  return 1
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -64,7 +76,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       cancelPath: '/pricing?product=ui',
     },
 
-    // TinyPivot MCP (Yearly subscription or Lifetime one-time)
+    // TinyPivot MCP (One-time perpetual per-machine license: $49 1st seat + $44 each extra)
+    mcp_pro: {
+      priceId: process.env.STRIPE_PRICE_MCP_SEAT_FIRST || 'price_1UneA8BMwUz92tui52dEtCMI',
+      extraSeatPriceId: process.env.STRIPE_PRICE_MCP_SEAT_EXTRA || 'price_1UneA8BMwUz92tuiRp9rsDdT',
+      mode: 'payment',
+      cancelPath: '/pricing',
+    },
+
+    // Legacy MCP plans kept for backward compatibility
     mcp_pro_yearly: {
       priceId: process.env.STRIPE_PRICE_MCP_PRO_YEARLY || 'price_1UfR6nBMwUz92tuiR83KcMYF',
       mode: 'subscription',
@@ -87,7 +107,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       apiVersion: '2025-02-24.acacia',
     })
 
-    const { plan } = req.body as { plan: string }
+    const { plan, seats: rawSeats } = req.body as { plan: string, seats?: number | string }
     const planConfig = plan ? PLANS[plan] : undefined
 
     if (!plan || !planConfig || !planConfig.priceId) {
@@ -95,8 +115,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(400).json({ error: `Invalid plan: ${plan}` })
     }
 
+    const seats = plan === 'mcp_pro' ? parseRequestedSeats(rawSeats) : 1
+    const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = [
+      {
+        price: planConfig.priceId,
+        quantity: 1,
+      },
+    ]
+    if (plan === 'mcp_pro' && seats > 1 && planConfig.extraSeatPriceId) {
+      lineItems.push({
+        price: planConfig.extraSeatPriceId,
+        quantity: seats - 1,
+      })
+    }
+
     const baseUrl = process.env.BASE_URL || 'https://tiny-pivot.com'
     const expiresAt = Math.floor(Date.now() / 1000) + 3600 // 1 hour so abandoned-checkout recovery fires promptly
+
+    const successParams = new URLSearchParams({
+      plan,
+      ...(plan === 'mcp_pro' ? { seats: String(seats) } : {}),
+    })
 
     const sessionParams: Stripe.Checkout.SessionCreateParams = {
       mode: planConfig.mode,
@@ -119,16 +158,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       },
       billing_address_collection: 'auto',
       allow_promotion_codes: true,
-      line_items: [
-        {
-          price: planConfig.priceId,
-          quantity: 1,
-        },
-      ],
-      success_url: `${baseUrl}/success?session_id={CHECKOUT_SESSION_ID}&plan=${encodeURIComponent(plan)}`,
+      line_items: lineItems,
+      success_url: `${baseUrl}/success?session_id={CHECKOUT_SESSION_ID}&${successParams.toString()}`,
       cancel_url: `${baseUrl}${planConfig.cancelPath}`,
       metadata: {
         plan,
+        ...(plan === 'mcp_pro' ? { seats: String(seats) } : {}),
       },
     }
 

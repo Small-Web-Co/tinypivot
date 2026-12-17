@@ -117,7 +117,7 @@ export const termsOfService: LegalDocument = {
     {
       heading: 'Paid plans',
       paragraphs: [
-        'Pro and Team plans unlock the features described on the pricing page. Yearly plans renew until you cancel; a lifetime or one-time license does not renew. A license key is for the person or team that bought it: do not publish or resell it. A Team key covers up to five people; if more use it, we will ask you to add seats, but we will not switch it off for that. We may revoke a key that was shared publicly or obtained by fraud. Payments are processed by Stripe. For a billing problem or a refund request, email us.',
+        'Pro plans unlock the features described on the pricing page. TinyPivot MCP Pro and TinyPivot UI Pro are one-time perpetual licenses for v1.x with no recurring subscription (legacy yearly subscriptions continue to renew until you cancel). Each MCP license covers the number of active machines purchased; you can move a license to another machine at any time using the deactivate command, and machines inactive for 30 days release their slot automatically. A license key is for the person or team that bought it: do not publish or resell it. We may revoke a key that was shared publicly or obtained by fraud. Payments are processed by Stripe. For a billing problem or a refund request, email us.',
       ],
     },
     {

@@ -89,6 +89,14 @@ interface ToolPayload {
   chartConfig?: Partial<ChartConfig> | null
   /** Columns offered as dashboard filters above every view */
   filterFields?: string[]
+  /** Deep audit Pro Guard alert attached to the latest Free-tier query result */
+  proGuardAlert?: {
+    count: number
+    titles: string[]
+    locked: boolean
+    previewsUsed?: number
+    previewsLimit?: number
+  } | null
   /** The local Studio's address, in a host that draws this view in its chat */
   studioUrl?: string | null
   chartTheme?: ChartThemePreset
@@ -241,6 +249,8 @@ export function McpApp() {
   const [totalRows, setTotalRows] = useState<number>(0)
   const [sourceTotalRows, setSourceTotalRows] = useState<number>(0)
   const [truncatedForFreeTier, setTruncatedForFreeTier] = useState<boolean>(false)
+  const [proGuardAlert, setProGuardAlert] = useState<ToolPayload['proGuardAlert']>(null)
+  const [proGuardDismissed, setProGuardDismissed] = useState<boolean>(false)
   const [tier, setTier] = useState<'free' | 'pro'>('free')
   const [datasets, setDatasets] = useState<DatasetMeta[]>([])
 
@@ -443,6 +453,8 @@ export function McpApp() {
     setTotalRows(nextTotal)
     setSourceTotalRows(payload.sourceTotalRows ?? nextTotal)
     setTruncatedForFreeTier(Boolean(payload.truncatedForFreeTier))
+    setProGuardAlert(payload.proGuardAlert ?? null)
+    setProGuardDismissed(false)
     setTier(nextTier)
     if (payload.datasets)
       setDatasets(payload.datasets)
@@ -1804,6 +1816,42 @@ export function McpApp() {
           <button type="submit" className="tp-mcp-btn tp-mcp-btn-primary">Send</button>
           <button type="button" className="tp-mcp-btn" onClick={() => setAskComment(null)}>Cancel</button>
         </form>
+      )}
+
+      {tier === 'free' && proGuardAlert && proGuardAlert.count > 0 && !proGuardDismissed && (
+        <div className="tp-mcp-truncation-banner" role="alert">
+          <span className="tp-mcp-truncation-text">
+            <strong>
+              {proGuardAlert.locked
+                ? 'Pro Guard'
+                : `Pro Guard preview (${proGuardAlert.previewsUsed ?? 1}/${proGuardAlert.previewsLimit ?? 3})`}
+            </strong>
+            {' · '}
+            {proGuardAlert.titles.length > 0
+              ? `Detected ${proGuardAlert.titles.join(', ')}`
+              : `${proGuardAlert.count} data-integrity ${proGuardAlert.count === 1 ? 'trap' : 'traps'} detected`}
+            {proGuardAlert.locked
+              ? ' — unlock exact diagnostics & SQL fixes ($49 once).'
+              : ' — Pro unlocks unlimited deep checks & live warehouses ($49 once).'}
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+            <button
+              type="button"
+              className="tp-mcp-truncation-cta"
+              onClick={handleOpenUpgrade}
+            >
+              Get Pro ($49 once) →
+            </button>
+            <button
+              type="button"
+              className="tp-mcp-btn"
+              aria-label="Dismiss Pro Guard notice"
+              onClick={() => setProGuardDismissed(true)}
+            >
+              ×
+            </button>
+          </div>
+        </div>
       )}
 
       {truncatedForFreeTier && sourceTotalRows > totalRows && (

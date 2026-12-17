@@ -229,7 +229,7 @@ const { copiedKey, copy } = useCopy()
           </ul>
           <p class="docs-text">
             <router-link to="/pricing" class="btn btn-solid">
-              See Pro pricing · from $149/yr
+              See Pro pricing · $49 once
             </router-link>
           </p>
         </section>

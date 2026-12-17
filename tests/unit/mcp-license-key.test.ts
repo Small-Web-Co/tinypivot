@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { plans } from '../../demo/site/pricing'
+import { computeMcpSeatPricing, plans } from '../../demo/site/pricing'
 import { isLicenseExpired, parseLicenseKey } from '../../packages/core/src/license'
 import { resolveLicenseKey } from '../../packages/mcp/src/server'
 
@@ -45,8 +45,12 @@ describe('license key parsing, expiry & MCP pricing invariants', () => {
     expect(isLicenseExpired('20270101', new Date('2026-01-01T00:00:00Z'))).toBe(false)
   })
 
-  it('offers Yearly and Lifetime MCP plans only (no monthly plans)', () => {
+  it('offers one-time per-machine MCP Pro pricing with 10% off each additional seat (no subscription)', () => {
     const optionIds = plans.mcp.flatMap(p => p.options.map(o => o.id))
-    expect(optionIds).toEqual(['free', 'mcp_pro_yearly', 'mcp_pro_lifetime', 'mcp_team_yearly'])
+    expect(optionIds).toEqual(['free', 'mcp_pro'])
+    expect(computeMcpSeatPricing(1)).toEqual({ seats: 1, total: 49, savings: 0, perSeatAvg: 49 })
+    expect(computeMcpSeatPricing(2)).toEqual({ seats: 2, total: 93, savings: 5, perSeatAvg: 46.5 })
+    expect(computeMcpSeatPricing(5)).toEqual({ seats: 5, total: 225, savings: 20, perSeatAvg: 45 })
+    expect(computeMcpSeatPricing(10)).toEqual({ seats: 10, total: 445, savings: 45, perSeatAvg: 44.5 })
   })
 })

@@ -8,6 +8,7 @@ import readline from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { CHART_THEME_IDS } from '@smallwebco/tinypivot-core'
 import { EXTENSION_HEADER } from './agent-bridge.js'
+import { ensureMachineActivated } from './license-refresh.js'
 import { inspectMcpLicenseKey } from './license.js'
 import { buildOpenCodePluginSource } from './opencode-plugin.js'
 import { buildPiExtensionSource, PI_ENTRY_EXTRAS } from './pi-extension.js'
@@ -56,6 +57,7 @@ export interface InitDeps {
   promptLine?: (question: string) => Promise<string | null>
   subscribe?: (email: string, tier: 'free' | 'pro') => Promise<{ ok: boolean, alreadySubscribed?: boolean }>
   platform?: NodeJS.Platform
+  fetchImpl?: typeof fetch
 }
 
 export interface TargetResult {
@@ -960,8 +962,41 @@ export async function runInitCommand(args: string[], deps: InitDeps = {}): Promi
   const mode = opts.local ? 'local' as const : 'npx' as const
   const spec = opts.local ? cliPath : MCP_NPX_SPEC
 
+  let activationSummary: { seats?: number, activeSeats?: number, cached?: boolean } | undefined
+  if (opts.licenseKey && !opts.dryRun) {
+    const activation = await ensureMachineActivated(opts.licenseKey, { fetchFn: deps.fetchImpl })
+    if (!activation.ok && activation.blocked) {
+      const msg = activation.message || 'Machine seat limit reached for this license.'
+      const summary: InitSummary = {
+        ok: false,
+        exitCode: 1,
+        dryRun: false,
+        mode,
+        spec,
+        configuredCount: 0,
+        errorCount: 1,
+        results: [],
+        error: msg,
+        hint: 'Run "npx @smallwebco/tinypivot-mcp@latest deactivate" on an old machine to free a slot, or add seats at https://tiny-pivot.com/pricing.',
+      }
+      if (opts.json)
+        console.log(JSON.stringify(summary, null, 2))
+      else
+        console.error(msg)
+      return summary
+    }
+    if (activation.seats)
+      activationSummary = { seats: activation.seats, activeSeats: activation.activeSeats, cached: activation.cached }
+  }
+
   if (!opts.json) {
     console.log(`\nTinyPivot MCP Installer (${opts.local ? `local: ${cliPath}` : `npx ${MCP_NPX_SPEC}`})${opts.dryRun ? ' [DRY RUN]' : ''}\n`)
+    if (activationSummary?.seats) {
+      const seatLabel = activationSummary.activeSeats
+        ? `seat ${activationSummary.activeSeats} of ${activationSummary.seats}`
+        : `${activationSummary.seats} ${activationSummary.seats === 1 ? 'machine' : 'machines'}`
+      console.log(`  ✓ Machine activated (${seatLabel})\n`)
+    }
   }
 
   const platform = deps.platform ?? process.platform
@@ -1136,8 +1171,8 @@ export async function runInitCommand(args: string[], deps: InitDeps = {}): Promi
     console.log('\nNext steps:')
     console.log('  1. Preview Studio right now (no files needed): npx @smallwebco/tinypivot-mcp@latest demo')
     console.log('  2. Restart your AI client(s), then ask: "Open TinyPivot and chart sample SaaS revenue by region" (or run /tinypivot in pi).')
-    console.log('  3. Free tier includes unlimited local rows, direct warehouse queries, charts, SQL, smart .xlsx, Studio + lineage, and basic stats.')
-    console.log('     Upgrade to Pro for deep SQL trap guards (join fan-out, partial periods, NULL drops, outliers), 1-call deep warehouse profiling, full Data Science shelf, Recursive Data Memory, white-label HTML/.xlsx, and all 13 themes: https://tiny-pivot.com/pricing')
+    console.log('  3. Free tier includes unlimited local files (CSV, Excel, Parquet, JSON), charts, SQL, Studio + lineage, basic stats, and 3 free deep-audit previews.')
+    console.log('     Upgrade to Pro ($49 once, no subscription) for direct warehouses (BigQuery, Snowflake, Databricks, ClickHouse, Postgres, MySQL), unlimited deep SQL trap guards, full Data Science shelf, Recursive Data Memory, white-label HTML/.xlsx, and all 13 themes: https://tiny-pivot.com/pricing')
   }
 
   if (!updatesResult) {

@@ -99,7 +99,7 @@ describe('warehouse BM25 catalog search', () => {
     expect(out).toContain('Matched 1 of 500 **BigQuery** tables for "ad spend clicks impressions"')
     expect(out).toContain('`marketing.ad_spend_daily`')
 
-    // End-to-end MCP tool call on Free tier (no license key)
+    // End-to-end MCP tool call: Free gates direct warehouse profiling behind Pro
     const { server } = createTinyPivotMcpServer({ warehouses: [connector] })
     const [ct, st] = InMemoryTransport.createLinkedPair()
     await server.connect(st)
@@ -110,9 +110,9 @@ describe('warehouse BM25 catalog search', () => {
       name: 'profile',
       arguments: { warehouse: 'bigquery', query: 'subscription mrr churn' },
     })
-    expect(res.isError).toBeFalsy()
+    expect(res.isError).toBe(true)
     const txt = (res.content as Array<{ text?: string }>).map(c => c.text ?? '').join('\n')
-    expect(txt).toContain('`billing.subscription_mrr_daily`')
+    expect(txt).toContain('requires a TinyPivot Pro license')
     await client.close()
   })
 })

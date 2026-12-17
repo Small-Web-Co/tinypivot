@@ -435,7 +435,7 @@ const takeaways = [
             </p>
           </article>
           <article class="wp-product wp-product-tested">
-            <span class="proc-badge mono">TINYPIVOT PRO · FROM $149/YR</span>
+            <span class="proc-badge mono">TINYPIVOT PRO · $49 ONCE</span>
             <p>
               Everything in Free, plus the deep checks (double-counting joins, half-finished periods, dropped missing values, outliers),
               the full statistics shelf, cross-file join discovery, memory between sessions, answer verification, 13 themes,
