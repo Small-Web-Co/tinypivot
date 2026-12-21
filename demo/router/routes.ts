@@ -77,6 +77,11 @@ export const marketingGuides = [
     description: 'Add a data grid and pivot table to a Next.js app with TinyPivot React. Free tier includes sorting, filtering, CSV export, and Sum aggregation — no subscription.',
   },
   {
+    slug: 'nuxt-datagrid-pivot-table',
+    title: 'Nuxt 3 Data Grid and Pivot Table Component | TinyPivot',
+    description: 'Add a data grid and pivot table to Nuxt 3 with TinyPivot Vue. Use ClientOnly, useFetch data, CSV export, and Sum pivots free; upgrade once for Pro.',
+  },
+  {
     slug: 'nuxt-3-data-grid-pivot-table',
     title: 'Nuxt 3 Data Grid with Pivot Table | TinyPivot',
     description: 'Add an interactive Vue 3 data grid and pivot table to a Nuxt 3 app with TinyPivot. SSR-safe ClientOnly setup, sorting, filtering, CSV export, and Sum pivot tables free.',
