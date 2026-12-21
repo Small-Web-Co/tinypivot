@@ -465,6 +465,53 @@ const guides: Record<string, Guide> = {
       },
     ],
   },
+  'nuxt-datagrid-pivot-table': {
+    title: 'Nuxt 3 Data Grid and Pivot Table Component',
+    eyebrow: 'Nuxt 3 Feature Guide',
+    description: 'Add a data grid and pivot table to Nuxt 3 with TinyPivot Vue. Use ClientOnly, useFetch data, CSV export, and Sum pivots free; upgrade once for Pro.',
+    intro: 'Nuxt 3 is built on Vue 3, so @smallwebco/tinypivot-vue can be used in a Nuxt page like any other Vue component. This guide covers how to fetch data, keep the grid out of server rendering, and decide what the free tier covers before you consider Pro.',
+    sections: [
+      {
+        title: 'Install and render the grid in a Nuxt page',
+        paragraphs: [
+          'Install @smallwebco/tinypivot-vue, then import DataGrid and the package stylesheet in a page or component. Pass an array of flat objects to the data prop; columns are derived from the object keys, so no column schema is needed to get started.',
+          'The Vue package is roughly 50 KB gzipped, and the grid works on the client from the data you hand it.',
+        ],
+        bullets: [
+          'Import DataGrid from @smallwebco/tinypivot-vue',
+          'Import the package stylesheet once, in the page or in your app entry',
+          'Pass plain records to the data prop',
+        ],
+      },
+      {
+        title: 'Keep the grid client-side with ClientOnly',
+        paragraphs: [
+          'TinyPivot is an interactive, browser-driven component, so wrap <DataGrid> in Nuxt’s built-in <ClientOnly> component. This avoids hydration mismatches from the server-rendered HTML and lets the grid mount only where a browser is available.',
+          'A common pattern is to fetch records on the server with useFetch() or useAsyncData(), then pass the resolved array into the grid inside <ClientOnly>. Your data loading still benefits from Nuxt’s server-side fetching, while the grid itself renders in the browser.',
+        ],
+      },
+      {
+        title: 'What the free tier gives a Nuxt app',
+        paragraphs: [
+          'The free tier includes the data grid with sorting, filtering, search, pagination, and column resize, plus a pivot table with Sum aggregation, CSV export, calculated fields, and 22 themes. A small watermark is shown in the free tier.',
+          'That is enough for many internal tools and admin dashboards: users can slice a dataset, pivot it by dimension, and download the result as CSV without any account or API key.',
+        ],
+        bullets: [
+          'Sort, filter, search, and paginate records',
+          'Drag-and-drop pivot with Sum aggregation',
+          'CSV export and calculated fields',
+          '22 built-in themes',
+        ],
+      },
+      {
+        title: 'When to upgrade to Pro',
+        paragraphs: [
+          'TinyPivot Pro adds all aggregations, a chart builder, pivot drill-through, styled XLSX export, session persistence, watermark removal, and an optional AI Data Analyst where you bring your own OpenAI, Anthropic, or OpenRouter key.',
+          'Pro is a one-time perpetual purchase: Single ($49), Unlimited ($149), or Team ($399). One license covers both @smallwebco/tinypivot-vue and @smallwebco/tinypivot-react, so there is no recurring subscription to manage.',
+        ],
+      },
+    ],
+  },
   'react-datagrid-csv-export': {
     title: 'React Data Grid with CSV Export',
     eyebrow: 'React Feature Guide',
