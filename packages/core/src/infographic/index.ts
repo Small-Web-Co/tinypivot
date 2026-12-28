@@ -22,6 +22,13 @@ import { drawDots, drawLeak, drawSwarm, drawWhy } from './visuals.js'
 const CHART_HEIGHT = 300
 /** The page is set like an article: no wider than this, however wide the pane. */
 const PAGE_MAX_WIDTH = 880
+/** In a pane this wide, a page too tall for the view is set as a spread: words left, pictures right. */
+const SPREAD_MIN_WIDTH = 860
+const SPREAD_MAX_WIDTH = 1240
+/** A spread holds this many pictures side by side; a page with more reads better as an article. */
+const SPREAD_MAX_VISUALS = 2
+const SPREAD_PADDING = 18
+const SPREAD_FOOTER = 42
 
 // No ">" selectors: exports carry this sheet through XML, where the sign would be escaped.
 const PAGE_CSS = `
@@ -58,6 +65,21 @@ const PAGE_CSS = `
 .vpg-ig-narrow .vpg-ig-value { font-size: 28px; }
 .vpg-ig-narrow .vpg-ig-stats { gap: 16px; }
 .vpg-ig-narrow .vpg-ig-stat { flex-basis: 88px; }
+.vpg-ig-spread .vpg-ig-page { display: grid; grid-template-columns: minmax(0, 34fr) minmax(0, 66fr); gap: 0 32px; align-items: center; max-width: ${SPREAD_MAX_WIDTH}px; padding: ${SPREAD_PADDING}px 24px; }
+.vpg-ig-spread .vpg-ig-headline { font-size: 26px; }
+.vpg-ig-spread .vpg-ig-kicker { margin-bottom: 6px; }
+.vpg-ig-spread .vpg-ig-dek { margin-top: 8px; font-size: 14px; }
+.vpg-ig-spread .vpg-ig-blocks .vpg-ig-block { flex: 0 0 100%; }
+.vpg-ig-spread .vpg-ig-blocks[data-visuals="2"] .vpg-ig-block { flex-basis: calc(50% - 14px); }
+.vpg-ig-spread .vpg-ig-side .vpg-ig-block { margin-top: 14px; }
+.vpg-ig-spread .vpg-ig-text { font-size: 15px; line-height: 1.45; }
+.vpg-ig-spread .vpg-ig-stats { gap: 12px 18px; }
+.vpg-ig-spread .vpg-ig-stat { flex-basis: 80px; }
+.vpg-ig-spread .vpg-ig-value { font-size: 26px; }
+.vpg-ig-spread .vpg-ig-label { font-size: 13px; }
+.vpg-ig-spread .vpg-ig-blocks { flex-wrap: nowrap; align-items: center; margin-top: 0; }
+.vpg-ig-spread .vpg-ig-footer { grid-column: 1 / -1; margin-top: 12px; padding-top: 8px; }
+.vpg-ig-spread .vpg-ig-footer p { display: inline; margin-right: 12px; }
 .vpg-ig-page .vpg-ig-error { font-size: 14px; line-height: 1.5; }
 `
 
@@ -72,6 +94,20 @@ function el(tag: string, className: string, text?: string): HTMLElement {
   if (text !== undefined)
     node.textContent = text
   return node
+}
+
+/** What a reader sees at once: the first scrolling box around the page, or none when the window itself scrolls. */
+function findView(root: HTMLElement): HTMLElement | null {
+  for (let node: HTMLElement | null = root; node && node !== document.body; node = node.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(node).overflowY))
+      return node
+  }
+  return null
+}
+
+function isVisual(block: InfographicBlock): boolean {
+  const kind = blockKind(block)
+  return kind !== null && kind !== 'text' && kind !== 'stats'
 }
 
 /** Text with `**bold**`; a bold name that is highlighted on the page takes the accent, like its mark. */
@@ -142,6 +178,7 @@ export function mountInfographic(container: HTMLElement, initial: D3ChartSpec, o
   const tooltip = createTooltip(container)
   let spec = initial
   let width = 0
+  let viewHeight = 0
   let generation = 0
   let charts: D3ChartHandle[] = []
   let sandboxes: Array<{ host: HTMLElement, handle: SandboxHandle }> = []
@@ -154,10 +191,10 @@ export function mountInfographic(container: HTMLElement, initial: D3ChartSpec, o
     tooltip.hide()
   }
 
-  function mountChart(host: HTMLElement, block: InfographicBlock): void {
+  function mountChart(host: HTMLElement, block: InfographicBlock, height: number): void {
     const current = generation
     const config = chartBlockConfig(block.chart!, spec.data)
-    host.style.height = `${block.h ?? CHART_HEIGHT}px`
+    host.style.height = `${height}px`
     const theme = pageTheme(spec.theme)
     // One highlighted series wears the page's accent, whatever its place in the palette.
     const chartTheme = block.chart!.highlight?.length === 1 ? { ...theme, palette: theme.palette.map(() => theme.accent) } : theme
@@ -173,7 +210,32 @@ export function mountInfographic(container: HTMLElement, initial: D3ChartSpec, o
     })
   }
 
+  /** Whether the page could be set as a spread at all; a freeform visual only knows its height later. */
+  function canSpread(): boolean {
+    if (width < SPREAD_MIN_WIDTH)
+      return false
+    try {
+      const { blocks } = expandInfographic(spec.config, spec.data)
+      const visuals = blocks.filter(isVisual)
+      return visuals.length > 0 && visuals.length <= SPREAD_MAX_VISUALS && !blocks.some(block => block.html || block.code)
+    }
+    catch {
+      return false
+    }
+  }
+
+  /** The page fits one view where it can: as an article, else as a spread, else as an article that scrolls. */
   function render(): void {
+    build(false)
+    viewHeight = findView(root)?.clientHeight ?? 0
+    if (viewHeight === 0 || page.offsetHeight <= viewHeight || !canSpread())
+      return
+    build(true)
+    if (page.offsetHeight > viewHeight)
+      build(false)
+  }
+
+  function build(spread: boolean): void {
     const next = Math.floor(root.clientWidth || container.clientWidth)
     if (next <= 0)
       return
@@ -181,6 +243,7 @@ export function mountInfographic(container: HTMLElement, initial: D3ChartSpec, o
     generation++
     clear()
     root.classList.toggle('vpg-ig-narrow', width < NARROW)
+    root.classList.toggle('vpg-ig-spread', spread)
     const { config, data } = spec
     const theme = pageTheme(spec.theme)
     applyTheme(root, theme)
@@ -198,14 +261,20 @@ export function mountInfographic(container: HTMLElement, initial: D3ChartSpec, o
       return
     }
 
+    // A spread keeps the words together in their own column; an article runs straight down the page.
+    const side = spread ? el('div', 'vpg-ig-side') : page
+    if (spread)
+      page.append(side)
     if (content.kicker)
-      page.append(el('p', 'vpg-ig-kicker', text(content.kicker)))
+      side.append(el('p', 'vpg-ig-kicker', text(content.kicker)))
     if (content.headline)
-      page.append(el('h2', 'vpg-ig-headline', text(content.headline)))
+      side.append(el('h2', 'vpg-ig-headline', text(content.headline)))
     if (content.dek)
-      page.append(el('p', 'vpg-ig-dek', text(content.dek)))
+      side.append(el('p', 'vpg-ig-dek', text(content.dek)))
     const lit = new Set(content.blocks.flatMap(block => [...(block.chart?.highlight ?? []), ...(block.dots?.highlight ?? []), ...(block.swarm?.highlight ?? [])]).map(name => name.toLowerCase()))
     const list = el('div', 'vpg-ig-blocks')
+    // Set before drawing, because each visual measures the space it is given.
+    list.dataset.visuals = String(content.blocks.filter(isVisual).length)
     page.append(list)
 
     for (const block of content.blocks) {
@@ -217,8 +286,11 @@ export function mountInfographic(container: HTMLElement, initial: D3ChartSpec, o
         item.dataset.w = block.w
       if (block.title)
         item.append(el('h3', 'vpg-ig-title', text(block.title)))
-      list.append(item)
+      const parent = spread && !isVisual(block) ? side : list
+      parent.append(item)
       const host = el('div', kind === 'chart' ? 'vpg-ig-plot' : 'vpg-ig-visual')
+      // In a spread a visual may give up some height, so that the page fits the view.
+      const room = spread ? viewHeight - 2 * SPREAD_PADDING - SPREAD_FOOTER - (block.title ? 32 : 0) - (block.note ? 28 : 0) : undefined
       try {
         if (kind === 'text') {
           item.append(richText(text(block.text!), lit))
@@ -229,7 +301,8 @@ export function mountInfographic(container: HTMLElement, initial: D3ChartSpec, o
         else {
           item.append(host)
           if (kind === 'chart') {
-            mountChart(host, block)
+            const height = block.h ?? CHART_HEIGHT
+            mountChart(host, block, room ? Math.min(height, Math.max(200, room)) : height)
           }
           else if (kind === 'html' || kind === 'code') {
             const only = content.blocks.length === 1
@@ -253,7 +326,7 @@ export function mountInfographic(container: HTMLElement, initial: D3ChartSpec, o
             sandboxes.push({ host, handle })
           }
           else {
-            const ctx: VisualContext = { theme, rows: data, width: Math.max(240, host.clientWidth || width), tooltip, notes }
+            const ctx: VisualContext = { theme, rows: data, width: Math.max(240, host.clientWidth || width), tooltip, notes, room }
             const named = Object.fromEntries(Object.entries(block[kind]!).map(([role, name]) =>
               [role, typeof name === 'string' && role !== 'from' && role !== 'to' ? findColumn(data, name) ?? name : name]))
             const draw = { why: drawWhy, leak: drawLeak, dots: drawDots, swarm: drawSwarm }[kind] as (host: HTMLElement, ctx: VisualContext, spec: unknown) => void
@@ -278,16 +351,21 @@ export function mountInfographic(container: HTMLElement, initial: D3ChartSpec, o
   }
 
   let frame = 0
-  // Height follows the content, so only a new width calls for a redraw.
+  const view = findView(root)
+  // Height follows the content, so only a new width calls for a redraw, or a new view height when the layout depends on it.
   const observer = typeof ResizeObserver === 'undefined'
     ? null
     : new ResizeObserver(() => {
-        if (Math.abs(Math.floor(root.clientWidth) - width) < 2)
+        const sameWidth = Math.abs(Math.floor(root.clientWidth) - width) < 2
+        const sameView = Math.abs((view?.clientHeight ?? 0) - viewHeight) < 2
+        if (sameWidth && (sameView || !canSpread()))
           return
         cancelAnimationFrame(frame)
         frame = requestAnimationFrame(render)
       })
   observer?.observe(root)
+  if (view && view !== root)
+    observer?.observe(view)
   const settle = (): void => {
     tooltip.hide()
     page.querySelectorAll('.vpg-ig-plot').forEach(plot => plot.dispatchEvent(new Event(CHART_SETTLE_EVENT)))
@@ -351,7 +429,9 @@ export interface InfographicPicture {
 export async function pictureInfographic(root: HTMLElement, { frame = true }: { frame?: boolean } = {}): Promise<InfographicPicture> {
   const page = root.querySelector<HTMLElement>('.vpg-ig-page')!
   const width = Math.ceil(page.offsetWidth)
-  const height = frame ? Math.ceil(page.offsetHeight) : Math.ceil(page.querySelector<HTMLElement>('.vpg-ig-blocks')!.offsetHeight) + 32
+  // In a spread the words stand beside the pictures, so the taller of the two columns counts.
+  const words = Array.from(page.querySelectorAll<HTMLElement>('.vpg-ig-side .vpg-ig-block')).reduce((sum, block) => sum + block.offsetHeight + 14, 0)
+  const height = frame ? Math.ceil(page.offsetHeight) : Math.ceil(Math.max(words, page.querySelector<HTMLElement>('.vpg-ig-blocks')!.offsetHeight)) + 32
   const copy = root.cloneNode(true) as HTMLElement
   const fonts = getComputedStyle(root).fontFamily.replace(/"/g, '\'')
   const parsed = await Promise.all((pages.get(root)?.sandboxes ?? []).map(async ({ host, handle }) => {

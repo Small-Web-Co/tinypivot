@@ -524,10 +524,105 @@ body,
   width: 210px;
 }
 
-/* The pane clips what does not fit, so a chart shrinks to it instead of losing its axis and footnote. */
-.tp-ws-pane-visual .vpg-chart-container,
-.tp-ws-pane-visual .vpg-d3-host {
+/*
+ * A chart fills its pane, so the whole visual is in view. In a short pane its heading
+ * closes up first; below a readable height it stops shrinking and the preview scrolls.
+ * The basis is fixed, not taken from the content, because the chart measures the host
+ * to size itself.
+ */
+.tp-ws-pane-visual .vpg-chart-preview-panel {
+  container: tp-chart / size;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.tp-ws-pane-visual .vpg-chart-preview-panel > .vpg-chart-container {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto !important;
+  height: auto !important;
   min-height: 0;
+  padding: var(--tp-chart-pad, 18px 22px 14px) !important;
+}
+
+.tp-ws-pane-visual .vpg-d3-host {
+  flex: 1 0 var(--tp-chart-min, 272px);
+  height: auto;
+  min-height: 0;
+}
+
+@container tp-chart (max-height: 370px) {
+  .tp-ws-pane-visual .vpg-chart-preview-panel > .vpg-chart-container:not(:has(.vpg-ig)) {
+    padding: 10px 18px 8px !important;
+  }
+
+  .tp-ws-pane-visual .vpg-d3-kicker {
+    display: none;
+  }
+
+  .tp-ws-pane-visual .vpg-d3-header {
+    max-width: none;
+    padding-bottom: 4px;
+  }
+
+  .tp-ws-pane-visual .vpg-d3-dek {
+    margin-top: 2px;
+  }
+
+  .tp-ws-pane-visual .vpg-d3-key {
+    margin-top: 0;
+  }
+
+  .tp-ws-pane-visual .vpg-d3-footer {
+    margin-top: 2px;
+    padding-top: 5px;
+  }
+}
+
+/* Customize: the row of chart options scrolls sideways instead of running past the pane. */
+.tp-ws-pane-visual .vpg-chart-theme-strip {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+/* An infographic is as tall as its story, has its own margins, and scrolls with the preview. */
+.tp-ws-pane-visual .vpg-chart-preview-panel > .vpg-chart-container:has(.vpg-ig) {
+  padding: 0 !important;
+}
+
+.tp-ws-pane-visual .vpg-d3-host:has(.vpg-ig) {
+  flex-basis: auto;
+}
+
+.tp-ws-pane-visual .vpg-ig {
+  flex: 1 0 auto;
+  height: auto;
+  overflow: visible;
+}
+
+/* Room between the headline, the key, the plot and the source line. */
+.tp-ws-pane-visual .vpg-d3-header {
+  padding-bottom: 8px;
+}
+
+.tp-ws-pane-visual .vpg-d3-kicker {
+  margin-bottom: 8px;
+}
+
+.tp-ws-pane-visual .vpg-d3-dek {
+  margin-top: 6px;
+}
+
+.tp-ws-pane-visual .vpg-d3-key {
+  margin-top: 4px;
+}
+
+.tp-ws-pane-visual .vpg-d3-footer {
+  margin-top: 8px;
+  padding-top: 10px;
 }
 
 /* The Studio has its own Export menu */
@@ -2381,6 +2476,8 @@ body.tp-resizing-row {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .tp-ws-row {
@@ -2392,6 +2489,15 @@ body.tp-resizing-row {
 
 .tp-ws-row.is-open {
   min-height: 110px;
+}
+
+.tp-ws-row.is-open:has(> .is-open > .tp-ws-pane-data) {
+  min-height: 180px;
+}
+
+/* The chart keeps a usable pane; a window too short for every open pane scrolls the stack. */
+.tp-ws-row.is-open:has(> .is-open > .tp-ws-pane-visual) {
+  min-height: 390px;
 }
 
 .tp-ws-row.is-collapsed {
@@ -5995,4 +6101,117 @@ body.tp-resizing-row {
   color: var(--color-text-primary, #e2e8f0);
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+/* ==========================================================================
+   Studio on a phone: one page that scrolls, with every pane at a usable height
+   ========================================================================== */
+@media (max-width: 760px) {
+  .tp-mcp-studio-mode > .tp-mcp-bar {
+    position: relative;
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: flex-start;
+    height: auto;
+    padding: 6px 10px;
+  }
+
+  .tp-mcp-studio-mode > .tp-mcp-bar :is(.tp-mcp-bar-left, .tp-mcp-bar-right) {
+    display: contents;
+  }
+
+  .tp-mcp-studio-mode:has(> .tp-studio-layout) {
+    height: auto !important;
+    min-height: 100vh;
+  }
+
+  .tp-studio-layout,
+  .tp-studio-layout.is-agent-right,
+  .tp-studio-layout.is-agent-top,
+  .tp-studio-layout.is-agent-bottom {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .tp-studio-layout > .tp-studio {
+    flex: 0 0 auto;
+    max-height: 42vh;
+  }
+
+  .tp-studio-layout > .tp-mcp-grid-wrap,
+  .tp-studio-layout .tp-workspace,
+  .tp-studio-layout .tp-ws-stack {
+    flex: 0 0 auto;
+    height: auto;
+    overflow: visible;
+  }
+
+  .tp-ws-row.is-open {
+    flex: 0 0 auto !important;
+  }
+
+  .tp-ws-hresizer {
+    display: none;
+  }
+
+  .tp-ws-slot.is-open > .tp-ws-pane {
+    flex: 0 0 auto;
+    height: 420px;
+  }
+
+  /* The chart takes the height it needs, so the page scrolls and not a box inside it. */
+  .tp-ws-slot.is-open > .tp-ws-pane-visual {
+    --tp-chart-min: 460px;
+    --tp-chart-pad: 16px 14px 12px;
+    height: auto;
+  }
+
+  /* Customize: the field list, the drop zones and the chart one under the other. */
+  .tp-ws-pane-visual .tp-mcp-view-chart:not(.tp-mcp-focus) .vpg-chart-builder-content {
+    flex-direction: column;
+  }
+
+  .tp-ws-pane-visual :is(.vpg-chart-fields-panel, .vpg-chart-config-panel) {
+    box-sizing: border-box;
+    width: 100%;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border-primary, rgba(148, 163, 184, 0.2));
+  }
+
+  .tp-ws-pane-visual .tp-mcp-view-pivot {
+    height: 420px;
+    flex: 0 0 auto;
+  }
+
+  .tp-ws-pane-visual .tp-mcp-view-chart :is(.vpg-data-grid, .vpg-chart-view, .vpg-chart-builder, .vpg-chart-builder-content, .vpg-chart-preview-panel) {
+    flex: 0 0 auto !important;
+    height: auto !important;
+    overflow: visible;
+    container-type: normal;
+  }
+
+  /* Pane buttons wrap under the title instead of covering it; menus open from the pane's edge. */
+  .tp-ws-pane-head {
+    position: relative;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    height: auto;
+    min-height: 36px;
+    padding: 5px 10px;
+  }
+
+  .tp-ws-pane-head-right {
+    flex-wrap: wrap;
+  }
+
+  .tp-ws-pane-head .tp-mcp-theme-wrap,
+  .tp-mcp-studio-mode > .tp-mcp-bar :is(.tp-mcp-theme-wrap, .tp-mcp-savings-wrap) {
+    position: static;
+  }
+
+  .tp-ws-pane-head .tp-mcp-theme-popover,
+  .tp-mcp-studio-mode > .tp-mcp-bar :is(.tp-mcp-theme-popover, .tp-mcp-savings-popover) {
+    right: 10px;
+    max-width: calc(100vw - 20px);
+  }
 }
