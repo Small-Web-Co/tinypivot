@@ -24,6 +24,7 @@ import {
   saveWorkspaceLayout,
   setPaneOpen,
   stepPaneRow,
+  switchFullIde,
   togglePaneCollapsed,
   togglePaneSplit,
 } from '../../packages/mcp/app/workspaceLayout'
@@ -43,6 +44,36 @@ describe('resizing the Studio', () => {
     expect(clampStudioWidth(40, 1440)).toBe(MIN_STUDIO_WIDTH)
     // Dragged almost to the right edge, the grid keeps its minimum.
     expect(clampStudioWidth(1400, 1440)).toBe(1080)
+  })
+})
+
+describe('simple Studio and full IDE', () => {
+  it('opens a first-time Studio in the simple view, without calling the layout customized', () => {
+    const layout = loadWorkspaceLayout(memoryStorage())
+    expect(layout.fullIde).toBe(false)
+    expect(isDefaultWorkspaceLayout({ ...layout, fullIde: true })).toBe(true)
+  })
+
+  it('keeps the full IDE for someone whose layout was saved before the simple view existed', () => {
+    const { fullIde: _, ...saved } = cloneDefaultLayout()
+    expect(sanitizeWorkspaceLayout(saved).fullIde).toBe(true)
+    expect(sanitizeWorkspaceLayout({ ...saved, fullIde: false }).fullIde).toBe(false)
+  })
+
+  it('goes back to the answer, chart and table from wherever the full IDE was left', () => {
+    const left = {
+      ...cloneDefaultLayout(),
+      fullIde: true,
+      studioView: 'notebook' as const,
+      agentOpen: false,
+      customizeOpen: true,
+      agentWidth: 420,
+      collapsed: { sql: false, visual: true, data: true, agent: true },
+    }
+    const simple = switchFullIde(left, false)
+    expect(simple).toMatchObject({ fullIde: false, studioView: 'ide', agentOpen: true, customizeOpen: false, agentWidth: 420 })
+    expect(simple.collapsed).toEqual({ sql: true, visual: false, data: false, agent: false })
+    expect(switchFullIde(simple, true)).toEqual({ ...simple, fullIde: true })
   })
 })
 
@@ -178,6 +209,7 @@ describe('flexible 2D workspace layout (height & width persistence)', () => {
       ...DEFAULT_WORKSPACE_LAYOUT,
       collapsed: { sql: true, visual: false, data: true, agent: false },
       tablesWidth: MAX_TABLES_WIDTH_PX,
+      fullIde: true,
     })
   })
 

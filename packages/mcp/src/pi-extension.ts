@@ -668,7 +668,7 @@ export default function (pi: any) {${packaged ? packagedPreamble() : ''}
     });
 
     pi.registerCommand("tinypivot-theme", {
-      description: "Switch TinyPivot visual theme (all 13 palettes, synced with Studio)",
+      description: "Switch TinyPivot visual theme (all 62 palettes, synced with Studio)",
       handler: async (args: string, ctx: { ui?: { select?: (t: string, o: string[]) => Promise<string | undefined>; notify?: (m: string, t?: string) => void } }) => {
         const active = readActiveThemeId();
         let chosen = args?.trim().toLowerCase();

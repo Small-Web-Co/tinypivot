@@ -29,6 +29,7 @@ export const PLUGIN_FILES = [
   'plugin.json',
   'mcp_config.json',
   'skills/tinypivot/SKILL.md',
+  'skills/tinypivot/references/charts.md',
   'hooks/hooks.json',
   'hooks/studio-answer.mjs',
   'assets/icon.png',

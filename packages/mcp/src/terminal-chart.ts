@@ -598,17 +598,14 @@ function chartCard(ctx: ChartContext): string {
   return multi ? stackedCard(ctx) : barCard(ctx)
 }
 
-/**
- * Render a screenshot-ready framed Unicode/Braille chart card directly in terminal output
- * so CLI harnesses (Claude Code, OpenCode, pi, Codex, Ghostty) get an immediate, shareable visual.
- */
-export function formatTerminalChart(
+/** Prepares a chart's data, frame text and colours; null when there is nothing to chart. */
+function chartContext(
   dataset: StoredDataset,
   chartConfig?: Partial<ChartConfig>,
   options: TerminalFormatOptions = {},
-): string {
+): ChartContext | null {
   if (!chartConfig?.xAxis || !chartConfig?.yAxis || dataset.rows.length === 0)
-    return ''
+    return null
   // Maps, bullets, radials and the like are drawn in TinyPivot; the card shows the nearest kind and says so.
   const requested = chartConfig.type ?? 'bar'
   const fallback = getChartTypeInfo(requested)?.terminalFallback
@@ -622,7 +619,7 @@ export function formatTerminalChart(
   }
   const processed = processChartData(dataset.rows, config)
   if (!processed.categories.length || !processed.series.length)
-    return ''
+    return null
 
   const totalsPerCat = processed.categories.map((_, idx) =>
     processed.series.reduce((sum, s) => sum + (Number(s.data[idx]) || 0), 0),
@@ -645,7 +642,7 @@ export function formatTerminalChart(
   const percentScale: 1 | 100 = valueFormat === 'percent'
     ? resolveChartPercentScale(dataset.rows, chartConfig.yAxis.field, plottedValues)
     : 1
-  const ctx: ChartContext = {
+  return {
     dataset,
     config,
     processed,
@@ -666,7 +663,86 @@ export function formatTerminalChart(
     raw: options.raw,
     framed,
   }
-  return chartCard(ctx)
+}
+
+/**
+ * Render a screenshot-ready framed Unicode/Braille chart card directly in terminal output
+ * so CLI harnesses (Claude Code, OpenCode, pi, Codex, Ghostty) get an immediate, shareable visual.
+ */
+export function formatTerminalChart(
+  dataset: StoredDataset,
+  chartConfig?: Partial<ChartConfig>,
+  options: TerminalFormatOptions = {},
+): string {
+  const ctx = chartContext(dataset, chartConfig, options)
+  return ctx ? chartCard(ctx) : ''
+}
+
+/** A chart with this many plotted values or fewer is given to the model value by value. */
+const MAX_FACT_CELLS = 60
+
+/** A plotted value in full, not the card's $1.2M: the model quotes these. */
+function factValue(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value))
+    return ''
+  return value.toLocaleString('en-US', Math.abs(value) < 1 ? { maximumSignificantDigits: 6 } : { maximumFractionDigits: 2 })
+}
+
+function factCell(text: string): string {
+  return text.replace(/\|/g, '\\|').replace(/\n/g, ' ')
+}
+
+/**
+ * What a chart shows, as numbers instead of a drawing: every plotted value when there are few, else
+ * each series' total, high and low, and a line saying the rest is in the Studio. The model needs the
+ * numbers to answer; a drawing costs several times as much and says less.
+ */
+export function formatChartFacts(dataset: StoredDataset, chartConfig?: Partial<ChartConfig>): string {
+  const ctx = chartContext(dataset, chartConfig)
+  if (!ctx)
+    return ''
+  const { config, processed, nonAdditive } = ctx
+  const xField = config.xAxis?.field ?? ''
+  const yField = config.yAxis?.field ?? ''
+
+  if (config.type === 'scatter' || config.type === 'bubble') {
+    const points = processChartDataForScatter(dataset.rows, config).series.flatMap(s => s.data)
+    if (points.length > 0) {
+      const range = (values: number[]) => values.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]).map(factValue).join(' to ')
+      return `${points.length.toLocaleString('en-US')} points: \`${xField}\` ${range(points.map(p => p.x))}, \`${yField}\` ${range(points.map(p => p.y))}.`
+    }
+  }
+
+  const { categories, series } = processed
+  const measure = `${config.yAxis?.aggregation ?? 'sum'}(${yField})`
+  const total = nonAdditive ? '' : `Total ${factValue(ctx.grandTotal)}.`
+  if (categories.length * series.length <= MAX_FACT_CELLS) {
+    const heads = series.length > 1 ? series.map(s => s.name) : [measure]
+    return [
+      ...(series.length > 1 || total ? [[series.length > 1 ? `Values are ${measure}.` : '', total].filter(Boolean).join(' '), ''] : []),
+      `| ${[xField, ...heads].map(factCell).join(' | ')} |`,
+      `|${[xField, ...heads].map(() => '---').join('|')}|`,
+      ...categories.map((cat, i) => `| ${[factCell(String(cat)), ...series.map(s => factValue(s.data[i]))].join(' | ')} |`),
+    ].join('\n')
+  }
+
+  const lines = series.slice(0, MAX_FACT_CELLS).map((s) => {
+    const points = s.data.flatMap((v, i) => (v !== null && Number.isFinite(v) ? [{ v, at: String(categories[i]) }] : []))
+    if (points.length === 0)
+      return `- ${s.name}: no values`
+    const high = points.reduce((best, p) => (p.v > best.v ? p : best))
+    const low = points.reduce((best, p) => (p.v < best.v ? p : best))
+    const sum = points.reduce((acc, p) => acc + p.v, 0)
+    const stat = nonAdditive ? `average ${factValue(sum / points.length)}` : `total ${factValue(sum)}`
+    return `- ${series.length > 1 ? s.name : measure}: ${stat}, high ${factValue(high.v)} (${high.at}), low ${factValue(low.v)} (${low.at})`
+  })
+  if (series.length > MAX_FACT_CELLS)
+    lines.push(`- ${series.length - MAX_FACT_CELLS} more series`)
+  return [
+    `${measure} by \`${xField}\`: ${categories.length.toLocaleString('en-US')} categories${series.length > 1 ? ` × ${series.length.toLocaleString('en-US')} series` : ''}. ${total}`.trim(),
+    ...lines,
+    '_Every value is in the Studio chart; use `query` to read specific ones._',
+  ].join('\n')
 }
 
 export function detectNonAdditiveSumWarning(

@@ -3,7 +3,7 @@ import type { Claim, NoteAttachment, StepCheck, StudioFile, StudioSnapshot } fro
 import type { StudioRun, StudioStep } from './runs'
 import type { AgentDock, OuterAgentDock } from './workspaceLayout'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { collectDataAndFilterTrace, composeFullWorkupSql, summarizeTraceOverview } from '../src/lineage'
+import { collectDataAndFilterTrace, composeFullWorkupSql } from '../src/lineage'
 import { groupRuns } from '../src/runs'
 import { postToStudio, uploadToStudio } from './companionApi'
 import { AnswerText, renderInline } from './markdown'
@@ -50,6 +50,8 @@ interface StudioPanelProps {
   onDockAgentOuter?: (side: OuterAgentDock) => void
   /** Drag props for grabbing the Agent Chat header and dropping it onto any pane edge. */
   draggableHeaderProps?: React.HTMLAttributes<HTMLElement>
+  /** Only the questions and answers: no sessions, pulls, docking or New SQL. */
+  simple?: boolean
   /** When docked inline inside the workspace grid, whether the Agent pane is collapsed. */
   collapsed?: boolean
   onToggleCollapse?: () => void
@@ -411,7 +413,6 @@ function VerificationModal({
 
 interface RunCardProps {
   run: StudioRun
-  allSteps: StudioStep[]
   open: boolean
   activeDatasetId: string
   activeStepId: string | null
@@ -470,7 +471,7 @@ export function CheckReport({ lines, at }: { lines: Array<{ ok: boolean, text: s
 }
 
 /** A clean Q&A card: question prompt, clickable output chips, verified answer, and confidence check trigger. */
-function RunCard({ run, allSteps, open, activeDatasetId, activeStepId, loaded, checks, checkTimes, checking, busy, onSelect, onOpenStep, onEditSql, onOpenVerify, onCopy }: RunCardProps) {
+function RunCard({ run, open, activeDatasetId, activeStepId, loaded, checks, checkTimes, checking, busy, onSelect, onOpenStep, onEditSql, onOpenVerify, onCopy }: RunCardProps) {
   const { answer, checked, allOk } = runBadges(run, checks)
   const claims = answer?.claims ?? []
   const confidence = assessRunConfidence(run, claims, checks)
@@ -481,13 +482,6 @@ function RunCard({ run, allSteps, open, activeDatasetId, activeStepId, loaded, c
     && Boolean(step.datasetId && (loaded.has(step.datasetId) || step.historyId)),
   )
   const sqlStep = lastStep(run, step => Boolean(step.editableSql || step.sql || step.file))
-  const traceTarget = outputSteps.at(-1) ?? sqlStep
-  const traceItems = useMemo(
-    () => (open ? collectDataAndFilterTrace(traceTarget, allSteps) : []),
-    [allSteps, open, traceTarget],
-  )
-  const traceOverview = useMemo(() => summarizeTraceOverview(traceItems), [traceItems])
-  const [traceStepsOpen, setTraceStepsOpen] = useState(true)
   const fallbackNote = !answer ? lastStep(run, step => step.tool !== 'note' && Boolean(step.why))?.why : undefined
   const hasInspectableCheck = Boolean(claims.length > 0 || run.steps.some(step => step.fingerprint || step.source || step.sql || step.editableSql))
   const checkedAt = checked ? checkTimes[run.id] : undefined
@@ -535,52 +529,6 @@ function RunCard({ run, allSteps, open, activeDatasetId, activeStepId, loaded, c
                   </button>
                 )
               })}
-            </div>
-          )}
-
-          {traceItems.length > 0 && (traceOverview.sources.length > 0 || traceOverview.filters.length > 0 || traceItems.length > 1) && (
-            <div className="tp-run-trace" aria-label="Sources and filtering trace">
-              <div className="tp-run-trace-head">
-                <span className="tp-run-trace-title">
-                  {`Sources & Filters · ${traceItems.length} step${traceItems.length === 1 ? '' : 's'}`}
-                </span>
-                <button
-                  type="button"
-                  className="tp-run-link"
-                  aria-expanded={traceStepsOpen}
-                  onClick={() => setTraceStepsOpen(prev => !prev)}
-                >
-                  {traceStepsOpen ? 'Hide steps ▴' : 'Steps ▾'}
-                </button>
-              </div>
-              {(traceOverview.sources.length > 0 || traceOverview.filters.length > 0) && (
-                <div className="tp-trace-pills">
-                  {traceOverview.sources.slice(0, 4).map(src => (
-                    <span key={src.full} className="tp-trace-source-pill" title={`Source: ${src.full}`}>
-                      <span className="tp-trace-pill-key">src</span>
-                      <code>{src.label}</code>
-                    </span>
-                  ))}
-                  {traceOverview.filters.slice(0, 5).map(flt => (
-                    <span key={flt} className="tp-trace-filter-pill" title={`Filter: ${flt}`}>
-                      <span className="tp-trace-pill-key">filter</span>
-                      <code>{flt}</code>
-                    </span>
-                  ))}
-                </div>
-              )}
-              {traceStepsOpen && (
-                <ol className="tp-run-trace-steps">
-                  {traceItems.map((item, idx) => (
-                    <li key={item.id} className="tp-run-trace-step">
-                      <span className="tp-trace-num">{`${idx + 1}.`}</span>
-                      <span className={`tp-trace-badge is-${item.category}`}>{item.badge}</span>
-                      <span className="tp-run-trace-step-text">{item.title}</span>
-                      {item.outcome && <span className="tp-trace-outcome">{item.outcome}</span>}
-                    </li>
-                  ))}
-                </ol>
-              )}
             </div>
           )}
 
@@ -934,10 +882,12 @@ export function StudioPanel({
   onToggleAgentSide,
   onDockAgentOuter,
   draggableHeaderProps,
+  simple = false,
   collapsed = false,
   onToggleCollapse,
 }: StudioPanelProps) {
-  const [tab, setTab] = useState<'questions' | 'sessions' | 'history'>('questions')
+  const [chosenTab, setTab] = useState<'questions' | 'sessions' | 'history'>('questions')
+  const tab = simple ? 'questions' : chosenTab
   const runs = useMemo(() => groupRuns(snapshot.steps), [snapshot.steps])
   const [openId, setOpenId] = useState<string | null>(null)
   const [aboutId, setAboutId] = useState<string | null>(null)
@@ -986,125 +936,127 @@ export function StudioPanel({
       className={`tp-studio ${effectiveDock === 'inline' ? 'is-inline' : ''} ${collapsed ? 'is-collapsed' : ''}`}
       aria-label="Agent history"
     >
-      <div className="tp-studio-head" {...draggableHeaderProps}>
-        <div className="tp-studio-head-left">
-          {draggableHeaderProps && (
-            <span
-              className="tp-ws-grip"
-              title="Drag onto any pane edge (top, bottom, left, right) or outer window rail to rearrange Agent Chat"
-              aria-hidden="true"
-            >
-              ⋮⋮
-            </span>
-          )}
-          {effectiveDock === 'inline' && onToggleCollapse && (
-            <button
-              type="button"
-              className="tp-ws-collapse-btn"
-              aria-expanded={!collapsed}
-              onClick={onToggleCollapse}
-              title={collapsed ? 'Expand Agent pane' : 'Collapse Agent pane'}
-            >
-              <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
-            </button>
-          )}
-          <div className="tp-studio-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'questions'}
-              className={tab === 'questions' ? 'active' : ''}
-              onClick={() => {
-                setTab('questions')
-                if (collapsed && onToggleCollapse)
-                  onToggleCollapse()
-              }}
-            >
-              Agent
-              <span className="tp-studio-count">{runs.length}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'sessions'}
-              className={tab === 'sessions' ? 'active' : ''}
-              onClick={() => {
-                setTab('sessions')
-                if (collapsed && onToggleCollapse)
-                  onToggleCollapse()
-              }}
-            >
-              Sessions
-              <span className="tp-studio-count">{snapshot.sessions.length}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'history'}
-              className={tab === 'history' ? 'active' : ''}
-              onClick={() => {
-                setTab('history')
-                if (collapsed && onToggleCollapse)
-                  onToggleCollapse()
-              }}
-            >
-              Pulls
-              <span className="tp-studio-count">{snapshot.history.length}</span>
-            </button>
+      {!simple && (
+        <div className="tp-studio-head" {...draggableHeaderProps}>
+          <div className="tp-studio-head-left">
+            {draggableHeaderProps && (
+              <span
+                className="tp-ws-grip"
+                title="Drag onto any pane edge (top, bottom, left, right) or outer window rail to rearrange Agent Chat"
+                aria-hidden="true"
+              >
+                ⋮⋮
+              </span>
+            )}
+            {effectiveDock === 'inline' && onToggleCollapse && (
+              <button
+                type="button"
+                className="tp-ws-collapse-btn"
+                aria-expanded={!collapsed}
+                onClick={onToggleCollapse}
+                title={collapsed ? 'Expand Agent pane' : 'Collapse Agent pane'}
+              >
+                <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+              </button>
+            )}
+            <div className="tp-studio-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'questions'}
+                className={tab === 'questions' ? 'active' : ''}
+                onClick={() => {
+                  setTab('questions')
+                  if (collapsed && onToggleCollapse)
+                    onToggleCollapse()
+                }}
+              >
+                Agent
+                <span className="tp-studio-count">{runs.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'sessions'}
+                className={tab === 'sessions' ? 'active' : ''}
+                onClick={() => {
+                  setTab('sessions')
+                  if (collapsed && onToggleCollapse)
+                    onToggleCollapse()
+                }}
+              >
+                Sessions
+                <span className="tp-studio-count">{snapshot.sessions.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'history'}
+                className={tab === 'history' ? 'active' : ''}
+                onClick={() => {
+                  setTab('history')
+                  if (collapsed && onToggleCollapse)
+                    onToggleCollapse()
+                }}
+              >
+                Pulls
+                <span className="tp-studio-count">{snapshot.history.length}</span>
+              </button>
+            </div>
           </div>
-        </div>
-        <div className="tp-studio-head-actions">
-          {onDockAgentOuter
-            ? (
-                <div className="tp-mcp-theme-wrap">
+          <div className="tp-studio-head-actions">
+            {onDockAgentOuter
+              ? (
+                  <div className="tp-mcp-theme-wrap">
+                    <button
+                      type="button"
+                      className={`tp-ws-move-btn ${dockMenuOpen ? 'active' : ''}`}
+                      aria-haspopup="menu"
+                      aria-expanded={dockMenuOpen}
+                      title="Arrange Agent Chat (Left, Right, Top, Bottom — or drag ⋮⋮ onto any pane)"
+                      aria-label="Arrange Agent Chat position"
+                      onClick={() => setDockMenuOpen(o => !o)}
+                    >
+                      {dockIcon}
+                    </button>
+                    {dockMenuOpen && (
+                      <div className="tp-mcp-theme-popover tp-agent-dock-popover" role="menu" aria-label="Agent Chat dock position">
+                        {DOCK_OPTIONS.map(opt => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={effectiveDock === opt.id}
+                            className={`tp-mcp-theme-option ${effectiveDock === opt.id ? 'active' : ''}`}
+                            onClick={() => {
+                              setDockMenuOpen(false)
+                              onDockAgentOuter(opt.id)
+                            }}
+                          >
+                            <span className="tp-agent-dock-opt-icon" aria-hidden="true">{opt.icon}</span>
+                            <span className="tp-mcp-theme-opt-label">{opt.label}</span>
+                          </button>
+                        ))}
+                        <div className="tp-agent-dock-tip">Drag ⋮⋮ onto SQL, Chart, or Data to dock inline</div>
+                      </div>
+                    )}
+                  </div>
+                )
+              : (
                   <button
                     type="button"
-                    className={`tp-ws-move-btn ${dockMenuOpen ? 'active' : ''}`}
-                    aria-haspopup="menu"
-                    aria-expanded={dockMenuOpen}
-                    title="Arrange Agent Chat (Left, Right, Top, Bottom — or drag ⋮⋮ onto any pane)"
-                    aria-label="Arrange Agent Chat position"
-                    onClick={() => setDockMenuOpen(o => !o)}
+                    className="tp-ws-move-btn"
+                    title={agentSide === 'left' ? 'Dock Agent pane on the right' : 'Dock Agent pane on the left'}
+                    aria-label={agentSide === 'left' ? 'Dock Agent pane on the right' : 'Dock Agent pane on the left'}
+                    onClick={onToggleAgentSide}
                   >
-                    {dockIcon}
+                    ⇄
                   </button>
-                  {dockMenuOpen && (
-                    <div className="tp-mcp-theme-popover tp-agent-dock-popover" role="menu" aria-label="Agent Chat dock position">
-                      {DOCK_OPTIONS.map(opt => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={effectiveDock === opt.id}
-                          className={`tp-mcp-theme-option ${effectiveDock === opt.id ? 'active' : ''}`}
-                          onClick={() => {
-                            setDockMenuOpen(false)
-                            onDockAgentOuter(opt.id)
-                          }}
-                        >
-                          <span className="tp-agent-dock-opt-icon" aria-hidden="true">{opt.icon}</span>
-                          <span className="tp-mcp-theme-opt-label">{opt.label}</span>
-                        </button>
-                      ))}
-                      <div className="tp-agent-dock-tip">Drag ⋮⋮ onto SQL, Chart, or Data to dock inline</div>
-                    </div>
-                  )}
-                </div>
-              )
-            : (
-                <button
-                  type="button"
-                  className="tp-ws-move-btn"
-                  title={agentSide === 'left' ? 'Dock Agent pane on the right' : 'Dock Agent pane on the left'}
-                  aria-label={agentSide === 'left' ? 'Dock Agent pane on the right' : 'Dock Agent pane on the left'}
-                  onClick={onToggleAgentSide}
-                >
-                  ⇄
-                </button>
-              )}
-          <button type="button" className="tp-studio-btn" onClick={onNewSql}>New SQL</button>
+                )}
+            <button type="button" className="tp-studio-btn" onClick={onNewSql}>New SQL</button>
+          </div>
         </div>
-      </div>
+      )}
 
       {!collapsed && (
         <>
@@ -1138,7 +1090,6 @@ export function StudioPanel({
                           <RunCard
                             key={run.id}
                             run={run}
-                            allSteps={snapshot.steps}
                             open={run.id === shownId}
                             activeDatasetId={activeDatasetId}
                             activeStepId={activeStepId}
@@ -1175,12 +1126,16 @@ export function StudioPanel({
           {!isLiveSession
             ? (
                 <div className="tp-studio-composer">
-                  <p className="tp-studio-offline">
-                    Viewing isolated saved session
-                    {' '}
-                    <code>{snapshot.sessionId}</code>
-                    . SQL edits stay inside this session and never bleed into other sessions.
-                  </p>
+                  {simple && !snapshot.liveSessionId
+                    ? <p className="tp-studio-offline">To slice this another way, ask your agent to chart it with TinyPivot.</p>
+                    : (
+                        <p className="tp-studio-offline">
+                          Viewing isolated saved session
+                          {' '}
+                          <code>{snapshot.sessionId}</code>
+                          . SQL edits stay inside this session and never bleed into other sessions.
+                        </p>
+                      )}
                   {snapshot.liveSessionId && (
                     <div className="tp-studio-actions">
                       <button type="button" className="tp-studio-btn tp-studio-btn-primary" onClick={() => onSelectSession(snapshot.liveSessionId!)}>

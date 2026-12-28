@@ -444,7 +444,11 @@ function dialectKeyFromLabel(label?: string): string | undefined {
   return 'duckdb'
 }
 
+/** Sources, and filters, named on the closed trace bar before it says how many more there are. */
+const PREVIEW_PILLS = 3
+
 interface DataFilterTracePanelProps {
+  title?: string
   items: AgentTraceItem[]
   defaultOpen?: boolean
   autoCollapseOnInspect?: boolean
@@ -545,6 +549,7 @@ function SpaciousStageCodeViewer({
 }
 
 export function DataFilterTracePanel({
+  title = 'Data Sources & Filtering Trace',
   items,
   defaultOpen = true,
   autoCollapseOnInspect = false,
@@ -559,6 +564,7 @@ export function DataFilterTracePanel({
   const [open, setOpen] = useState(defaultOpen)
   const [openCodeId, setOpenCodeId] = useState<string | null>(null)
   const overview = useMemo(() => summarizeTraceOverview(items), [items])
+  const hiddenPills = Math.max(0, overview.sources.length - PREVIEW_PILLS) + Math.max(0, overview.filters.length - PREVIEW_PILLS)
 
   useEffect(() => {
     setOpen(defaultOpen)
@@ -588,7 +594,7 @@ export function DataFilterTracePanel({
       >
         <span className="tp-trace-head-left">
           <span className="tp-trace-caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
-          <span className="tp-trace-title">Data Sources &amp; Filtering Trace</span>
+          <span className="tp-trace-title">{title}</span>
           <span className="tp-trace-counts">
             {`${items.length} step${items.length === 1 ? '' : 's'}`}
             {overview.sources.length > 0 && ` · ${overview.sources.length} source${overview.sources.length === 1 ? '' : 's'}`}
@@ -597,12 +603,13 @@ export function DataFilterTracePanel({
         </span>
         {!open && (overview.sources.length > 0 || overview.filters.length > 0) && (
           <span className="tp-trace-head-preview">
-            {overview.sources.slice(0, 2).map(src => (
+            {overview.sources.slice(0, PREVIEW_PILLS).map(src => (
               <span key={src.full} className="tp-trace-source-pill" title={src.full}>{src.label}</span>
             ))}
-            {overview.filters.slice(0, 2).map(flt => (
+            {overview.filters.slice(0, PREVIEW_PILLS).map(flt => (
               <span key={flt} className="tp-trace-filter-pill" title={flt}>{flt}</span>
             ))}
+            {hiddenPills > 0 && <span className="tp-trace-counts">{`+${hiddenPills} more`}</span>}
           </span>
         )}
       </button>
@@ -1204,6 +1211,9 @@ export function SqlPane({
   }, [applySqlToEditor, inspectedStage?.id, resetToFullWorkup])
 
   const inspectTraceItemSql = useCallback((stepSql: string, dialect?: string, item?: AgentTraceItem) => {
+    setCodeTab('sql')
+    if (collapsed)
+      onExpand()
     if (item && inspectedStage?.traceId === item.id && !inspectedStage.code) {
       resetToFullWorkup()
       return
@@ -1218,7 +1228,7 @@ export function SqlPane({
       })
     }
     applySqlToEditor(stepSql, dialect, true)
-  }, [applySqlToEditor, inspectedStage?.code, inspectedStage?.traceId, resetToFullWorkup])
+  }, [applySqlToEditor, collapsed, inspectedStage?.code, inspectedStage?.traceId, onExpand, resetToFullWorkup])
 
   const inspectTraceItemCode = useCallback((code: string, item: AgentTraceItem) => {
     setCodeTab('sql')
@@ -1771,6 +1781,23 @@ export function SqlPane({
         </div>
       </header>
 
+      {/* Where the numbers came from, in its own lane: the chat and the chart stay clean. Lineage shows its own copy. */}
+      {dataFilterTrace.length > 0 && (collapsed || codeTab === 'sql') && (
+        <DataFilterTracePanel
+          title="Sources & Filters"
+          items={dataFilterTrace}
+          defaultOpen={false}
+          autoCollapseOnInspect={true}
+          resetKey={`${activeStep?.id ?? syncKey}:${collapsed}`}
+          sqlFontSize={sqlFontSize}
+          activeTraceId={inspectedStage?.traceId ?? null}
+          activeCodeTraceId={inspectedStage?.code ? (inspectedStage.traceId ?? null) : null}
+          onInspectSql={inspectTraceItemSql}
+          onInspectCode={inspectTraceItemCode}
+          notify={notify}
+        />
+      )}
+
       {!collapsed && codeTab === 'sql' && (
         <div className="tp-ws-sql-body">
           {trailOpen && (
@@ -1897,20 +1924,6 @@ export function SqlPane({
                   notify={notify}
                 />
               </div>
-            )}
-            {dataFilterTrace.length > 0 && (
-              <DataFilterTracePanel
-                items={dataFilterTrace}
-                defaultOpen={false}
-                autoCollapseOnInspect={true}
-                resetKey={activeStep?.id ?? syncKey}
-                sqlFontSize={sqlFontSize}
-                activeTraceId={inspectedStage?.traceId ?? null}
-                activeCodeTraceId={inspectedStage?.code ? (inspectedStage.traceId ?? null) : null}
-                onInspectSql={inspectTraceItemSql}
-                onInspectCode={inspectTraceItemCode}
-                notify={notify}
-              />
             )}
             {inspectedStage?.code && (
               <SpaciousStageCodeViewer

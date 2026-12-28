@@ -79,7 +79,7 @@
     },
     {
       "name": "profile",
-      "description": "Profile a loaded dataset, scan a local folder (dirPath), or profile a connected warehouse (0-scan schemas + BM25 catalog search on Free; 1-pass deep trap probes on Pro)."
+      "description": "Profile a loaded dataset, scan a local folder (dirPath), or profile a connected warehouse (schemas, BM25 catalog search and 1-pass deep trap probes, on Pro)."
     },
     {
       "name": "analyze",
@@ -99,27 +99,27 @@
     },
     {
       "name": "query_bigquery",
-      "description": "(Included in Free) Run dry-run-checked, scan-capped read-only GoogleSQL in BigQuery."
+      "description": "(Pro) Run dry-run-checked, scan-capped read-only GoogleSQL in BigQuery."
     },
     {
       "name": "query_snowflake",
-      "description": "(Included in Free) Run EXPLAIN-validated, scan-capped read-only SQL in Snowflake."
+      "description": "(Pro) Run EXPLAIN-validated, scan-capped read-only SQL in Snowflake."
     },
     {
       "name": "query_databricks",
-      "description": "(Included in Free) Run EXPLAIN-validated read-only SQL in Databricks."
+      "description": "(Pro) Run EXPLAIN-validated read-only SQL in Databricks."
     },
     {
       "name": "query_clickhouse",
-      "description": "(Included in Free) Run server-enforced read-only SQL in ClickHouse."
+      "description": "(Pro) Run server-enforced read-only SQL in ClickHouse."
     },
     {
       "name": "query_mysql",
-      "description": "(Included in Free) Run read-only transaction-enforced SELECT queries in MySQL or MariaDB."
+      "description": "(Pro) Run read-only transaction-enforced SELECT queries in MySQL or MariaDB."
     },
     {
       "name": "query_postgres",
-      "description": "(Included in Free) Run AST-validated read-only SELECT queries against PostgreSQL (DATABASE_URL)."
+      "description": "(Pro) Run AST-validated read-only SELECT queries against PostgreSQL (DATABASE_URL)."
     },
     {
       "name": "history",
@@ -138,7 +138,6 @@
       "truncationPolicy": "Zero truncation on Free — every chart, pivot, and DuckDB query reflects 100% of local files.",
       "includes": [
         "Unlimited local rows across CSV, TSV, JSON, Parquet, and Excel (.xlsx)",
-        "Direct read-only connectors for BigQuery, Snowflake, Databricks, ClickHouse, MySQL, and Postgres with 0-scan schema search",
         "Charts, pivot tables, Data Grid, framed terminal cards, and live Ghostty TUI",
         "TinyPivot Studio IDE + Notebook + full SQL & filter lineage + offline HTML export",
         "Basic SQL guardrails, dialect repair hints, and analyze(explain_change, ab_test)",
@@ -146,10 +145,11 @@
       ]
     },
     "pro": {
-      "annual": 149,
-      "lifetime": 399,
+      "oneTime": 49,
+      "additionalMachine": 44,
       "keyPrefix": "TP-MCPP-",
       "includes": [
+        "Direct read-only connectors for BigQuery, Snowflake, Databricks, ClickHouse, MySQL, and Postgres with schema search",
         "Deep relational & statistical SQL trap audits (join fan-out, partial periods, silent NULL drops, mixed currency, outliers)",
         "1-call deep warehouse & folder trap profiling",
         "Full 1-call Data Science shelf (SRM + Holm-Bonferroni A/B tests, controlled multivariate regression, right-censored cohorts, seasonal anomalies)",

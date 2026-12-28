@@ -82,6 +82,8 @@ const DEFAULT_RETENTION_DAYS = 30
 export const SESSIONS_DIR = 'sessions'
 /** Where files dropped into the Studio are kept, one folder per conversation. */
 export const UPLOADS_DIR = 'uploads'
+/** Where saved reports are kept (see reports.ts). */
+export const REPORTS_DIR = 'reports'
 /** Manifest of sessions pinned by the user (exempt from 30-day automatic pruning). */
 export const PINNED_SESSIONS_FILE = 'pinned-sessions.json'
 const VALID_SESSION_ID = /^[\w-]+$/
@@ -377,12 +379,28 @@ export class HistoryStore {
     }
   }
 
+  /** The sessions that show a saved report's runs, read from its file: they are kept as long as the report is. */
+  private reportSessions(): string[] {
+    const dir = path.join(this.dir, REPORTS_DIR)
+    if (!fs.existsSync(dir))
+      return []
+    return fs.readdirSync(dir).filter(name => name.endsWith('.json')).flatMap((name) => {
+      try {
+        const report = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')) as { runs?: Array<{ sessionId: string }> }
+        return (report.runs ?? []).map(run => run.sessionId)
+      }
+      catch {
+        return []
+      }
+    })
+  }
+
   /** Deletes unpinned entries and conversation traces older than the retention window. Returns how many entries were removed. */
   prune(now = new Date()): number {
     if (!fs.existsSync(this.dir))
       return 0
     const cutoff = now.getTime() - this.retentionDays * 24 * 60 * 60 * 1000
-    const pinnedIds = new Set(this.readPinnedSet().keys())
+    const pinnedIds = new Set([...this.readPinnedSet().keys(), ...this.reportSessions()])
     const protectedPulls = this.protectedHistoryIds(pinnedIds)
     this.pruneTraces(cutoff, pinnedIds)
     let removed = 0

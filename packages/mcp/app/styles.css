@@ -110,6 +110,7 @@ body,
 
 /* Everyday readable themes: clean modern typography, subtle rounding, low eye strain. */
 .tp-mcp-shell.tp-theme-daylight {
+  --tp-on-accent: var(--color-text-inverse);
   --tp-accent: #2563eb;
   --tp-accent-2: #0d9488;
   --tp-accent-soft: rgba(37, 99, 235, 0.1);
@@ -126,6 +127,7 @@ body,
 }
 
 .tp-mcp-shell.tp-theme-sand {
+  --tp-on-accent: var(--color-text-inverse);
   --tp-accent: #1d4ed8;
   --tp-accent-2: #0f766e;
   --tp-accent-soft: rgba(29, 78, 216, 0.1);
@@ -183,6 +185,7 @@ body,
 }
 
 .tp-mcp-shell.tp-theme-greenbar {
+  --tp-on-accent: var(--color-text-inverse);
   --tp-accent: #0f7a4f;
   --tp-accent-2: #b58a1a;
   --tp-accent-soft: rgba(15, 122, 79, 0.14);
@@ -199,6 +202,7 @@ body,
 }
 
 .tp-mcp-shell.tp-theme-onebit {
+  --tp-on-accent: var(--color-text-inverse);
   --tp-accent: #111111;
   --tp-accent-2: #111111;
   --tp-accent-soft: rgba(17, 17, 17, 0.1);
@@ -244,6 +248,123 @@ body,
   --color-text-inverse: #07110b;
   --color-border-primary: rgba(53, 214, 137, 0.2);
   --color-border-secondary: rgba(53, 214, 137, 0.34);
+}
+
+/* The amber and violet step badges need deeper inks on a light surface. */
+.tp-surface-light .tp-trace-badge.is-filter {
+  color: #92560a;
+}
+
+.tp-surface-light .tp-trace-badge.is-transform {
+  color: #6d3fc4;
+}
+
+/* Modern themes (Blanc, Pebble, Fjord, Sorbet, Onyx, Orbit, Clay, Volt): their colours are set inline
+   by getExtendedThemeCssVars; this sets the shape. Labels and table figures use the sans face, and
+   only code keeps the monospace one. */
+.tp-mcp-shell.tp-look-modern {
+  --tp-code-font: ui-monospace, SFMono-Regular, 'JetBrains Mono', 'Fira Code', Menlo, Monaco, Consolas, monospace;
+  --tp-mono: var(--tp-sans);
+  --tp-radius: 8px;
+  --tp-lift: 0 0 0 1px var(--color-border-secondary), 0 1px 2px rgba(0, 0, 0, 0.08);
+  font-variant-numeric: tabular-nums;
+}
+
+.tp-look-modern
+  :is(
+    code,
+    pre,
+    .cm-editor,
+    .tp-studio-sql,
+    .tp-run-sql-line,
+    .tp-ws-sql-preview,
+    .tp-ws-sql-editor,
+    .tp-ws-fyi-code,
+    .tp-nb-code-box,
+    .tp-nb-code-area,
+    .tp-lg-sql-chip,
+    .tp-lg-sql-inspect,
+    .tp-transform-code,
+    .tp-sql-code-viewer-body
+  ) {
+  --tp-mono: var(--tp-code-font);
+}
+
+/* Sentence case instead of small caps. */
+.tp-look-modern
+  :is(
+    .tp-studio-tag,
+    .tp-studio-label,
+    .tp-run-report-head,
+    .tp-ws-chip-kind,
+    .tp-ws-collapse-btn,
+    .tp-ws-fyi-label,
+    .tp-ws-rev-head,
+    .tp-run-badge-mini,
+    .tp-nb-data-toggle,
+    .tp-lineage-detail-k,
+    .tp-lineage-strip-tag,
+    .tp-lg-badge,
+    .tp-run-table th,
+    .tp-run-callout-title,
+    .tp-lineage-rail-head,
+    .tp-mcp-theme-group-head,
+    .tp-transform-head,
+    .tp-agent-outer-drop-label,
+    .tp-verify-section-head h4,
+    .tp-share-label,
+    .tp-trace-badge,
+    .tp-trace-pill-key
+  ) {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.tp-mcp-shell.tp-look-modern :is(.tp-ws-chip-kind, .tp-lineage-strip-tag, .tp-trace-pill-key) {
+  text-transform: capitalize;
+}
+
+.tp-look-modern :where(button, input, select, textarea) {
+  font-family: inherit;
+}
+
+.tp-look-modern .tp-mcp-theme-popover {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+}
+
+/* The selected segment is a raised tile, not an outlined tint. */
+.tp-look-modern .tp-mcp-segmented {
+  border-color: transparent;
+}
+
+.tp-look-modern .tp-mcp-seg-btn.active {
+  background: var(--color-background-primary);
+  color: var(--color-text-primary);
+  box-shadow: var(--tp-lift);
+}
+
+/* Tables: row lines only, and column names as written. */
+.tp-mcp-shell.tp-look-modern .vpg-header-text {
+  font-size: 12px;
+}
+
+.tp-mcp-shell.tp-look-modern :is(.vpg-header-cell, .vpg-header-cell *, .vpg-pivot-table thead th) {
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+  border-right-color: transparent !important;
+  border-bottom-color: var(--color-border-secondary) !important;
+}
+
+.tp-mcp-shell.tp-look-modern :is(.vpg-data-grid .vpg-cell, .vpg-pivot-table tbody td) {
+  border-right-color: transparent !important;
+}
+
+.tp-mcp-shell.tp-look-modern .vpg-pivot-table :is(th, td, td *) {
+  font-family: var(--tp-sans) !important;
+}
+
+.tp-mcp-shell.tp-look-modern :is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton) {
+  --vpg-surface-striped: transparent;
 }
 
 /* Single sleek 36px IDE header bar — strictly single-line */
@@ -828,7 +949,7 @@ body,
 .tp-mcp-btn-primary {
   background: var(--tp-accent);
   border-color: var(--tp-accent);
-  color: #0b101b;
+  color: var(--tp-on-accent, #0b101b);
   font-weight: 600;
 }
 
@@ -907,7 +1028,7 @@ body,
 
 .tp-mcp-toast-cta:hover {
   background: var(--tp-accent);
-  color: #0b101b;
+  color: var(--tp-on-accent, #0b101b);
 }
 
 .tp-mcp-toast-close {
@@ -4638,7 +4759,7 @@ body.tp-resizing-row {
 }
 
 .tp-visual-footer {
-  display: flex;
+  display: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 14px;
@@ -5708,9 +5829,27 @@ body.tp-resizing-row {
   border-top: 1px solid var(--color-border-primary, rgba(148, 163, 184, 0.14));
 }
 
-.tp-ws-sql-editor-col > .tp-trace-panel > .tp-trace-list {
+.tp-ws-pane-sql > .tp-trace-panel > .tp-trace-list {
   max-height: 168px;
   overflow-y: auto;
+}
+
+/* The lane under the SQL header. A SQL pane collapsed to a sliver beside another has no room for it. */
+.tp-ws-pane-sql > .tp-trace-panel .tp-trace-head {
+  justify-content: flex-start;
+}
+
+.tp-ws-pane-sql.is-collapsed > .tp-trace-panel {
+  border-top: 1px solid var(--color-border-primary, rgba(148, 163, 184, 0.16));
+  border-bottom: 0;
+}
+
+.tp-studio-simple .tp-ws-pane-sql.is-collapsed > .tp-trace-panel {
+  border-top: 0;
+}
+
+.tp-ws-slot.is-collapsed.is-split > .tp-ws-pane-sql > .tp-trace-panel {
+  display: none;
 }
 
 .tp-trace-list.is-modal {
@@ -6051,56 +6190,233 @@ body.tp-resizing-row {
   font: 600 10px/1.35 var(--tp-mono);
 }
 
-.tp-run-trace {
+/* ============================================================================
+   Simple Studio (default): the answer, its chart and its table.
+   "Full IDE" in the header removes .tp-studio-simple and brings back every control.
+   An open SQL pane stays, so Edit SQL on an answer still works here.
+   ============================================================================ */
+.tp-studio-simple .tp-ws-pane-sql.is-collapsed > .tp-ws-pane-head,
+.tp-studio-simple .tp-ws-grip,
+.tp-studio-simple .tp-share-trigger,
+.tp-studio-simple .tp-ws-extra,
+.tp-studio-simple .tp-ws-pane-data .vpg-font-size-control {
+  display: none !important;
+}
+
+/* ============================================================================
+   Saved reports: the Reports panel, and what changed at the top of a run.
+   ============================================================================ */
+.tp-reports-wrap {
+  position: relative;
+}
+
+.tp-reports-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  box-sizing: border-box;
+  width: 360px;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  padding: 4px 14px;
+  border: 1px solid var(--color-border-secondary, rgba(148, 163, 184, 0.32));
+  border-radius: var(--tp-radius);
+  background: var(--color-background-primary, #0f172a);
+  color: var(--color-text-primary, #f3f4f6);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.tp-report-row,
+.tp-report-save {
+  padding: 12px 0;
+}
+
+.tp-report-row + .tp-report-row,
+.tp-report-row + .tp-report-save {
+  border-top: 1px solid var(--color-border-primary, rgba(148, 163, 184, 0.24));
+}
+
+.tp-report-row.is-dragging {
+  outline: 1px dashed var(--tp-accent);
+  outline-offset: 4px;
+  background: var(--tp-accent-soft);
+}
+
+.tp-report-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tp-report-name:hover {
+  text-decoration: underline;
+}
+
+.tp-report-meta,
+.tp-reports-hint {
+  margin: 2px 0 0;
+  color: var(--color-text-secondary, #94a3b8);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.tp-reports-panel > .tp-reports-hint {
+  margin: 12px 0;
+}
+
+.tp-report-actions {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-top: 2px;
-  padding: 6px 8px;
-  border: 1px solid var(--color-border-primary, rgba(148, 163, 184, 0.2));
-  border-radius: var(--tp-radius, 6px);
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.tp-report-delete {
+  margin-left: auto;
+}
+
+.tp-reports-error {
+  margin: 8px 0 0;
+  color: var(--color-text-danger, #ef4444);
+  overflow-wrap: anywhere;
+}
+
+.tp-report-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  margin-top: 10px;
+  padding: 0 9px;
+  border: 1px solid var(--color-border-secondary, rgba(148, 163, 184, 0.32));
+  border-radius: var(--tp-radius);
   background: var(--color-background-secondary, #111827);
+  color: inherit;
+  font: inherit;
+}
+
+.tp-report-pick {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.tp-report-pick small {
+  margin-left: auto;
+  color: var(--color-text-secondary, #94a3b8);
+  white-space: nowrap;
+}
+
+.tp-run-strip {
+  flex: 0 0 auto;
+  max-height: 45vh;
+  overflow-y: auto;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--color-border-primary, rgba(148, 163, 184, 0.24));
+  background: var(--color-background-secondary, #111827);
+  color: var(--color-text-primary, #e2e8f0);
+}
+
+.tp-report-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tp-report-head h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.tp-changes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 14px 28px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tp-change {
+  display: flex;
+  gap: 9px;
   min-width: 0;
 }
 
-.tp-run-trace-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.tp-run-trace-title {
-  font: 600 10.5px/1.3 var(--tp-mono);
+.tp-change-mark {
+  flex: 0 0 12px;
+  font-size: 11px;
+  line-height: 18px;
   color: var(--color-text-secondary, #94a3b8);
 }
 
-.tp-run-trace-steps {
-  list-style: none;
-  margin: 0;
-  padding: 4px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  border-top: 1px solid var(--color-border-primary, rgba(148, 163, 184, 0.14));
+.tp-change-mark.is-up,
+.tp-change-mark.is-down {
+  color: var(--tp-accent);
 }
 
-.tp-run-trace-step {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  line-height: 1.35;
-  min-width: 0;
+.tp-change-name,
+.tp-change-detail {
+  color: var(--color-text-secondary, #94a3b8);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
-.tp-run-trace-step-text {
-  flex: 1 1 140px;
-  min-width: 0;
-  color: var(--color-text-primary, #e2e8f0);
-  overflow-wrap: anywhere;
-  word-break: break-word;
+.tp-change-headline::first-letter {
+  text-transform: uppercase;
+}
+
+.tp-change-headline {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.tp-change.is-same .tp-change-headline {
+  font-weight: 400;
+}
+
+.tp-run-warnings {
+  margin-top: 14px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tp-run-warnings summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tp-run-warnings ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+@media (max-width: 560px) {
+  .tp-mcp-bar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 6px 8px;
+  }
+
+  .tp-reports-panel {
+    position: fixed;
+    top: 80px;
+    right: 10px;
+    left: 10px;
+    width: auto;
+  }
 }
 
 /* ==========================================================================

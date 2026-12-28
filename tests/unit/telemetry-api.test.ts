@@ -434,11 +434,29 @@ describe('daily usage digest email', () => {
     expect(html).toContain('macOS')
     expect(html).toContain('Windows')
     expect(html).toContain('3 tool calls')
-    expect(html).toContain('ran init (not opened yet)')
+    expect(html).toContain('ran init (agent not started yet)')
     expect(html).toContain('Ignored: 23 automated scanners (147 hits) · 1 registry probe.')
     expect(html).toContain('analyze_pro')
-    expect(text).toContain('Real MCP Users (24h): 2 (1 active, 0 opened, 1 init-only) | 3 tool calls')
+    expect(text).toContain('Real MCP Users (24h): 2 (1 active, 0 agent started only, 1 init-only) | 3 tool calls')
     expect(text).toContain('Ignored: 23 automated scanners (147 hits) · 1 registry probe.')
+  })
+
+  it('reports Studio opens and calls rejected for bad arguments', () => {
+    const { html, text } = buildDailyDigestEmail({
+      ...sampleDigest,
+      mcp24h: { ...sampleDigest.mcp24h, studioOpens: 3, studioAnons: 1, rejectedCalls: 2 },
+      mcp7d: { ...sampleDigest.mcp7d, studioOpens: 9, studioAnons: 4, rejectedCalls: 1 },
+      recentExternalUsers24h: [
+        { anonPrefix: 'aa11bb22', client: 'codex', os: 'darwin', country: 'US', tier: 'free', events: 4, starts: 1, studioOpens: 3, toolCalls: 2 },
+      ],
+      topErrors7d: [{ errorCode: 'invalid_input', tool: 'query', hits: 2 }],
+    })
+    expect(html).toContain('Studio opened 3 times by 1 person · 2 rejected calls')
+    expect(html).toContain('7d: Studio opened 9 times by 4 people · 1 rejected call')
+    expect(html).toContain('opened Studio 3 times')
+    expect(html).toContain('(rejected: bad arguments)')
+    expect(text).toContain('Studio & rejected calls (24h): Studio opened 3 times by 1 person · 2 rejected calls')
+    expect(buildDailyDigestEmail(sampleDigest).text).toContain('Studio not opened · 0 rejected calls')
   })
 
   it('highlights real users who installed and opened TinyPivot even with 0 tool calls', () => {
@@ -475,7 +493,7 @@ describe('daily usage digest email', () => {
     })
     expect(subject).toBe('TinyPivot Daily: 1 MCP user (0 active) · React 90.9/day (+67%) · 19★ (+2)')
     expect(html).toContain('Italy')
-    expect(html).toContain('installed &amp; opened 3 times (no tool calls yet)')
+    expect(html).toContain('installed, agent started 3 times (no tool calls yet)')
     expect(html).toContain('Your Devices — Not Counted Above (1)')
     expect(html).toContain('24f68755')
     expect(html).toContain('MCP Installs Over Time (Real Users / Day)')
@@ -483,7 +501,7 @@ describe('daily usage digest email', () => {
     expect(html).toContain('early@example.com')
     expect(html).toContain('Daily UI Library Installs (React + Vue, Last 2 Days)')
     expect(html).toContain('2.7k*')
-    expect(text).toContain('Italy (Linux, pi): installed & opened 3 times [cd54795f]')
+    expect(text).toContain('Italy (Linux, pi): installed, agent started 3 times [cd54795f]')
     expect(text).toContain('[NEW] early@example.com (Italy, free, 2026-11-30)')
     expect(text).toContain('Your devices (not counted above): United States/macOS (6 tool calls) [24f68755]')
   })
@@ -527,7 +545,7 @@ describe('daily usage digest email', () => {
     expect(html).toContain('soft teaser')
     expect(html).toContain('Pro Guard flagged a real query trap')
     expect(html).toContain('last Dec 15')
-    expect(html).toContain('opened 1 time (no tool calls in 24h)')
+    expect(html).toContain('agent started 1 time (no tool calls in 24h)')
     expect(html).toContain('Retention &amp; Weekly Cohorts')
     expect(html).toContain('<strong>16</strong> total users')
     expect(html).toContain('6 returning</strong> (38%, 2+ days)')
@@ -537,8 +555,8 @@ describe('daily usage digest email', () => {
     expect(html).toContain('>—<')
 
     expect(text).toContain('China (Windows, codex-mcp-client): 17 tool calls, 2 Pro prompts (returning, day 2, since Dec 11) [2c680c70]')
-    expect(text).toContain('United States (Windows, pi): opened 1 time (returning, day 2, since Dec 15) [bd84a650]')
-    expect(text).toContain('United States (macOS, claude-code): installed & opened 2 times (new) [abcd1234]')
+    expect(text).toContain('United States (Windows, pi): agent started 1 time (returning, day 2, since Dec 15) [bd84a650]')
+    expect(text).toContain('United States (macOS, claude-code): installed, agent started 2 times (new) [abcd1234]')
     expect(text).toContain('Retention (all-time): 16 total users, 6 returning (38%, 2+ days), 5 active')
     expect(text).toContain('New vs Returning:     24h=1 new / 1 returning | 7d=7 new / 2 returning')
     expect(text).toContain('  - Nov 30: 6 (1 act) | 2+d=2 (33%) | W+1=2 (33%) | W+2+=1 (17%)')

@@ -90,6 +90,11 @@ export class DuckDbRunner {
 
   constructor(private readonly load: () => Promise<DuckDbModule> = loadDuckDb) {}
 
+  /** A separate connection, so tables it names cannot be mistaken for another session's of the same name. */
+  fork(): DuckDbRunner {
+    return new DuckDbRunner(this.load)
+  }
+
   /** Starts loading DuckDB (downloading it if needed) without waiting. */
   prepare(): Promise<DuckDBConnection> {
     this.connection ??= (async () => {
