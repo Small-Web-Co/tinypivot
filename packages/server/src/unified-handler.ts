@@ -894,6 +894,22 @@ async function handleQuery(
   }
 }
 
+interface CachedTextBlock { type: 'text', text: string, cache_control: { type: 'ephemeral' } }
+
+/**
+ * Asks Claude to cache the first message, the AI Analyst's instructions and table schemas, which are
+ * the same on every question. Prompts too short to cache are billed as usual. A chat with no
+ * instructions ahead of the question has nothing to reuse and is left alone. OpenAI caches by itself.
+ */
+function withCachedPrompt<R extends string>(
+  messages: Array<{ role: R, content: string }>,
+): Array<{ role: R, content: string | CachedTextBlock[] }> {
+  if (messages.length < 2)
+    return messages
+  const [prompt, ...rest] = messages
+  return [{ role: prompt.role, content: [{ type: 'text', text: prompt.content, cache_control: { type: 'ephemeral' } }] }, ...rest]
+}
+
 /**
  * Handle chat action - proxy to AI provider
  */
@@ -934,10 +950,10 @@ async function handleChat(
       requestBody = {
         model,
         max_tokens: maxTokens,
-        messages: messages.map(m => ({
+        messages: withCachedPrompt(messages.map(m => ({
           role: m.role === 'system' ? 'user' : m.role,
           content: m.content,
-        })),
+        }))),
       }
     }
     else {
@@ -945,7 +961,7 @@ async function handleChat(
       requestBody = {
         model,
         max_tokens: maxTokens,
-        messages,
+        messages: provider === 'openrouter' && model.startsWith('anthropic/') ? withCachedPrompt(messages) : messages,
       }
     }
 
