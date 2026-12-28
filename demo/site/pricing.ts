@@ -107,7 +107,7 @@ export const plans: Record<Product, Plan[]> = {
         'Unlimited deep trap audits that catch join fan-out, half-finished periods, dropped NULLs, mixed currencies and outliers with SQL fix hints',
         'The full statistics shelf in one step each: SRM + Holm-Bonferroni A/B tests, controlled regression, right-censored cohorts, seasonal anomalies',
         'Memory that learns your data between sessions, plus 1-call deep warehouse trap profiling',
-        'Formatted Excel (.xlsx) and white-label HTML exports, all 13 themes, cell drill-through and 9+ aggregations',
+        'Formatted Excel (.xlsx) and white-label HTML exports, all 62 themes, cell drill-through and 9+ aggregations',
       ],
       proof: { text: 'In our tests, every model reached 100% correct with Pro', to: '/whitepaper#internal' },
       action: { kind: 'checkout' },

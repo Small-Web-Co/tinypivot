@@ -33,7 +33,7 @@ const VIEWS: readonly StudioView[] = [
 const CALLOUTS = [
   { n: '01', title: 'Agent Q&A', body: 'Every quoted figure is checked against the data and underlined in green.' },
   { n: '02', title: 'SQL & Lineage DAG', body: 'Self-contained CTEs plus a visual table-and-column graph for every view.' },
-  { n: '03', title: 'Interactive Chart & Pivot', body: 'Switch chart types, pivot dimensions, and 13 crisp light & dark themes.' },
+  { n: '03', title: 'Interactive Chart & Pivot', body: 'Switch chart types, pivot dimensions, and 62 crisp light & dark themes.' },
   { n: '04', title: 'Full Local Data Frame', body: 'Inspect, search, sort, resize density (S/M/L), or export CSV & styled .xlsx.' },
 ] as const
 

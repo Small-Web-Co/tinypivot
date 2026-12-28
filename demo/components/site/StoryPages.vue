@@ -117,7 +117,7 @@ onBeforeUnmount(() => {
     </RetroWindow>
 
     <p class="story-foot">
-      Drawn live in your browser from made-up data. These five themes come with Pro.
+      Drawn live in your browser from made-up data. The pages are free; these five themes come with Pro.
     </p>
   </div>
 </template>
