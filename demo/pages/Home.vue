@@ -10,6 +10,7 @@ import MobileInstallEmail from '../components/site/MobileInstallEmail.vue'
 import ModelComparisonChart from '../components/site/ModelComparisonChart.vue'
 import RetroWindow from '../components/site/RetroWindow.vue'
 import StatHighlights from '../components/site/StatHighlights.vue'
+import StoryPages from '../components/site/StoryPages.vue'
 import StudioShowcase from '../components/site/StudioShowcase.vue'
 import TestimonialCarousel from '../components/site/TestimonialCarousel.vue'
 import { benchmarkHeadline } from '../site/benchmark'
@@ -193,6 +194,24 @@ const proofStats = [
         <RetroWindow v-else title="tinypivot — recorded sessions" flush>
           <HarnessReel />
         </RetroWindow>
+      </div>
+    </section>
+
+    <!-- Story pages: infographics drawn live, each in a theme that suits its subject -->
+    <section id="stories" class="block stories-section" aria-labelledby="stories-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="label">
+            Story pages
+          </p>
+          <h2 id="stories-title" class="heading">
+            Ask why. <em>Get the front page.</em>
+          </h2>
+          <p class="lede">
+            Your agent picks the story. TinyPivot works out the numbers from your rows and draws the page, in any of its themes.
+          </p>
+        </header>
+        <StoryPages />
       </div>
     </section>
 
@@ -409,6 +428,7 @@ const proofStats = [
 }
 
 .caps-section,
+.stories-section,
 .warehouses {
   border-top: var(--line);
 }
