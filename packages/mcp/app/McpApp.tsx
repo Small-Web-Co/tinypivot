@@ -10,6 +10,7 @@ import {
   EXTENDED_THEMES,
   getExtendedThemeCssVars,
   isExtendedTheme,
+  isModernTheme,
   isUnifiedTheme,
 } from '@smallwebco/tinypivot-core'
 import { DataGrid, enableDemoMode, setLicenseKey } from '@smallwebco/tinypivot-react'
@@ -168,10 +169,11 @@ const VISUAL_THEMES = (Object.entries(CHART_THEME_PRESETS) as Array<[ChartThemeP
     label: meta.label,
     description: meta.description,
     swatches: [meta.colors[0], meta.colors[1]] as [string, string],
-    group: isExtendedTheme(id) ? (EXTENDED_THEMES[id].appearance === 'light' ? 'light' as const : 'dark' as const) : 'classic' as const,
+    group: isModernTheme(id) ? 'modern' as const : isExtendedTheme(id) ? (EXTENDED_THEMES[id].appearance === 'light' ? 'light' as const : 'dark' as const) : 'classic' as const,
   }))
 
-const THEME_GROUPS: Array<{ id: 'classic' | 'light' | 'dark', label: string }> = [
+const THEME_GROUPS: Array<{ id: 'modern' | 'classic' | 'light' | 'dark', label: string }> = [
+  { id: 'modern', label: 'Modern' },
   { id: 'classic', label: 'Classic' },
   { id: 'light', label: 'Light' },
   { id: 'dark', label: 'Dark' },
@@ -1300,6 +1302,7 @@ export function McpApp() {
   const shellClass = [
     'tp-mcp-shell',
     `tp-theme-${visualTheme}`,
+    isModernTheme(visualTheme) ? 'tp-look-modern' : '',
     (extendedSurface || userSurfaceOverride || transportMode === 'companion') ? `tp-surface-${effectiveSurface}` : '',
     !studio && !inlineCustomizeOpen ? 'tp-mcp-focus' : '',
     !studio ? `tp-mcp-view-${viewMode}` : 'tp-mcp-studio-mode',
@@ -1491,7 +1494,7 @@ export function McpApp() {
             <button
               type="button"
               className="tp-mcp-btn tp-mcp-btn-pro"
-              title="Unlock deep SQL trap guards (join fan-out, partial periods, NULL drops, outliers), full Data Science shelf, Recursive Data Memory, all 13 themes, white-label HTML/.xlsx & more"
+              title="Unlock deep SQL trap guards (join fan-out, partial periods, NULL drops, outliers), full Data Science shelf, Recursive Data Memory, all 62 themes, white-label HTML/.xlsx & more"
               onClick={handleOpenUpgrade}
             >
               ✦ Upgrade to Pro

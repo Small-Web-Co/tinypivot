@@ -11,7 +11,7 @@
 import type { ChartThemePreset, ChartType, ResolvedTheme, Theme } from '../types/index.js'
 import { EXTENDED_THEMES, hexToRgbTuple, isExtendedTheme } from './extended-themes.js'
 
-export { EXTENDED_THEME_IDS, EXTENDED_THEMES, getExtendedThemeCssVars, isExtendedTheme } from './extended-themes.js'
+export { contrastRatio, EXTENDED_THEME_IDS, EXTENDED_THEMES, getExtendedThemeCssVars, isExtendedTheme, isModernTheme } from './extended-themes.js'
 export type { ExtendedThemeDef, ExtendedThemeId } from './extended-themes.js'
 
 /** Themes that exist as both a grid `Theme` and a `ChartThemePreset`. */
@@ -236,6 +236,16 @@ const CLEAN_STYLE: ChartStyle = {
   glow: null,
 }
 
+/** Modern themes: solid hairline grid, slightly slimmer lines and rounder bars, no glow. */
+const MODERN_STYLE: ChartStyle = {
+  ...CLEAN_STYLE,
+  barRadius: 5,
+  barOpacity: 1,
+  lineWidth: 2.25,
+  areaOpacityFrom: 0.22,
+  gridDash: 0,
+}
+
 const UNIFIED_STYLE: Record<UnifiedThemeId, ChartStyle> = {
   'daylight': CLEAN_STYLE,
   'sand': CLEAN_STYLE,
@@ -280,7 +290,7 @@ export function getChartLook(
       titleColor: ext.fg,
       surfaceColor: ext.bg,
       radarFill: [`rgba(${ar},${ag},${ab},0.08)`, 'transparent'],
-      ...legacyStyle(isDark),
+      ...(ext.family === 'modern' ? MODERN_STYLE : legacyStyle(isDark)),
       glow: null,
     }
   }

@@ -6,9 +6,14 @@ import {
   CHART_THEME_PRESETS,
   chartGlowApplies,
   chartPatternFill,
+  contrastRatio,
+  EXTENDED_THEME_IDS,
+  EXTENDED_THEMES,
   getChartLook,
   getChartThemeColors,
+  getExtendedThemeCssVars,
   isDarkTheme,
+  isModernTheme,
   isUnifiedTheme,
   resolveChartTheme,
   TERMINAL_PALETTES,
@@ -183,5 +188,42 @@ describe('differentiated categorical palettes', () => {
       expect(colors24, `${id} expanded length`).toHaveLength(24)
       expect(new Set(colors24.map(c => c.toLowerCase())).size, `${id} unique 24`).toBe(24)
     }
+  })
+})
+
+describe('extended themes', () => {
+  const all = Object.values(EXTENDED_THEMES)
+  const modern = all.filter(t => isModernTheme(t.id))
+
+  it('lists every theme id once, modern ones first', () => {
+    expect(all.map(t => t.id)).toEqual([...EXTENDED_THEME_IDS])
+    expect(EXTENDED_THEME_IDS.slice(0, 8)).toEqual(modern.map(t => t.id))
+    expect(modern.filter(t => t.appearance === 'light')).toHaveLength(4)
+  })
+
+  it('keeps text readable on every surface (WCAG AA)', () => {
+    for (const t of all) {
+      const vars = getExtendedThemeCssVars(t.id)
+      for (const surface of [t.bg, t.surface2, t.surface3]) {
+        for (const token of ['--color-text-primary', '--color-text-secondary', '--color-text-tertiary', '--tp-accent', '--tp-accent-2'])
+          expect(contrastRatio(vars[token], surface), `${t.id} ${token} on ${surface}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+
+  it('keeps modern accents readable as text and under button labels, and marks visible', () => {
+    for (const t of modern) {
+      const vars = getExtendedThemeCssVars(t.id)
+      expect(contrastRatio(vars['--color-text-inverse'], t.accent), t.id).toBeGreaterThanOrEqual(4.5)
+      expect(vars['--tp-accent'], `${t.id} accent is used as designed`).toBe(t.accent)
+      expect(new Set(t.colors).size).toBe(8)
+      for (const color of t.colors)
+        expect(contrastRatio(color, t.bg), `${t.id} ${color}`).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('draws modern charts with solid hairlines and no glow', () => {
+    expect(getChartLook('dark', 'onyx')).toMatchObject({ isDark: true, surfaceColor: '#0a0a0b', gridDash: 0, barRadius: 5, glow: null })
+    expect(getChartLook('light', 'alpine-milk').gridDash).toBe(3)
   })
 })

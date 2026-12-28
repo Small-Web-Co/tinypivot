@@ -139,7 +139,7 @@ export const CHART_THEME_PRESETS: Record<ChartThemePreset, { label: string, desc
       t.id,
       {
         label: t.label,
-        description: `${t.appearance === 'light' ? 'Light' : 'Dark'} standard palette`,
+        description: t.description ?? `${t.appearance === 'light' ? 'Light' : 'Dark'} standard palette`,
         colors: [...t.colors],
       },
     ]),
