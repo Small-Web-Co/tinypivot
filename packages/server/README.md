@@ -44,8 +44,8 @@ AI_MODEL=claude-sonnet-4-20250514
 ```
 
 The AI provider is **auto-detected** from your API key format:
-- `sk-ant-...` → Anthropic (defaults to `claude-3-haiku-20240307`)
-- `sk-or-...` → OpenRouter (defaults to `anthropic/claude-3-haiku`)
+- `sk-ant-...` → Anthropic (defaults to `claude-haiku-5-5`)
+- `sk-or-...` → OpenRouter (defaults to `anthropic/claude-haiku-5.5`)
 - `sk-...` → OpenAI (defaults to `gpt-4o-mini`)
 
 Default models are cheap/fast. Override with `AI_MODEL` for better quality.

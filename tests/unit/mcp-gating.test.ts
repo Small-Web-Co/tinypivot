@@ -775,9 +775,11 @@ describe('per-session dataset isolation & zero cross-chat leakage (v0.2.3)', () 
       await session.callTool('load_data', { name: 'Q1 Sales', rows: [{ month: '2026-01', revenue: 100 }] })
       await session.callTool('load_data', { name: 'Q2 Sales', rows: [{ month: '2026-04', revenue: 200 }] })
       const listed = await session.callTool('list_datasets', {})
-      const sc = listed.structuredContent as { datasets: Array<{ id: string, name: string }> }
-      expect(sc.datasets.map(d => d.name)).toEqual(['Q1 Sales', 'Q2 Sales'])
-      expect(sc.datasets.map(d => d.id)).not.toContain(SAMPLE_DATASET_ID)
+      const text = listed.content?.[0].text ?? ''
+      expect([...text.matchAll(/^- \*\*(.+?)\*\*/gm)].map(m => m[1])).toEqual(['Q1 Sales', 'Q2 Sales'])
+      expect(text).not.toContain(SAMPLE_DATASET_ID)
+      // Hosts without the TinyPivot view may hand structuredContent to the model, so none is sent.
+      expect(listed.structuredContent).toBeUndefined()
     }
     finally {
       await server.close()

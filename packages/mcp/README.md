@@ -60,7 +60,7 @@ This package ships as a self-contained Claude plugin bundle containing:
 
 - `.claude-plugin/plugin.json` — plugin manifest, which also declares the TinyPivot Studio channel
 - `.mcp.json` — registers `mcpServers.tinypivot` (`npx -y @smallwebco/tinypivot-mcp@latest`)
-- `skills/tinypivot/SKILL.md` — teaches Claude when to invoke TinyPivot automatically, how to render in 1 tool call, when to use `load_data` vs `load_file`, and to echo TinyPivot terminal cards verbatim
+- `skills/tinypivot/SKILL.md` — teaches Claude when to invoke TinyPivot automatically, how to render in 1 tool call, when to use `load_data` vs `load_file`, and how to report a chart; `references/charts.md` beside it covers the specialised chart types and is read only when needed
 
 **Claude Code / Claude Desktop (directly from GitHub marketplace):**
 
@@ -276,7 +276,8 @@ Data tools take an optional `why`: one sentence the agent writes about each step
 - `TINYPIVOT_STUDIO_IDLE_MINUTES` — Minutes the Studio server stays up after the last browser tab closes (default `2`; `0` disables)
 - `TINYPIVOT_STUDIO_INACTIVITY_MINUTES` — Minutes the Studio server stays up with zero MCP tool calls or Studio UI activity, even while a tab stays open (default `120`; `0` disables). When it fires, the session is archived on disk and the next tool call starts a fresh isolated session.
 - `TINYPIVOT_CLAUDE_CHANNEL` — `1` or `0` overrides whether TinyPivot offers Claude Code a channel. By default it does when Claude Code was started with this server in `--channels` or `--dangerously-load-development-channels`.
-- `TINYPIVOT_REPRINT_CARDS` — Set to `0` so the model does not reprint each chart card in a terminal. Saves about 400 output tokens per question; the card stays visible in the Studio, the `tui` pane and pi.
+- `TINYPIVOT_TERMINAL_CHARTS` — Chart replies carry the takeaway, the numbers and a Studio link instead of a chart drawn in text. Set to `1` to draw charts in the terminal again, or `0` to turn them off in pi and Paseo too, where they stay on because those draw their own view from them.
+- `TINYPIVOT_REPRINT_CARDS` — Set to `0` so the model does not repeat pivot tables, or chart cards where they are on, in its answer.
 - `TINYPIVOT_HISTORY` — Set to `0` to stop saving pulls to history. `TINYPIVOT_HISTORY_DAYS` sets how long they are kept (default 30).
 
 ## Privacy & Telemetry

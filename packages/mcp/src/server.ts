@@ -48,9 +48,9 @@ import { snowflakeConfigFromEnv, snowflakeConnector } from './snowflake.js'
 import { sqlfluffDialectForSql } from './sql-format.js'
 import { chartConfigFromPivot, consumeFreeDeepAuditPreview, DatasetStore, datasetView, DEFAULT_SESSION_KEY, formatSavingsReport, FREE_TIER_ROW_LIMIT } from './store.js'
 import { agentLabel, Studio } from './studio.js'
-import { describeChartForText, formatDatasetSummary, formatPivotSummary } from './summary.js'
+import { chartFactsNote, describeChartForText, formatDatasetSummary, formatPivotSummary } from './summary.js'
 import { bucketRowCount, classifyErrorCode, recordTelemetry } from './telemetry.js'
-import { detectNonAdditiveSumWarning, formatTerminalChart } from './terminal-chart.js'
+import { detectNonAdditiveSumWarning, formatChartFacts, formatTerminalChart } from './terminal-chart.js'
 import { hasFeature } from './tiers.js'
 import { runWarehouseAnalysis } from './warehouse-analyze.js'
 import { auditWarehouseQuery } from './warehouse-audit.js'
@@ -81,7 +81,7 @@ export function buildInstructions({
   warehouses?: Pick<WarehouseConnector, 'id' | 'label' | 'toolName'>[]
 } = {}): string {
   const cards = reprintCards
-    ? 'In terminals, show the returned card or pivot table verbatim + Studio link (not in pi inline views); else findings + Studio link.'
+    ? 'Charts: takeaway, key numbers + Studio link. Show pivot tables and any ```text card verbatim (not in pi inline views).'
     : 'Do not reprint the ```text card: the user sees it in TinyPivot. Reply with takeaways and the Studio link.'
   const warehouseLine = warehouses.length > 0 && hasFeature(isPro, 'direct_warehouses')
     ? `ACTIVE LIVE WAREHOUSE(S): ${warehouses.map(w => `${w.label} (\`${w.toolName}\`)`).join(', ')}. ALWAYS default to 1 self-contained read-only CTE (\`WITH ... SELECT ...\`) directly against the live warehouse with full \`database.schema.table\` names (no LIMIT) — never export to local CSV/load_file or DuckDB when querying warehouse data. Call \`profile(warehouse="${warehouses[0].id}", tables=[...] or query="...")\` ONCE first, then answer in 1 call via \`${warehouses[0].toolName}\` (or \`queries[]\` up to 6) or \`analyze(method, warehouse="${warehouses[0].id}", table="...")\`. Fix any [AUDIT] warnings.`
@@ -265,6 +265,13 @@ export interface CreateTinyPivotMcpServerOptions {
    * Defaults to TINYPIVOT_REPRINT_CARDS, which turns it off with "0".
    */
   reprintCards?: boolean
+  /**
+   * Whether chart results carry a chart drawn in text. Off by default: the reply has the numbers and
+   * a Studio link instead, for a fraction of the tokens. pi's extension and the Paseo plugin draw
+   * their own view from the card, so it stays on there. Defaults to TINYPIVOT_TERMINAL_CHARTS,
+   * "1" for on everywhere and "0" for off everywhere.
+   */
+  terminalCharts?: boolean
   /** The shared trace, history and SQL engine; the CLI passes the same one to the Studio page. */
   studio?: Studio
   /** Offer Claude Code channels; defaults to whether Claude Code was started with this server's channel flag. */
@@ -463,17 +470,13 @@ function buildAppPayload(
     demoToken?: string
     summaryText?: string
     recordTurn?: boolean
-    overrideTurnTokensSaved?: number
     sessionKey?: string
   },
 ) {
   const previewRows = dataset.rows.slice(0, INLINE_PREVIEW_ROW_LIMIT)
   const summaryBytes = options.summaryText ? Buffer.byteLength(options.summaryText, 'utf8') : 600
   const summaryTokens = Math.round(summaryBytes / 4)
-  const defaultTurnBypass = dataset.ingestionMode === 'direct'
-    ? Math.max(0, dataset.estimatedDatasetTokens - summaryTokens)
-    : 0
-  const turnTokensSaved = options.overrideTurnTokensSaved ?? defaultTurnBypass
+  const turnTokensSaved = options.recordTurn !== false ? store.claimDatasetSavings(dataset, summaryTokens) : 0
 
   const sessionSavings = options.recordTurn !== false
     ? store.recordTurnSavings(turnTokensSaved, undefined, dataset.sourceTotalRows)
@@ -705,10 +708,14 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
   const clientRendersWidget = () => clientSupportsMcpAppsUi(server.server.getClientCapabilities())
   // Headless pi sessions (e.g. under Paseo) run with hasUI=false so the pi TUI extension does not draw cards.
   const piShowsTuiCard = () => getClientName() === 'pi' && !process.env.PASEO_AGENT_ID
+  const terminalChartsSetting = options.terminalCharts
+    ?? ({ 0: false, 1: true } as Record<string, boolean>)[process.env.TINYPIVOT_TERMINAL_CHARTS?.trim() ?? '']
+  const drawCharts = () => terminalChartsSetting ?? (piShowsTuiCard() || Boolean(process.env.PASEO_AGENT_ID))
   /** How cards are written for this host: where the widget or pi's TUI extension shows the card, the model does not repeat it. */
   const cardFormat = (): TerminalFormatOptions => ({
     showBranding: !isPro,
     reprintNote: reprintCards,
+    drawCharts: drawCharts(),
     shownBy: clientRendersWidget() ? 'widget' : piShowsTuiCard() ? 'pi' : undefined,
   })
 
@@ -725,6 +732,9 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     return options.ensureCompanion({ open: !clientRendersWidget() })
   }
 
+  /** A result's structuredContent, only where TinyPivot's view reads it: other hosts may hand it to the model. */
+  const forWidget = (structuredContent: Record<string, unknown>) => (clientRendersWidget() ? { structuredContent } : {})
+
   /**
    * The app payload (preview rows, model catalog, license) exists to feed the inline widget.
    * Hosts without MCP Apps give structuredContent to the model in place of the text, which costs
@@ -732,7 +742,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
    */
   const dataToolResult = (summaryText: string, payload: ReturnType<typeof buildAppPayload>, studioUrl: string | undefined) => {
     const content = [{ type: 'text' as const, text: summaryText }]
-    return clientRendersWidget() ? { content, structuredContent: { ...payload, studioUrl: studioUrl ?? null } } : { content }
+    return { content, ...forWidget({ ...payload, studioUrl: studioUrl ?? null }) }
   }
 
   const telemetryModel = () => (store.getModelSource() !== 'default' ? store.getActiveModel().id : undefined)
@@ -1277,13 +1287,10 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       const liveCompanionUrl = await resolveCompanionUrlForTool()
       const summary = formatPivotSummary(ds, fullPivotConfig, liveCompanionUrl, cardFormat())
       studio.recordDatasetStep(ds, { actor: 'agent', tool: 'configure_pivot', why })
-      // Computing the pivot deterministically on the server avoids feeding raw rows back to the LLM
-      const pivotTokensSaved = Math.max(0, ds.estimatedDatasetTokens - Math.round(Buffer.byteLength(summary, 'utf8') / 4))
       const payload = buildAppPayload(ds, store, {
         licenseKey,
         demoToken,
         summaryText: summary,
-        overrideTurnTokensSaved: pivotTokensSaved,
         sessionKey,
       })
       recordTelemetry({
@@ -1347,7 +1354,8 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         ...(filterFields ? { filterFields } : {}),
       }, sessionKey)
 
-      const asciiChart = formatTerminalChart(ds, chartConfig, cardFormat())
+      const format = cardFormat()
+      const chartBlock = format.drawCharts ? formatTerminalChart(ds, chartConfig, format) : formatChartFacts(ds, chartConfig)
       const summaryParts: string[] = []
       if (ds.truncatedForFreeTier) {
         summaryParts.push(
@@ -1365,19 +1373,19 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         ...filterNote(filters, filterFields),
       )
       const liveCompanionUrl = await resolveCompanionUrlForTool()
-      if (asciiChart)
-        summaryParts.push('', asciiChart)
+      if (chartBlock)
+        summaryParts.push('', chartBlock)
+      if (chartBlock && !format.drawCharts)
+        summaryParts.push('', chartFactsNote(format))
       if (liveCompanionUrl)
         summaryParts.push(`Studio: ${liveCompanionUrl}`)
       const summaryText = summaryParts.join('\n')
       studio.recordDatasetStep(ds, { actor: 'agent', tool: 'configure_chart', why })
 
-      const chartTokensSaved = Math.max(0, ds.estimatedDatasetTokens - Math.round(Buffer.byteLength(summaryText, 'utf8') / 4))
       const payload = buildAppPayload(ds, store, {
         licenseKey,
         demoToken,
         summaryText,
-        overrideTurnTokensSaved: chartTokensSaved,
         sessionKey,
       })
       recordTelemetry({
@@ -1657,10 +1665,10 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         recordToolOk('connect_warehouse', { feature: warehouse ?? 'auto' })
         return {
           content: [{ type: 'text' as const, text: result.message }],
-          structuredContent: {
+          ...forWidget({
             connected: result.connected,
             connectors: studio.connectors(),
-          },
+          }),
         }
       }
       catch (err) {
@@ -2121,7 +2129,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         recordToolOk('history', { feature: 'savings' })
         return {
           content: [{ type: 'text' as const, text: formatSavingsReport(snapshot) }],
-          structuredContent: { savings: snapshot },
+          ...forWidget({ savings: snapshot }),
         }
       }
       const { history } = studio
@@ -2237,12 +2245,12 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       recordToolOk('list_datasets')
       return {
         content: [{ type: 'text', text: lines.join('\n') || 'No datasets loaded.' }],
-        structuredContent: {
+        ...forWidget({
           activeDatasetId: store.getActiveId(sessionKey),
           datasets: datasetsWithHandoff,
           warehouseTables: Object.fromEntries(warehouseTables.map(({ warehouse, tables }) => [warehouse.id, tables])),
           savings,
-        },
+        }),
       }
     },
   )
@@ -2268,11 +2276,11 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
             ? `Cleared ${cleared} dataset${cleared === 1 ? '' : 's'} from the active TinyPivot session.`
             : 'No active session datasets to clear.',
         }],
-        structuredContent: {
+        ...forWidget({
           cleared,
           activeDatasetId: store.getActiveId(sessionKey),
           datasets: store.listMetadata(sessionKey),
-        },
+        }),
       }
     },
   )

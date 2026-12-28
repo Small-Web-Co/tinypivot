@@ -109,7 +109,7 @@ const RULE_USE = 'Whenever an answer shows figures (a ranking, a breakdown by ca
 
 export const TINYPIVOT_CLAUDE_RULE_BLOCK = `${RULE_START}
 ${RULE_HEADING}
-${RULE_USE} In a terminal, show its returned card or Markdown pivot table verbatim with the Studio link.
+${RULE_USE} In a terminal, show its Markdown pivot table verbatim; for a chart, give the takeaway, the key numbers and the Studio link.
 ${RULE_END}`
 
 export const TINYPIVOT_PI_RULE_BLOCK = `${RULE_START}

@@ -261,7 +261,7 @@ export function formatSavingsReport(savings: SessionSavingsSnapshot): string {
       `- **By model**: ${models.map(m => `${m.name}: ~${fmtTok(m.tokensSaved)} tok (${fmtUsd(m.usdSaved)})`).join(' · ')}`,
     )
   }
-  lines.push('_Conservative estimate: compares bypassing raw dataset rows vs. TinyPivot\'s ~150-token schema summary + local 0-token Studio clicks._')
+  lines.push('_Estimate: the size of each dataset less TinyPivot\'s reply, counted once per session, plus a small amount for each chart or pivot changed in the view without asking the AI. All-time totals from v0.9.38 and earlier counted a dataset on every call._')
   return lines.join('\n')
 }
 
@@ -1025,6 +1025,8 @@ export class DatasetStore {
   private sessionTurns = 0
   private sessionLocalActions = 0
   private sessionTokensSaved = 0
+  /** Data already counted as saved in this session, so asking again about it adds nothing. */
+  private readonly countedSavings = new Set<string>()
   private readonly savingsPath: string | null
   private lifetimeCache: LifetimeSavingsSnapshot
   private maxRowsPerDataset: number
@@ -1446,6 +1448,21 @@ export class DatasetStore {
     this.lifetimeCache = lt
     if (this.savingsPath)
       saveLifetimeSavings(lt, this.savingsPath)
+  }
+
+  /**
+   * Tokens this reply kept out of the chat: the dataset's size less the reply, the first time the
+   * data is used in a session and zero after that. Rows the model typed itself (`load_data`) and the
+   * built-in sample save nothing.
+   */
+  claimDatasetSavings(dataset: StoredDataset, replyTokens: number): number {
+    if (dataset.ingestionMode !== 'direct' || dataset.id === SAMPLE_DATASET_ID)
+      return 0
+    const key = `${dataset.source}|${dataset.sourceTotalRows}|${dataset.rawBytes}`
+    if (this.countedSavings.has(key))
+      return 0
+    this.countedSavings.add(key)
+    return Math.max(0, dataset.estimatedDatasetTokens - replyTokens)
   }
 
   recordTurnSavings(tokensSaved: number, modelInput?: string, rowsAnalyzed = 0): SessionSavingsSnapshot {
