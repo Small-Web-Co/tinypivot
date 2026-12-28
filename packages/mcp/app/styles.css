@@ -6130,3 +6130,219 @@ body.tp-resizing-row {
 .tp-studio-simple .tp-ws-pane-data .vpg-font-size-control {
   display: none !important;
 }
+
+/* ============================================================================
+   Saved reports: the Reports panel, and what changed at the top of a run.
+   ============================================================================ */
+.tp-reports-wrap {
+  position: relative;
+}
+
+.tp-reports-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  box-sizing: border-box;
+  width: 360px;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  padding: 4px 14px;
+  border: 1px solid var(--color-border-secondary, rgba(148, 163, 184, 0.32));
+  border-radius: var(--tp-radius);
+  background: var(--color-background-primary, #0f172a);
+  color: var(--color-text-primary, #f3f4f6);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.tp-report-row,
+.tp-report-save {
+  padding: 12px 0;
+}
+
+.tp-report-row + .tp-report-row,
+.tp-report-row + .tp-report-save {
+  border-top: 1px solid var(--color-border-primary, rgba(148, 163, 184, 0.24));
+}
+
+.tp-report-row.is-dragging {
+  outline: 1px dashed var(--tp-accent);
+  outline-offset: 4px;
+  background: var(--tp-accent-soft);
+}
+
+.tp-report-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tp-report-name:hover {
+  text-decoration: underline;
+}
+
+.tp-report-meta,
+.tp-reports-hint {
+  margin: 2px 0 0;
+  color: var(--color-text-secondary, #94a3b8);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.tp-reports-panel > .tp-reports-hint {
+  margin: 12px 0;
+}
+
+.tp-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.tp-report-delete {
+  margin-left: auto;
+}
+
+.tp-reports-error {
+  margin: 8px 0 0;
+  color: var(--color-text-danger, #ef4444);
+  overflow-wrap: anywhere;
+}
+
+.tp-report-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  margin-top: 10px;
+  padding: 0 9px;
+  border: 1px solid var(--color-border-secondary, rgba(148, 163, 184, 0.32));
+  border-radius: var(--tp-radius);
+  background: var(--color-background-secondary, #111827);
+  color: inherit;
+  font: inherit;
+}
+
+.tp-report-pick {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.tp-report-pick small {
+  margin-left: auto;
+  color: var(--color-text-secondary, #94a3b8);
+  white-space: nowrap;
+}
+
+.tp-run-strip {
+  flex: 0 0 auto;
+  max-height: 45vh;
+  overflow-y: auto;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--color-border-primary, rgba(148, 163, 184, 0.24));
+  background: var(--color-background-secondary, #111827);
+  color: var(--color-text-primary, #e2e8f0);
+}
+
+.tp-report-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tp-report-head h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.tp-changes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 14px 28px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tp-change {
+  display: flex;
+  gap: 9px;
+  min-width: 0;
+}
+
+.tp-change-mark {
+  flex: 0 0 12px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--color-text-secondary, #94a3b8);
+}
+
+.tp-change-mark.is-up,
+.tp-change-mark.is-down {
+  color: var(--tp-accent);
+}
+
+.tp-change-name,
+.tp-change-detail {
+  color: var(--color-text-secondary, #94a3b8);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tp-change-headline::first-letter {
+  text-transform: uppercase;
+}
+
+.tp-change-headline {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.tp-change.is-same .tp-change-headline {
+  font-weight: 400;
+}
+
+.tp-run-warnings {
+  margin-top: 14px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tp-run-warnings summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tp-run-warnings ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+@media (max-width: 560px) {
+  .tp-mcp-bar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 6px 8px;
+  }
+
+  .tp-reports-panel {
+    position: fixed;
+    top: 80px;
+    right: 10px;
+    left: 10px;
+    width: auto;
+  }
+}

@@ -2,19 +2,22 @@ import type { ChartConfig, DataGridViewMode, PivotConfig } from '@smallwebco/tin
 import type { RawAgentToolCall } from './agent-trace.js'
 import type { ClaimSource } from './claims.js'
 import type { HistoryEntry, RecordInput } from './history.js'
+import type { ReportNode, ReportRunner, ReportRunResult, SavedReport } from './reports.js'
 import type { SqlFormatter } from './sql-format.js'
 import type { RowFilter, StoredDataset } from './store.js'
-import type { AgentHint, AgentTraceItem, Fingerprint, NoteAttachment, SourceFile, SqlConnectorInfo, StepActor, StepCheck, StepRevision, StudioFile, StudioNote, StudioSnapshot, TraceStep } from './studio-protocol.js'
+import type { AgentHint, AgentTraceItem, Fingerprint, NoteAttachment, ReportFile, SourceFile, SqlConnectorInfo, StepActor, StepCheck, StepRevision, StudioFile, StudioNote, StudioSnapshot, TraceStep } from './studio-protocol.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { AgentBridge } from './agent-bridge.js'
 import { extractAgentTraceFromCalls } from './agent-trace.js'
+import { auditQueryResult } from './audit.js'
 import { checkClaims } from './claims.js'
 import { DuckDbRunner, quoteIdentifier, quoteLiteral, withinBudget } from './duckdb.js'
 import { HistoryStore, SESSIONS_DIR, UPLOADS_DIR } from './history.js'
 import { extractSqlLineage, normalizeStepProvenance } from './lineage.js'
 import { DataMemoryStore } from './memory.js'
+import { findReportRun, reportableOutputs, ReportStore, runReport, saveReport, summarizeReport, viewReportRun } from './reports.js'
 import { groupRuns } from './runs.js'
 import { sqlfluffDialectForSql, sqlfluffFormatter } from './sql-format.js'
 import { DatasetStore, DEFAULT_SESSION_KEY } from './store.js'
@@ -28,6 +31,8 @@ import { DatasetStore, DEFAULT_SESSION_KEY } from './store.js'
 export interface StudioQueryInput {
   sql: string
   name?: string
+  /** The id to store the result under, for a report that reads it by that name. */
+  datasetId?: string
   actor: StepActor
   why?: string
   ask?: string
@@ -268,6 +273,8 @@ export class Studio {
   private changeQueued = false
   /** Ways to reach the user's agent live; without one, notes wait for its next TinyPivot reply. */
   readonly agent = new AgentBridge(() => this.changed())
+  /** The outputs of the last report this conversation ran, which its answer may quote. */
+  private reportSources: ClaimSource[] = []
   private agentName?: string
   private agentBusy = false
   private agentHint?: AgentHint
@@ -554,7 +561,99 @@ export class Studio {
       agent: isLive
         ? { name: this.agentName ? agentLabel(this.agentName) : undefined, live: this.agent.live(), busy: this.agentBusy, ...(this.agentHint ? { hint: this.agentHint } : {}) }
         : { name: undefined, live: [], busy: false },
+      ...this.reportSnapshot(),
     }
+  }
+
+  private reportSnapshot(): Pick<StudioSnapshot, 'reports' | 'reportable' | 'reportRun'> {
+    if (!this.history.enabled)
+      return { reports: [], reportable: [] }
+    const reports = new ReportStore(this.history.dir).list()
+    const current = findReportRun(reports, this.sessionId)
+    return {
+      reports: reports.map(summarizeReport),
+      reportable: reportableOutputs(this.steps),
+      // The first run is the analysis the report was saved from, which has nothing to compare with.
+      ...(current?.run.comparedWith ? { reportRun: viewReportRun(current.report, current.run) } : {}),
+    }
+  }
+
+  /** Saves this session as a report that can run again on new files. */
+  async saveReport(options: { name: string, datasets?: string[], maxReports?: number }): Promise<SavedReport> {
+    const report = await saveReport(this, options)
+    this.changed()
+    return report
+  }
+
+  /** Runs a saved report in a session of its own, so its tables never mix with this one's. */
+  async runReport(reportId: string, options: { files?: Array<{ path: string, name?: string }>, deepAudit?: boolean } = {}): Promise<ReportRunResult> {
+    const result = await runReport(this.history, reportId, { ...options, createRunner: () => this.reportRunner() })
+    this.reportSources = result.outputs.map(dataset => ({ name: dataset.name, rows: dataset.rows, dimensions: viewDimensions(dataset), measures: viewMeasures(dataset) }))
+    this.changed()
+    return result
+  }
+
+  deleteReport(reportId: string): boolean {
+    const removed = this.history.enabled && new ReportStore(this.history.dir).remove(reportId)
+    this.changed()
+    return removed
+  }
+
+  private reportRunner(): ReportRunner {
+    // The session's own connection: another session may be reading a table of the same name.
+    const studio = new Studio(new DatasetStore({ maxRowsPerDataset: Number.POSITIVE_INFINITY, savingsPath: null }), {
+      history: this.history,
+      memory: this.memory,
+      duck: this.duck.fork(),
+      formatSql: this.formatSql,
+    })
+    studio.copyRerunsFrom(this)
+    return {
+      sessionId: studio.sessionId,
+      history: studio.history,
+      duck: studio.duck,
+      recentSteps: () => studio.recentSteps(),
+      getStepDataset: stepId => studio.getStepDataset(stepId),
+      runReportNode: (node, { ask }) => studio.runReportNode(node, ask),
+      adoptFile: file => studio.adoptUpload(file),
+      discard: () => studio.discardSession(),
+      audit: (dataset, sql, deep) => auditQueryResult({ sql, dataset, duck: studio.duck, views: studio.queryViews(), deep }),
+    }
+  }
+
+  /** Rebuilds one table of a report under the id it had, so SQL that reads it by name still does. */
+  private async runReportNode(node: ReportNode, ask: string): Promise<StoredDataset> {
+    const view = { viewMode: node.viewMode, chartConfig: node.chartConfig, pivotConfig: node.pivotConfig }
+    if (node.kind === 'sql') {
+      const { dataset } = await this.runQuery({ sql: node.sql!, name: node.name, datasetId: node.datasetId, actor: 'user', why: node.why, ask, connector: node.connector, ...view })
+      return dataset
+    }
+    const load = (sheet?: string) => this.store.loadFromFile(node.file!, node.name, { id: node.datasetId, where: node.where, sheet })
+    // A new workbook often names its sheet after the month, so fall back to its first one.
+    const loaded = node.sheet ? await load(node.sheet).catch(() => load()) : await load()
+    const dataset = this.store.updateView(loaded.id, view) ?? loaded
+    this.remember(dataset, { kind: 'file', source: dataset.source, where: node.where })
+    this.recordDatasetStep(dataset, { actor: 'user', tool: 'load_file', why: node.why, ask, file: dataset.source, where: node.where, sheet: loaded.loadedSheet })
+    return dataset
+  }
+
+  /** Copies a file dropped into another session's uploads into this one's, so it is kept as long as this session is. */
+  private adoptUpload(file: ReportFile): ReportFile {
+    if (!file.path.startsWith(path.join(this.history.dir, UPLOADS_DIR) + path.sep))
+      return file
+    const saved = this.saveFile(file.name, fs.readFileSync(file.path))
+    return { name: file.name, path: saved.path }
+  }
+
+  /** Removes the trace and files of a session whose run failed. */
+  private discardSession(): void {
+    fs.rmSync(this.traceFile, { force: true })
+    fs.rmSync(path.join(this.history.dir, UPLOADS_DIR, this.sessionId), { recursive: true, force: true })
+  }
+
+  /** The file a drop into this Studio was saved as. */
+  uploadedFile(id: string): StudioFile | undefined {
+    return this.files.get(id)
   }
 
   /**
@@ -577,7 +676,7 @@ export class Studio {
       if (!entry)
         continue
       try {
-        const rows = entry.kind === 'file'
+        const rows = entry.kind === 'file' && !entry.rowsFile
           ? (await this.store.loadFromFile(entry.source, entry.name, { sessionKey, keepExisting: true, where: entry.where })).rows
           : this.history.readRows(entry)
         const ds = this.store.register({
@@ -718,7 +817,7 @@ export class Studio {
   }
 
   /** Records a step about a dataset, filling in its name, size, columns, fingerprint, view and saved pull. */
-  recordDatasetStep(dataset: StoredDataset, step: Pick<TraceStep, 'actor' | 'tool' | 'why' | 'ask' | 'sql' | 'file' | 'where' | 'transforms' | 'agentTrace'>): TraceStep {
+  recordDatasetStep(dataset: StoredDataset, step: Pick<TraceStep, 'actor' | 'tool' | 'why' | 'ask' | 'sql' | 'file' | 'where' | 'sheet' | 'transforms' | 'agentTrace'>): TraceStep {
     const source = step.file ? sourceFile(step.file) : undefined
     return this.record({
       ...step,
@@ -838,6 +937,7 @@ export class Studio {
     })
     const recordedTool = result.connectorId === 'duckdb' ? 'query' : result.connectorId
     const dataset = this.store.register({
+      id: input.datasetId,
       name: input.name ?? (input.actor === 'user' ? 'Your query' : 'SQL query'),
       source: input.sql,
       ingestionMode: 'direct',
@@ -1092,7 +1192,8 @@ export class Studio {
    * returns how a message can refer to it. Only files saved here can be attached to a message.
    */
   saveFile(name: string, bytes: Buffer): StudioFile {
-    const dir = path.join(this.history.dir, UPLOADS_DIR, this.sessionId)
+    // A folder per file, so two with one name both keep it.
+    const dir = path.join(this.history.dir, UPLOADS_DIR, this.sessionId, nextId('drop'))
     fs.mkdirSync(dir, { recursive: true })
     const safeName = path.basename(name).replace(/[^\w.-]+/g, '-').slice(-120) || 'file'
     const file: StudioFile = {
@@ -1100,7 +1201,7 @@ export class Studio {
       name: path.basename(name).slice(0, 200) || 'file',
       kind: fileKind(name),
       bytes: bytes.length,
-      path: path.join(dir, `${Date.now().toString(36)}-${safeName}`),
+      path: path.join(dir, safeName),
     }
     fs.writeFileSync(file.path, bytes)
     this.files.set(file.id, file)
@@ -1151,7 +1252,7 @@ export class Studio {
     const ask = options.ask?.trim().slice(0, 300) || undefined
     const lastRun = groupRuns(this.steps).at(-1)
     const attachAsk = ask && ask !== lastRun?.prompt ? ask : undefined
-    const claims = checkClaims(answer, this.datasetsSinceLastAsk(sessionKey))
+    const claims = checkClaims(answer, [...this.datasetsSinceLastAsk(sessionKey), ...this.reportSources])
     return this.record({
       actor: 'agent',
       tool: 'reply',

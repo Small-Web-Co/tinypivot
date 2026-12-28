@@ -19,6 +19,7 @@ import { INTERACTIVE_ROW_LIMIT, ROW_PAGE_SIZE } from '../src/limits'
 import { rowAttachment, sliceAttachment, viewAttachment } from './attachments'
 import { postToStudio } from './companionApi'
 import { sanitizeSvgCloneForExport, unfocusChart } from './exportChartImage'
+import { ReportRunStrip, ReportsMenu } from './ReportsPanel'
 import { collectSessionOutputs, resolveActiveOutputIndex } from './runs'
 import { ShareCardModal } from './ShareCardModal'
 import { extractSocialCardSource } from './socialCard'
@@ -1471,6 +1472,15 @@ export function McpApp() {
         </div>
 
         <div className="tp-mcp-bar-right">
+          {studio && (
+            <ReportsMenu
+              snapshot={studio}
+              tier={tier}
+              onOpenSession={handleSelectSession}
+              onUpgrade={handleOpenUpgrade}
+              notify={showToast}
+            />
+          )}
           {studio && !simpleStudio && (
             <button
               type="button"
@@ -1949,7 +1959,14 @@ export function McpApp() {
         </div>
       )}
 
-      {studio && studio.liveSessionId && studio.sessionId !== studio.liveSessionId && (
+      {studio?.reportRun && (
+        <ReportRunStrip
+          run={studio.reportRun}
+          onClose={studio.liveSessionId && studio.sessionId !== studio.liveSessionId ? () => handleSelectSession(studio.liveSessionId!) : undefined}
+        />
+      )}
+
+      {studio && !studio.reportRun && studio.liveSessionId && studio.sessionId !== studio.liveSessionId && (
         <div className="tp-session-banner" role="status">
           <span>
             <strong>Saved session</strong>

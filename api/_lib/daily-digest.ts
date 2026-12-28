@@ -1045,6 +1045,11 @@ const PRO_GATE_META: Record<string, ProGateDescription> = {
     kind: 'soft teaser',
     meaning: 'Triggered Pro deep relational trap profiling.',
   },
+  unlimited_reports: {
+    label: 'Second Saved Report',
+    kind: 'hard block',
+    meaning: 'Tried to save another report on Free, which keeps one.',
+  },
   recursive_memory: {
     label: 'Recursive Data Memory',
     kind: 'soft teaser',

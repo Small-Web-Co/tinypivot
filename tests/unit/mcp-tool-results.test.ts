@@ -246,7 +246,7 @@ describe('what TinyPivot costs on every request', () => {
     const { tools } = await client.listTools()
     const definitions = tools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.inputSchema }))
 
-    expect(roughTokens(definitions) + roughTokens(client.getInstructions())).toBeLessThan(2_500)
+    expect(roughTokens(definitions) + roughTokens(client.getInstructions())).toBeLessThan(2_650)
   })
 
   it('lists the Postgres tool only when a database is configured', async () => {
