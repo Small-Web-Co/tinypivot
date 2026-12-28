@@ -768,7 +768,8 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
                     </div>
                   )}
             {visualMode === 'chart' && rows.length > 0 && (chartMetaFooter.sourceLabel || chartMetaFooter.filters.length > 0) && (
-              <div className="tp-visual-footer" aria-label="Chart source and filters">
+              // Shown in the lane beside SQL instead. Kept here, unseen, for the caption on exported images.
+              <div className="tp-visual-footer" aria-hidden="true">
                 {chartMetaFooter.sourceLabel && (
                   <span className="tp-visual-footer-line">
                     <strong>Source:</strong>

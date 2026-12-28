@@ -1433,7 +1433,7 @@ function detectDialect(sql: string, tool?: string, traceDialect?: string): { id:
     return fromTrace
   if (/\b(?:IFF|TO_TIMESTAMP_NTZ|NVL|TRY_TO_NUMBER|DATEADD|DATEDIFF)\s*\(/i.test(sql))
     return { id: 'snowflake', label: 'Snowflake SQL' }
-  if (/::(?:int|integer|bigint|numeric|text|varchar|date|timestamp|float|boolean)\b/i.test(sql))
+  if (!readsLocalFile(sql) && /::(?:int|integer|bigint|numeric|text|varchar|date|timestamp|float|boolean)\b/i.test(sql))
     return { id: 'postgres', label: 'PostgreSQL SQL' }
   if (/`[\w-]+\.[\w-]+\.[\w-]+`/.test(sql))
     return { id: 'bigquery', label: 'BigQuery SQL' }
@@ -1813,13 +1813,18 @@ function unwrapCopyQueryInLineage(rawSql: string): { sql: string, outputFile?: s
   }
 }
 
+/** `FROM 'orders.csv'` is DuckDB, whose casts look just like Postgres's. */
+export function readsLocalFile(sql: string): boolean {
+  return /\b(?:FROM|JOIN)\s+'[^']+\.(?:csv|tsv|parquet|json|jsonl|ndjson)'/i.test(sql)
+}
+
 function inferDialectBadgeInLineage(hint: string, sql: string): { badge: string, dialect: string } {
   const lower = hint.toLowerCase()
   if (lower.includes('snowflake') || /\b(?:snowsql|snow\s+sql)\b/i.test(hint) || /\b(?:IFF|TO_TIMESTAMP_NTZ|TRY_TO_NUMBER)\s*\(/i.test(sql))
     return { badge: 'SNOWFLAKE', dialect: 'Snowflake SQL' }
   if (lower.includes('bigquery') || /\bbq\s+query\b/i.test(hint) || /`[\w-]+\.[\w-]+\.[\w-]+`/.test(sql))
     return { badge: 'BIGQUERY', dialect: 'BigQuery SQL' }
-  if (lower.includes('postgres') || /\bpsql\b/i.test(hint) || /::(?:int|integer|bigint|numeric|text|varchar|date|timestamp)\b/i.test(sql))
+  if (lower.includes('postgres') || /\bpsql\b/i.test(hint) || (!readsLocalFile(sql) && /::(?:int|integer|bigint|numeric|text|varchar|date|timestamp)\b/i.test(sql)))
     return { badge: 'POSTGRES', dialect: 'PostgreSQL SQL' }
   if (lower.includes('databricks'))
     return { badge: 'DATABRICKS', dialect: 'Databricks SQL' }
@@ -1827,7 +1832,7 @@ function inferDialectBadgeInLineage(hint: string, sql: string): { badge: string,
     return { badge: 'CLICKHOUSE', dialect: 'ClickHouse SQL' }
   if (lower.includes('mysql'))
     return { badge: 'MYSQL', dialect: 'MySQL SQL' }
-  if (lower.includes('duckdb') || /\bread_(?:csv|parquet|json)(?:_auto)?\s*\(/i.test(sql))
+  if (lower.includes('duckdb') || readsLocalFile(sql) || /\bread_(?:csv|parquet|json)(?:_auto)?\s*\(/i.test(sql))
     return { badge: 'DUCKDB', dialect: 'DuckDB SQL' }
   if (/\b(?:FROM|JOIN)\s+[A-Z_][\w$]*\.[A-Z_][\w$]*\.[A-Z_][\w$]*/i.test(sql))
     return { badge: 'WAREHOUSE SQL', dialect: 'Warehouse SQL' }
