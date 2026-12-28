@@ -62,9 +62,9 @@ function aiProxyPlugin(): Plugin {
         // Get default model based on provider
         const getDefaultModel = () => {
           if (isAnthropic)
-            return 'claude-3-haiku-20240307'
+            return 'claude-haiku-5-5'
           if (isOpenRouter)
-            return 'anthropic/claude-3-haiku'
+            return 'anthropic/claude-haiku-5.5'
           return 'gpt-4o-mini'
         }
 
@@ -88,6 +88,7 @@ function aiProxyPlugin(): Plugin {
                 model,
                 max_tokens: 2048,
                 messages,
+                ...(/claude-haiku-5[.-]5/.test(model) ? { reasoning: { effort: 'none' } } : {}),
               }),
             })
 
@@ -114,6 +115,8 @@ function aiProxyPlugin(): Plugin {
                   role: m.role === 'system' ? 'user' : m.role,
                   content: m.content,
                 })),
+                // Haiku 5.5 thinks by default, billed as output; one query does not need it.
+                ...(/claude-haiku-5[.-]5/.test(model) ? { thinking: { type: 'disabled' } } : {}),
               }),
             })
 
@@ -123,7 +126,7 @@ function aiProxyPlugin(): Plugin {
             }
 
             const data = await apiRes.json()
-            response = data.content?.[0]?.text || 'No response generated'
+            response = data.content?.find((block: { type?: string }) => block.type === 'text')?.text || 'No response generated'
           }
           else {
             // OpenAI
@@ -247,8 +250,9 @@ export default defineConfig(({ mode }) => {
         '@': resolve(__dirname, 'packages/vue/src'),
         'tinypivot/style.css': resolve(__dirname, 'packages/vue/src/style.css'),
         'tinypivot': resolve(__dirname, 'packages/vue/src/index.ts'),
-        // Subpath first: the bare-package entry below would otherwise swallow '/d3'.
+        // Subpaths first: the bare-package entry below would otherwise swallow them.
         '@smallwebco/tinypivot-core/d3': resolve(__dirname, 'packages/core/src/d3/index.ts'),
+        '@smallwebco/tinypivot-core/echarts': resolve(__dirname, 'packages/core/src/echarts/index.ts'),
         '@smallwebco/tinypivot-core': resolve(__dirname, 'packages/core/src/index.ts'),
       },
     },

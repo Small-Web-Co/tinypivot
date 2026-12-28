@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { CHART_SETTLE_EVENT } from '@smallwebco/tinypivot-core'
 import { describe, expect, it } from 'vitest'
 import { Workbook as LiteWorkbook } from '../../packages/mcp/app/exceljs-stub'
 import { sanitizeSvgCloneForExport, unfocusChart } from '../../packages/mcp/app/exportChartImage'
@@ -86,52 +87,13 @@ describe('socialCard helpers', () => {
     expect(manifest.description).toMatch(/Postgres/i)
   })
 
-  it('unfocuses live chart hover/focus state and strips ApexCharts crosshairs & hover filters on export', () => {
+  it('asks every chart to clear its hover state before the export copies it', () => {
     const host = document.createElement('div')
-    host.innerHTML = `
-      <div class="apexcharts-canvas apexcharts-tooltip-active">
-        <svg class="apexcharts-svg" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <filter id="SvgjsFilter1002">
-              <feColorMatrix type="matrix" values="2 0 0 0 0 0 2 0 0 0 0 0 2 0 0 0 0 0 1 0" in="SourceGraphic" result="brightness"/>
-            </filter>
-          </defs>
-          <g class="apexcharts-inner">
-            <rect class="apexcharts-xcrosshairs apexcharts-active" x="120" y="0" width="60" height="200" fill="#b1b9c4"/>
-            <line class="apexcharts-ycrosshairs apexcharts-active" x1="0" y1="80" x2="400" y2="80"/>
-            <path class="apexcharts-bar-area" selected="true" filter="url(#SvgjsFilter1002)" d="M10,10H40V200H10Z"/>
-            <path class="apexcharts-marker" default-marker-size="0" d="M10,10A5,5 0 1,0 20,10Z"/>
-            <path class="apexcharts-marker" default-marker-size="6" d="M50,50A6,6 0 1,0 62,50Z"/>
-          </g>
-        </svg>
-        <div class="apexcharts-tooltip apexcharts-active">Tooltip</div>
-      </div>
-    `
-    document.body.appendChild(host)
-    let mouseLeaveFired = false
-    host.querySelector('.apexcharts-bar-area')?.addEventListener('mouseleave', () => {
-      mouseLeaveFired = true
-    })
-
+    host.innerHTML = '<div class="vpg-d3-host"><svg xmlns="http://www.w3.org/2000/svg"></svg></div>'
+    let settled = 0
+    host.querySelector('.vpg-d3-host')!.addEventListener(CHART_SETTLE_EVENT, () => settled++)
     unfocusChart(host)
-    expect(mouseLeaveFired).toBe(true)
-    expect(host.querySelector('.apexcharts-xcrosshairs')?.classList.contains('apexcharts-active')).toBe(false)
-    expect(host.querySelector('.apexcharts-tooltip')?.classList.contains('apexcharts-active')).toBe(false)
-    expect(host.querySelector('.apexcharts-canvas')?.classList.contains('apexcharts-tooltip-active')).toBe(false)
-
-    const svg = host.querySelector('svg') as SVGSVGElement
-    const clone = svg.cloneNode(true) as SVGSVGElement
-    sanitizeSvgCloneForExport(clone)
-
-    expect(clone.querySelector('.apexcharts-xcrosshairs')).toBeNull()
-    expect(clone.querySelector('.apexcharts-ycrosshairs')).toBeNull()
-    expect(clone.querySelector('.apexcharts-bar-area')?.getAttribute('selected')).toBeNull()
-    expect(clone.querySelector('feColorMatrix[result="brightness"]')?.getAttribute('values')).toContain('1 0 0 0 0')
-    // Hover-only marker (default-marker-size=0) removed; real scatter marker (size=6) kept.
-    expect(clone.querySelectorAll('.apexcharts-marker')).toHaveLength(1)
-    expect(clone.querySelector('.apexcharts-marker')?.getAttribute('default-marker-size')).toBe('6')
-
-    host.remove()
+    expect(settled).toBe(1)
   })
 
   it('strips D3 focus-dimming and hover crosshair state before export', () => {

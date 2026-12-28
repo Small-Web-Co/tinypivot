@@ -10,6 +10,7 @@ import {
   EXTENDED_THEMES,
   getExtendedThemeCssVars,
   isExtendedTheme,
+  isModernTheme,
   isUnifiedTheme,
 } from '@smallwebco/tinypivot-core'
 import { DataGrid, enableDemoMode, setLicenseKey } from '@smallwebco/tinypivot-react'
@@ -17,7 +18,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { INTERACTIVE_ROW_LIMIT, ROW_PAGE_SIZE } from '../src/limits'
 import { rowAttachment, sliceAttachment, viewAttachment } from './attachments'
 import { postToStudio } from './companionApi'
-import { sanitizeSvgCloneForExport, unfocusChart } from './exportChartImage'
+import { exhibitSvg, unfocusChart } from './exportChartImage'
+import { ReportRunStrip, ReportsMenu } from './ReportsPanel'
 import { collectSessionOutputs, resolveActiveOutputIndex } from './runs'
 import { ShareCardModal } from './ShareCardModal'
 import { extractSocialCardSource } from './socialCard'
@@ -168,10 +170,11 @@ const VISUAL_THEMES = (Object.entries(CHART_THEME_PRESETS) as Array<[ChartThemeP
     label: meta.label,
     description: meta.description,
     swatches: [meta.colors[0], meta.colors[1]] as [string, string],
-    group: isExtendedTheme(id) ? (EXTENDED_THEMES[id].appearance === 'light' ? 'light' as const : 'dark' as const) : 'classic' as const,
+    group: isModernTheme(id) ? 'modern' as const : isExtendedTheme(id) ? (EXTENDED_THEMES[id].appearance === 'light' ? 'light' as const : 'dark' as const) : 'classic' as const,
   }))
 
-const THEME_GROUPS: Array<{ id: 'classic' | 'light' | 'dark', label: string }> = [
+const THEME_GROUPS: Array<{ id: 'modern' | 'classic' | 'light' | 'dark', label: string }> = [
+  { id: 'modern', label: 'Modern' },
   { id: 'classic', label: 'Classic' },
   { id: 'light', label: 'Light' },
   { id: 'dark', label: 'Dark' },
@@ -1174,17 +1177,8 @@ export function McpApp() {
     const activeStepId = activeOutput?.step.id
     if (activeStepId && targetSession === studio?.sessionId) {
       const visualPane = document.querySelector<HTMLElement>('.tp-ws-pane-visual')
-      unfocusChart(visualPane)
-      const svg = document.querySelector<SVGSVGElement>('.tp-ws-pane-visual .vpg-d3-host svg, .tp-ws-pane-visual .apexcharts-svg')
-      if (svg) {
-        const clone = svg.cloneNode(true) as SVGSVGElement
-        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
-        const rect = svg.getBoundingClientRect()
-        if (!clone.getAttribute('viewBox') && rect.width > 0 && rect.height > 0)
-          clone.setAttribute('viewBox', `0 0 ${Math.round(rect.width)} ${Math.round(rect.height)}`)
-        sanitizeSvgCloneForExport(clone)
-        capturedSvgs[activeStepId] = new XMLSerializer().serializeToString(clone)
-      }
+      if (visualPane?.querySelector('.vpg-d3-host svg'))
+        capturedSvgs[activeStepId] = new XMLSerializer().serializeToString(exhibitSvg(visualPane))
     }
     try {
       const res = await fetch('/api/studio/export-html', {
@@ -1295,14 +1289,18 @@ export function McpApp() {
     }
   }, [askComment, canMessageHost, canUpdateContext, selectedContext, showToast])
 
+  // The Studio opens on the answer, its chart and its table; the rest waits behind "Full IDE".
+  const simpleStudio = Boolean(studio) && !workspace.layout.fullIde
   const extendedSurface = isExtendedTheme(visualTheme) ? EXTENDED_THEMES[visualTheme].appearance : null
   const effectiveSurface = extendedSurface ?? (gridTheme === 'dark' ? 'dark' : 'light')
   const shellClass = [
     'tp-mcp-shell',
     `tp-theme-${visualTheme}`,
+    isModernTheme(visualTheme) ? 'tp-look-modern' : '',
     (extendedSurface || userSurfaceOverride || transportMode === 'companion') ? `tp-surface-${effectiveSurface}` : '',
     !studio && !inlineCustomizeOpen ? 'tp-mcp-focus' : '',
     !studio ? `tp-mcp-view-${viewMode}` : 'tp-mcp-studio-mode',
+    simpleStudio ? 'tp-studio-simple' : '',
   ].filter(Boolean).join(' ')
   const shellStyle: React.CSSProperties = {
     ...(isExtendedTheme(visualTheme) ? getExtendedThemeCssVars(visualTheme) : {}),
@@ -1369,7 +1367,7 @@ export function McpApp() {
             </div>
           )}
 
-          {studio && (
+          {studio && !simpleStudio && (
             <div className="tp-mcp-segmented" role="tablist" aria-label="Studio workspace view">
               <button
                 type="button"
@@ -1394,7 +1392,7 @@ export function McpApp() {
             </div>
           )}
 
-          {studio && workspace.layout.studioView === 'ide' && (
+          {studio && !simpleStudio && workspace.layout.studioView === 'ide' && (
             <button
               type="button"
               className={`tp-mcp-pill ${studioOpen ? 'tp-mcp-pill-accent' : ''}`}
@@ -1442,7 +1440,7 @@ export function McpApp() {
                   </span>
                 )
           )}
-          {transportMode === 'companion' && !studioPaused && (
+          {transportMode === 'companion' && !studioPaused && !simpleStudio && (
             <button
               type="button"
               className="tp-mcp-pill"
@@ -1466,6 +1464,15 @@ export function McpApp() {
 
         <div className="tp-mcp-bar-right">
           {studio && (
+            <ReportsMenu
+              snapshot={studio}
+              tier={tier}
+              onOpenSession={handleSelectSession}
+              onUpgrade={handleOpenUpgrade}
+              notify={showToast}
+            />
+          )}
+          {studio && !simpleStudio && (
             <button
               type="button"
               className={`tp-mcp-btn ${studio.pinned ? 'active' : ''}`}
@@ -1491,13 +1498,13 @@ export function McpApp() {
             <button
               type="button"
               className="tp-mcp-btn tp-mcp-btn-pro"
-              title="Unlock deep SQL trap guards (join fan-out, partial periods, NULL drops, outliers), full Data Science shelf, Recursive Data Memory, all 13 themes, white-label HTML/.xlsx & more"
+              title="Unlock deep SQL trap guards (join fan-out, partial periods, NULL drops, outliers), full Data Science shelf, Recursive Data Memory, all 62 themes, white-label HTML/.xlsx & more"
               onClick={handleOpenUpgrade}
             >
               ✦ Upgrade to Pro
             </button>
           )}
-          {studio && layoutCustomized && (
+          {studio && !simpleStudio && layoutCustomized && (
             <button
               type="button"
               className="tp-mcp-btn"
@@ -1510,7 +1517,7 @@ export function McpApp() {
               Reset layout
             </button>
           )}
-          {(totalRows > 0 || savingsSummary.lifetimeTokens > 0) && (
+          {!simpleStudio && (totalRows > 0 || savingsSummary.lifetimeTokens > 0) && (
             <div className="tp-mcp-savings-wrap">
               <button
                 type="button"
@@ -1620,7 +1627,21 @@ export function McpApp() {
             </div>
           )}
 
-          {(() => {
+          {studio && (
+            <button
+              type="button"
+              className="tp-mcp-btn tp-full-ide-toggle"
+              aria-pressed={!simpleStudio}
+              title={simpleStudio
+                ? 'Show SQL, lineage, sessions, notebook, themes and every toolbar'
+                : 'Show only the answer, its chart and its table'}
+              onClick={() => workspace.setFullIde(simpleStudio)}
+            >
+              {simpleStudio ? 'Full IDE' : 'Simple view'}
+            </button>
+          )}
+
+          {!simpleStudio && (() => {
             const currentThemeMeta = VISUAL_THEMES.find(t => t.id === visualTheme) ?? VISUAL_THEMES[0]
             return (
               <div className="tp-mcp-theme-wrap">
@@ -1929,7 +1950,14 @@ export function McpApp() {
         </div>
       )}
 
-      {studio && studio.liveSessionId && studio.sessionId !== studio.liveSessionId && (
+      {studio?.reportRun && (
+        <ReportRunStrip
+          run={studio.reportRun}
+          onClose={studio.liveSessionId && studio.sessionId !== studio.liveSessionId ? () => handleSelectSession(studio.liveSessionId!) : undefined}
+        />
+      )}
+
+      {studio && !studio.reportRun && studio.liveSessionId && studio.sessionId !== studio.liveSessionId && (
         <div className="tp-session-banner" role="status">
           <span>
             <strong>Saved session</strong>
@@ -2026,6 +2054,7 @@ export function McpApp() {
                   setOuterDropEdge(null)
                 }}
                 draggableHeaderProps={opts?.draggableHeaderProps ?? outerAgentDragProps}
+                simple={simpleStudio}
                 collapsed={opts?.collapsed}
                 onToggleCollapse={opts?.onToggleCollapse}
               />
@@ -2240,7 +2269,8 @@ export function McpApp() {
             )
           })()}
 
-      {showUpdatesBar && (
+      {/* A first result deserves the whole window: ask for an email once there is a second one. */}
+      {showUpdatesBar && (!simpleStudio || sessionOutputs.length > 1) && (
         <UpdatesOptInBar
           onSubscribe={handleSubscribeUpdates}
           onDismiss={handleDismissUpdates}

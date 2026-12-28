@@ -21,13 +21,13 @@
       "environmentVariables": [
         {
           "name": "TINYPIVOT_LICENSE_KEY",
-          "description": "Optional TinyPivot MCP Pro/Team license key (TP-MCPP-* or TP-MCPT-*) unlocking deep SQL & statistical guardrails, full Data Science shelf (SRM/Holm, regression, cohorts, anomalies), Recursive Data Memory, all 13 visual themes, drill-through, and white-label HTML/Excel export. Free tier works out of the box with unlimited local rows and direct read-only warehouse connectors.",
+          "description": "Optional TinyPivot MCP Pro/Team license key (TP-MCPP-* or TP-MCPT-*) unlocking direct read-only warehouse connections, deep SQL & statistical guardrails, full Data Science shelf (SRM/Holm, regression, cohorts, anomalies), Recursive Data Memory, all 13 visual themes, drill-through, and white-label HTML/Excel export. Free tier works out of the box with unlimited local rows.",
           "isRequired": false,
           "isSecret": true
         },
         {
           "name": "DATABASE_URL",
-          "description": "Optional PostgreSQL connection string for direct read-only query_postgres (included in Free). BigQuery, Snowflake, Databricks, ClickHouse, and MySQL are also supported directly via env vars or load_file / load_data.",
+          "description": "Optional PostgreSQL connection string for direct read-only query_postgres (requires Pro). BigQuery, Snowflake, Databricks, ClickHouse, and MySQL are also supported directly via env vars or load_file / load_data.",
           "isRequired": false,
           "isSecret": true
         },

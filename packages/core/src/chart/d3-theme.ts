@@ -1,10 +1,11 @@
 /**
  * Theme tokens for the D3-rendered charts. Built from the same `ChartLook`
  * (surface from the grid theme, style from the chart preset) and palette that
- * drive the ApexCharts types, so both renderers read as one system.
+ * drive the ECharts types, so both renderers read as one system.
  */
 import type { ChartLook, ChartPatternStyle } from '../theme/index.js'
 import type { ChartThemePreset } from '../types/index.js'
+import { isModernTheme } from '../theme/extended-themes.js'
 import { getChartThemeColors } from './index.js'
 
 export const CHART_FONT_MONO = 'ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace'
@@ -76,7 +77,7 @@ const SEQUENTIAL_STEPS = [0.14, 0.34, 0.55, 0.77, 1]
 
 /**
  * Resolve D3 tokens for a chart. `colors` overrides the preset palette
- * (`ChartOptions.colors`), as it does for ApexCharts.
+ * (`ChartOptions.colors`).
  */
 export function getD3ChartTheme(look: ChartLook, preset: ChartThemePreset, colors?: string[]): D3ChartTheme {
   const palette = colors && colors.length > 0 ? colors : getChartThemeColors(preset, 16)
@@ -85,7 +86,7 @@ export function getD3ChartTheme(look: ChartLook, preset: ChartThemePreset, color
   const ink = look.foreColor
   return {
     isDark: look.isDark,
-    fontMono: CHART_FONT_MONO,
+    fontMono: isModernTheme(preset) ? CHART_FONT_SANS : CHART_FONT_MONO,
     fontLabel: MONO_LABEL_PRESETS.has(preset) ? CHART_FONT_MONO : CHART_FONT_SANS,
     fontDisplay: SERIF_DISPLAY_PRESETS.has(preset) ? CHART_FONT_SERIF : MONO_LABEL_PRESETS.has(preset) ? CHART_FONT_MONO : CHART_FONT_SANS,
     ink,

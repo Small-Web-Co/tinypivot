@@ -242,8 +242,8 @@ export function extractSQLFromResponse(response: string): string | null {
   if (match && match[1]) {
     const sql = match[1].trim()
 
-    // Validate it's a SELECT statement
-    if (!sql.toUpperCase().startsWith('SELECT')) {
+    // Only read queries: a SELECT, or a WITH that the prompt asks for in complex analysis
+    if (!/^(?:SELECT|WITH)\b/i.test(sql)) {
       return null
     }
 

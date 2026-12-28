@@ -47,6 +47,11 @@ export interface TerminalFormatOptions {
    * so charts use an open-right layout and pivots use native GFM tables that stay aligned on mobile.
    */
   framed?: boolean
+  /**
+   * Draw charts as text cards. On unless set to false, which gives the model the chart's numbers
+   * instead (see `formatChartFacts`). Pivot tables are written out either way.
+   */
+  drawCharts?: boolean
   /** Remind the model, in a terminal, to show the card to the user. Off when cards are not reprinted. */
   reprintNote?: boolean
   /**

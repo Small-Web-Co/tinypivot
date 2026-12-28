@@ -1,15 +1,27 @@
 /**
- * TinyPivot React - D3 chart host.
- * Loads the D3 renderer on first use and keeps it in sync with the chart spec.
+ * TinyPivot React - chart host.
+ * Loads the engine that draws the chart type on first use and keeps it in sync with the spec.
  */
 import type { D3ChartHandle, D3ChartSpec } from '@smallwebco/tinypivot-core/d3'
+import { isD3ChartConfig } from '@smallwebco/tinypivot-core'
 import React, { useEffect, useRef, useState } from 'react'
 
-interface D3ChartProps {
+interface ChartHostProps {
   spec: D3ChartSpec
 }
 
-export function D3Chart({ spec }: D3ChartProps) {
+const loadMount = {
+  d3: () => import('@smallwebco/tinypivot-core/d3').then(m => m.mountD3Chart),
+  echarts: () => import('@smallwebco/tinypivot-core/echarts').then(m => m.mountEChart),
+}
+
+export function ChartHost({ spec }: ChartHostProps) {
+  const engine = isD3ChartConfig(spec.config) ? 'd3' : 'echarts'
+  // A new engine starts from an empty host.
+  return <MountedChart key={engine} engine={engine} spec={spec} />
+}
+
+function MountedChart({ spec, engine }: ChartHostProps & { engine: keyof typeof loadMount }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const handleRef = useRef<D3ChartHandle | null>(null)
   const specRef = useRef(spec)
@@ -18,10 +30,10 @@ export function D3Chart({ spec }: D3ChartProps) {
 
   useEffect(() => {
     let cancelled = false
-    import('@smallwebco/tinypivot-core/d3')
-      .then(({ mountD3Chart }) => {
+    loadMount[engine]()
+      .then((mount) => {
         if (!cancelled && hostRef.current)
-          handleRef.current = mountD3Chart(hostRef.current, specRef.current)
+          handleRef.current = mount(hostRef.current, specRef.current)
       })
       .catch((error: unknown) => {
         if (!cancelled)
@@ -32,7 +44,7 @@ export function D3Chart({ spec }: D3ChartProps) {
       handleRef.current?.destroy()
       handleRef.current = null
     }
-  }, [])
+  }, [engine])
 
   useEffect(() => {
     handleRef.current?.update(spec)

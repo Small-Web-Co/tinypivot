@@ -111,9 +111,9 @@ export interface TinyPivotHandlerOptions {
    * Priority: options.model > AI_MODEL env var > cheap default per provider
    *
    * Defaults (cheap/fast):
-   * - Anthropic: claude-3-haiku-20240307
+   * - Anthropic: claude-haiku-5-5
    * - OpenAI: gpt-4o-mini
-   * - OpenRouter: anthropic/claude-3-haiku
+   * - OpenRouter: anthropic/claude-haiku-5.5
    *
    * @example 'claude-sonnet-4-20250514', 'gpt-4o'
    */
@@ -192,9 +192,9 @@ function detectProvider(apiKey: string): AIProvider {
  * Get provider configuration
  *
  * Default models are intentionally cheap/fast for cost-efficiency:
- * - Anthropic: claude-3-haiku (cheapest Claude model)
+ * - Anthropic: claude-haiku-5-5 (cheapest Claude model)
  * - OpenAI: gpt-4o-mini (cheapest GPT-4 class model)
- * - OpenRouter: anthropic/claude-3-haiku (cheapest via OpenRouter)
+ * - OpenRouter: anthropic/claude-haiku-5.5 (cheapest via OpenRouter)
  *
  * Override with AI_MODEL env var or `model` option for better quality.
  */
@@ -204,15 +204,16 @@ function getProviderConfig(provider: AIProvider): ProviderConfig {
       return {
         provider: 'anthropic',
         endpoint: 'https://api.anthropic.com/v1/messages',
-        defaultModel: 'claude-3-haiku-20240307',
+        defaultModel: 'claude-haiku-5-5',
         buildHeaders: apiKey => ({
           'Content-Type': 'application/json',
           'x-api-key': apiKey,
           'anthropic-version': '2023-06-01',
         }),
         extractContent: (data: unknown) => {
-          const d = data as { content?: Array<{ text?: string }> }
-          return d.content?.[0]?.text || ''
+          // A reply can open with thinking blocks, so pick the text by type rather than by position.
+          const d = data as { content?: Array<{ type?: string, text?: string }> }
+          return d.content?.filter(block => block.type === 'text').map(block => block.text ?? '').join('') || ''
         },
       }
 
@@ -220,7 +221,7 @@ function getProviderConfig(provider: AIProvider): ProviderConfig {
       return {
         provider: 'openrouter',
         endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-        defaultModel: 'anthropic/claude-3-haiku',
+        defaultModel: 'anthropic/claude-haiku-5.5',
         buildHeaders: apiKey => ({
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${apiKey}`,
@@ -253,7 +254,7 @@ function getProviderConfig(provider: AIProvider): ProviderConfig {
 
 /**
  * Normalize model name for OpenRouter
- * OpenRouter requires provider/model format (e.g., "anthropic/claude-3-haiku")
+ * OpenRouter requires provider/model format (e.g., "anthropic/claude-haiku-5.5")
  * If user provides just a model name, try to infer the provider
  */
 function normalizeModelForOpenRouter(model: string): string {
@@ -894,6 +895,31 @@ async function handleQuery(
   }
 }
 
+interface CachedTextBlock { type: 'text', text: string, cache_control: { type: 'ephemeral' } }
+
+/**
+ * Haiku 5.5, the default Claude model, thinks before it answers unless told not to, and bills that
+ * as output. Writing one query does not need it. Other models keep their own default, since some
+ * reject being told not to think.
+ */
+function thinksByDefault(model: string): boolean {
+  return /claude-haiku-5[.-]5/.test(model)
+}
+
+/**
+ * Asks Claude to cache the first message, the AI Analyst's instructions and table schemas, which are
+ * the same on every question. Prompts too short to cache are billed as usual. A chat with no
+ * instructions ahead of the question has nothing to reuse and is left alone. OpenAI caches by itself.
+ */
+function withCachedPrompt<R extends string>(
+  messages: Array<{ role: R, content: string }>,
+): Array<{ role: R, content: string | CachedTextBlock[] }> {
+  if (messages.length < 2)
+    return messages
+  const [prompt, ...rest] = messages
+  return [{ role: prompt.role, content: [{ type: 'text', text: prompt.content, cache_control: { type: 'ephemeral' } }] }, ...rest]
+}
+
 /**
  * Handle chat action - proxy to AI provider
  */
@@ -934,10 +960,11 @@ async function handleChat(
       requestBody = {
         model,
         max_tokens: maxTokens,
-        messages: messages.map(m => ({
+        messages: withCachedPrompt(messages.map(m => ({
           role: m.role === 'system' ? 'user' : m.role,
           content: m.content,
-        })),
+        }))),
+        ...(thinksByDefault(model) ? { thinking: { type: 'disabled' } } : {}),
       }
     }
     else {
@@ -945,7 +972,8 @@ async function handleChat(
       requestBody = {
         model,
         max_tokens: maxTokens,
-        messages,
+        messages: provider === 'openrouter' && model.startsWith('anthropic/') ? withCachedPrompt(messages) : messages,
+        ...(provider === 'openrouter' && thinksByDefault(model) ? { reasoning: { effort: 'none' } } : {}),
       }
     }
 

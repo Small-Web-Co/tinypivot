@@ -1,10 +1,10 @@
 import type { ChartConfig, PivotConfig } from '@smallwebco/tinypivot-core'
 import type { TerminalFormatOptions } from './card.js'
 import type { ColumnSummary, StoredDataset } from './store.js'
-import { buildChartStory, computePivotResult, describeUnmatchedRegions, processChartDataForChoropleth, reviewChart } from '@smallwebco/tinypivot-core'
+import { buildChartStory, computePivotResult, describeUnmatchedRegions, processChartData, processChartDataForChoropleth, resolveChartMarks, reviewChart } from '@smallwebco/tinypivot-core'
 import { buildBottomBorder, buildTopBorder, isFramedCard, padEndVisual, padStartVisual, renderSparkline, truncateVisual, visualWidth } from './card.js'
 import { DISTINCT_COUNT_CAP } from './store.js'
-import { detectNonAdditiveSumWarning, formatTerminalChart } from './terminal-chart.js'
+import { detectNonAdditiveSumWarning, formatChartFacts, formatTerminalChart } from './terminal-chart.js'
 
 /** A grid this small is sent as its rows: the model needs the values, and they cost less than a re-query. */
 export const SMALL_GRID_MAX_ROWS = 25
@@ -112,6 +112,11 @@ function cardNote(companionUrl: string | undefined, options: TerminalFormatOptio
   return kind === 'pivot-table' ? REPRINT_PIVOT_NOTE : REPRINT_CARD_NOTE
 }
 
+/** What to tell the model about a chart it was given as numbers. */
+export function chartFactsNote(options: TerminalFormatOptions): string {
+  return options.shownBy === 'widget' ? SHOWN_NOTES.widget : 'The chart is in the Studio: reply with the takeaway, the numbers that matter and the Studio link.'
+}
+
 /** The card for a dataset as it stands: its pivot table in pivot view, else its chart. */
 export function datasetCard(dataset: StoredDataset, options: TerminalFormatOptions = {}): string | null {
   return pivotTableCard(dataset, options) ?? (formatTerminalChart(dataset, dataset.chartConfig, options) || null)
@@ -121,6 +126,18 @@ export function datasetCard(dataset: StoredDataset, options: TerminalFormatOptio
 export function cardTitle(card: string): string | null {
   // eslint-disable-next-line no-control-regex
   return /╭─ (.+?) ─/.exec(card.replace(/\x1B\[[0-9;]*m/g, ''))?.[1] ?? null
+}
+
+const CATEGORY_MARK_CHARTS = new Set<ChartConfig['type']>(['bar', 'stackedBar', 'line', 'area'])
+
+/** Marks the agent asked for that the chart cannot show, so it can fix them instead of describing them. */
+function unplacedMarks(rows: Record<string, unknown>[], config: ChartConfig): string[] {
+  if (!config.options?.marks?.length || config.type === 'scatter' || config.type === 'bubble')
+    return []
+  if (!CATEGORY_MARK_CHARTS.has(config.type) || config.facetField)
+    return ['marks are only drawn on bar, stackedBar, line, area, scatter and bubble charts without facets.']
+  const chart = processChartData(rows, config)
+  return resolveChartMarks(config, chart.categories, chart.series).missed
 }
 
 /**
@@ -134,13 +151,19 @@ export function describeChartForText(rows: Record<string, unknown>[], config?: P
   const full = config as ChartConfig
   const lines: string[] = []
   const story = full.options?.annotations === false ? null : buildChartStory(rows, full)
+  // Under a title of the caller's own, the computed sentence is the line below it.
+  const titled = story !== null && story.dek !== '' && story.headline === full.options?.title
   if (story)
-    lines.push(`Takeaway (computed from the data): ${story.headline}.`)
+    lines.push(`Takeaway (computed from the data): ${titled ? story.dek : `${story.headline}.`}`)
   if (full.type === 'choropleth') {
     const unmatched = describeUnmatchedRegions(processChartDataForChoropleth(rows, full))
     if (unmatched)
       lines.push(`> **Map warning**: ${unmatched}`)
   }
+  if (story && !titled && full.options?.marks?.length)
+    lines.push(`Also on the chart: ${story.dek}`)
+  for (const missed of unplacedMarks(rows, full))
+    lines.push(`> **Mark warning**: ${missed}`)
   for (const advice of reviewChart(rows, full))
     lines.push(`Chart advice: ${advice.message}`)
   return lines
@@ -155,9 +178,12 @@ export function formatDatasetSummary(
   // Analytical SQL queries (preferSmallTable) and grid views return exact rows directly (with a compact preview if large);
   // chart/pivot views render their card and fall back to a compact table when a small result has no chartable measure (e.g. DESCRIBE / ID lists).
   const tableFallback = smallGridTable(dataset, true, Boolean(options.preferSmallTable))
+  const drawn = () => options.drawCharts === false
+    ? pivotTableCard(dataset, cardOptions) ?? (formatChartFacts(dataset, dataset.chartConfig) || null)
+    : datasetCard(dataset, cardOptions)
   const chartBlock = (options.preferSmallTable ? tableFallback : null)
     ?? smallGridTable(dataset)
-    ?? datasetCard(dataset, cardOptions)
+    ?? drawn()
     ?? tableFallback
   const renderedAsTable = chartBlock !== null && chartBlock === tableFallback
   const rowHeadline = dataset.truncatedForFreeTier
@@ -186,10 +212,13 @@ export function formatDatasetSummary(
   if (chartBlock) {
     parts.push('', chartBlock)
     if (!renderedAsTable) {
-      const isMarkdownPivot = dataset.viewMode === 'pivot' && !isFramedCard(cardOptions)
-      const note = cardNote(companionUrl, options, isMarkdownPivot ? 'pivot-table' : 'card')
+      const isPivot = dataset.viewMode === 'pivot' && Boolean(dataset.pivotConfig?.valueFields?.length)
+      const isMarkdownPivot = isPivot && !isFramedCard(cardOptions)
+      const note = options.drawCharts === false && !isPivot
+        ? chartFactsNote(options)
+        : cardNote(companionUrl, options, isMarkdownPivot ? 'pivot-table' : 'card')
       if (note)
-        parts.push(note)
+        parts.push(...(options.drawCharts === false && !isPivot ? ['', note] : [note]))
     }
   }
 

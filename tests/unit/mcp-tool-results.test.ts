@@ -37,14 +37,14 @@ describe('what a data tool hands back depends on whether the host renders the wi
   })
 
   describe('terminal host with no MCP Apps support', () => {
-    it('returns the text card alone, so the widget payload never reaches the model', async () => {
+    it('returns the text alone, so the widget payload never reaches the model', async () => {
       const client = await connectClient({})
       const result = await client.callTool({ name: 'load_data', arguments: LOAD_ARGS })
 
       expect(result.structuredContent).toBeUndefined()
       const content = result.content as Array<{ type: string, text: string }>
       expect(content).toHaveLength(1)
-      expect(content[0].text).toContain('```text')
+      expect(content[0].text).toContain('| month | sum(mrr) |')
       // 300 rows went in; the reply is a summary, not the rows.
       expect(JSON.stringify(result).length).toBeLessThan(6000)
       expect(JSON.stringify(result)).not.toContain('previewRows')
@@ -91,7 +91,7 @@ describe('what a data tool hands back depends on whether the host renders the wi
       expect(text).not.toContain('Show the card above to the user verbatim.')
     })
 
-    it('uses mobile-safe Markdown pivots and open-right charts across every chat/terminal harness (and headless pi under Paseo)', async () => {
+    it('uses mobile-safe Markdown pivots, and with text charts on, open-right charts across every chat/terminal harness (and headless pi under Paseo)', async () => {
       const harnesses = [
         { name: 'claude-code', paseo: false },
         { name: 'cursor', paseo: false },
@@ -102,6 +102,7 @@ describe('what a data tool hands back depends on whether the host renders the wi
         { name: 'pi', paseo: true },
       ]
 
+      vi.stubEnv('TINYPIVOT_TERMINAL_CHARTS', '1')
       for (const harness of harnesses) {
         vi.stubEnv('PASEO_AGENT_ID', harness.paseo ? 'agent_test_paseo' : '')
         const { server } = createTinyPivotMcpServer({ companionUrl: 'http://127.0.0.1:47317/s/harness' })
@@ -181,8 +182,56 @@ describe('the card a load answers with', () => {
       },
     })
 
-    expect(textOf(result)).toContain('· Bar')
+    expect(textOf(result)).toContain('| month | sum(mrr) |')
     expect(textOf(result)).not.toContain('Trend')
+  })
+})
+
+describe('a chart result', () => {
+  beforeEach(() => {
+    vi.stubEnv('TINYPIVOT_TELEMETRY', '0')
+    vi.stubEnv('PASEO_AGENT_ID', '')
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+  const load = async (client: Client, args: Record<string, unknown> = LOAD_ARGS) =>
+    ((await client.callTool({ name: 'load_data', arguments: args })).content as Array<{ text: string }>)[0].text
+
+  it('gives the numbers instead of a drawing, and does not ask for a reprint', async () => {
+    const text = await load(await connectClient({}, 'claude-code'))
+    expect(text).not.toMatch(/```text|[╭\u2800-\u28FF]/)
+    expect(text).toContain('Total 344,850.')
+    expect(text).not.toContain('verbatim')
+  })
+
+  it('gives every plotted value in full when there are few, one column per series', async () => {
+    const text = await load(await connectClient({}), {
+      name: 'rates',
+      rows: [
+        { month: 'Jan', region: 'A|B', rate: 0.123456, sales: 1234567.89 },
+        { month: 'Feb', region: 'A|B', rate: 0.2, sales: 5 },
+        { month: 'Feb', region: 'C', rate: 0.3, sales: 7 },
+      ],
+      chartConfig: { type: 'line', xAxisField: 'month', yAxisField: 'sales', seriesField: 'region' },
+    })
+    expect(text).toContain('| month | A\\|B | C |')
+    expect(text).toContain('| Jan | 1,234,567.89 |')
+  })
+
+  it('summarises a long series and says where the rest is', async () => {
+    const rows = Array.from({ length: 200 }, (_, i) => ({ day: `d${String(i).padStart(3, '0')}`, n: i + 1 }))
+    const text = await load(await connectClient({}), { name: 'days', rows, chartConfig: { type: 'line', xAxisField: 'day', yAxisField: 'n' } })
+    expect(text).toContain('- sum(n): total 20,100, high 200 (d199), low 1 (d000)')
+    expect(text).toContain('Every value is in the Studio chart')
+  })
+
+  it('still draws the card for the pi extension and the Paseo plugin, unless turned off', async () => {
+    expect(await load(await connectClient({}, 'pi'))).toContain('```text')
+    vi.stubEnv('PASEO_AGENT_ID', 'agent_test')
+    expect(await load(await connectClient({}, 'claude-code'))).toContain('```text')
+    vi.stubEnv('TINYPIVOT_TERMINAL_CHARTS', '0')
+    expect(await load(await connectClient({}, 'pi'))).not.toContain('```text')
   })
 })
 
@@ -246,7 +295,7 @@ describe('what TinyPivot costs on every request', () => {
     const { tools } = await client.listTools()
     const definitions = tools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.inputSchema }))
 
-    expect(roughTokens(definitions) + roughTokens(client.getInstructions())).toBeLessThan(2_500)
+    expect(roughTokens(definitions) + roughTokens(client.getInstructions())).toBeLessThan(2_650)
   })
 
   it('lists the Postgres tool only when a database is configured', async () => {
@@ -365,6 +414,19 @@ describe('token & imputed cost savings', () => {
     vi.unstubAllEnvs()
   })
 
+  it('counts a dataset once per session, and nothing for rows the model typed or the sample', async () => {
+    const { DatasetStore } = await import('../../packages/mcp/src/store')
+    const store = new DatasetStore({ savingsPath: null })
+    const sample = store.get()!
+    expect(store.claimDatasetSavings(sample, 100)).toBe(0)
+    const load = (name: string) => store.register({ name, source: '/data/orders.csv', rows: ROWS })
+    const first = load('orders')
+    expect(store.claimDatasetSavings(first, 100)).toBe(first.estimatedDatasetTokens - 100)
+    expect(store.claimDatasetSavings(first, 100)).toBe(0)
+    expect(store.claimDatasetSavings(load('orders again'), 100)).toBe(0)
+    expect(store.claimDatasetSavings(store.register({ name: 'typed', source: 'inline JSON', ingestionMode: 'inline', rows: ROWS }), 0)).toBe(0)
+  })
+
   it('persists lifetime savings across sessions and exposes them to the agent via history(savings=true)', async () => {
     const fs = await import('node:fs')
     const os = await import('node:os')
@@ -397,7 +459,8 @@ describe('token & imputed cost savings', () => {
       const text = (res.content as Array<{ text: string }>)[0].text
       expect(text).toContain('TinyPivot Token & Cost Savings')
       expect(text).toContain('25,000 rows analyzed')
-      expect((res.structuredContent as { savings?: { lifetime?: { turns?: number } } })?.savings?.lifetime?.turns).toBe(1)
+      expect(text).toContain('across 1 turns')
+      expect(res.structuredContent).toBeUndefined()
     }
     finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })

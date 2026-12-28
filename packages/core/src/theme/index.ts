@@ -11,7 +11,7 @@
 import type { ChartThemePreset, ChartType, ResolvedTheme, Theme } from '../types/index.js'
 import { EXTENDED_THEMES, hexToRgbTuple, isExtendedTheme } from './extended-themes.js'
 
-export { EXTENDED_THEME_IDS, EXTENDED_THEMES, getExtendedThemeCssVars, isExtendedTheme } from './extended-themes.js'
+export { contrastRatio, EXTENDED_THEME_IDS, EXTENDED_THEMES, getExtendedThemeCssVars, isExtendedTheme, isModernTheme } from './extended-themes.js'
 export type { ExtendedThemeDef, ExtendedThemeId } from './extended-themes.js'
 
 /** Themes that exist as both a grid `Theme` and a `ChartThemePreset`. */
@@ -48,7 +48,7 @@ export function resolveChartTheme(
 /** How bars, pie slices and other filled marks are painted. */
 export type ChartFillMode = 'solid' | 'pattern'
 
-/** ApexCharts pattern names, cycled per series by the 1-bit look. */
+/** Pattern names, cycled per series by the 1-bit look. */
 export type ChartPatternStyle = 'verticalLines' | 'horizontalLines' | 'slantedLines' | 'squares' | 'circles'
 
 export interface ChartGlow {
@@ -56,7 +56,7 @@ export interface ChartGlow {
   opacity: number
 }
 
-/** Resolved rendering tokens for one chart. Framework components map these onto ApexCharts options. */
+/** Resolved rendering tokens for one chart. Both chart engines read them. */
 export interface ChartLook {
   isDark: boolean
   // Surface: follows the grid theme so the chart sits correctly on its background.
@@ -236,6 +236,16 @@ const CLEAN_STYLE: ChartStyle = {
   glow: null,
 }
 
+/** Modern themes: solid hairline grid, slightly slimmer lines and rounder bars, no glow. */
+const MODERN_STYLE: ChartStyle = {
+  ...CLEAN_STYLE,
+  barRadius: 5,
+  barOpacity: 1,
+  lineWidth: 2.25,
+  areaOpacityFrom: 0.22,
+  gridDash: 0,
+}
+
 const UNIFIED_STYLE: Record<UnifiedThemeId, ChartStyle> = {
   'daylight': CLEAN_STYLE,
   'sand': CLEAN_STYLE,
@@ -280,7 +290,7 @@ export function getChartLook(
       titleColor: ext.fg,
       surfaceColor: ext.bg,
       radarFill: [`rgba(${ar},${ag},${ab},0.08)`, 'transparent'],
-      ...legacyStyle(isDark),
+      ...(ext.family === 'modern' ? MODERN_STYLE : legacyStyle(isDark)),
       glow: null,
     }
   }
@@ -306,7 +316,7 @@ export function chartPatternFill(look: ChartLook, seriesCount: number): { types:
     return null
   const count = Math.max(1, seriesCount)
   const types = Array.from({ length: count }, (_, i) => (i === 0 ? 'solid' as const : 'pattern' as const))
-  // ApexCharts reads pattern styles by series index, so index 0 is a placeholder under the solid fill.
+  // Read by series index, so index 0 is a placeholder under the solid fill.
   const styles = Array.from({ length: count }, (_, i) => look.patternStyles[Math.max(0, i - 1) % look.patternStyles.length])
   return { types, styles }
 }

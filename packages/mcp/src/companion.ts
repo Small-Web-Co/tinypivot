@@ -12,6 +12,7 @@ import { normalizeEmailInput, subscribeForUpdates } from './init.js'
 import { isMcpLicenseKey, isValidDemoToken } from './license.js'
 import { INTERACTIVE_ROW_LIMIT } from './limits.js'
 import { MODEL_CATALOG, tokensToUsd } from './pricing.js'
+import { FREE_REPORT_LIMIT, ReportLimitError } from './reports.js'
 import { DatasetStore, datasetView, FREE_TIER_ROW_LIMIT, getPreferencesPath, hasPromptedForUpdates, loadSavedStudioLayout, markUpdatesPrompted, saveStudioLayoutPreference } from './store.js'
 import { STUDIO_HEADER } from './studio-protocol.js'
 import { Studio } from './studio.js'
@@ -207,6 +208,11 @@ const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 const MAX_BODY_BYTES = 256 * 1024
 
 /** The request body, or null when it is larger than `limit` bytes or the upload fails. */
+/** The strings in a list the browser sent, or undefined when it sent none. */
+function stringList(value: unknown): string[] | undefined {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : undefined
+}
+
 function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer | null> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = []
@@ -513,6 +519,49 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
       catch (error) {
         return sendJson(res, 400, { error: errorMessage(error) })
       }
+    }
+    if (pathname === '/api/studio/report/save') {
+      const isPro = isProCompanion(options)
+      try {
+        const report = await target.saveReport({
+          name: typeof body.name === 'string' ? body.name : '',
+          datasets: stringList(body.datasets),
+          maxReports: hasFeature(isPro, 'unlimited_reports') ? undefined : FREE_REPORT_LIMIT,
+        })
+        recordTelemetry({ event: 'local_action', tier: isPro ? 'pro' : 'free', feature: 'report_save', outcome: 'ok' })
+        broadcastSessionsList()
+        return sendJson(res, 200, { reportId: report.id })
+      }
+      catch (error) {
+        const limited = error instanceof ReportLimitError
+        if (limited)
+          recordTelemetry({ event: 'gate_hit', tier: 'free', feature: 'unlimited_reports' })
+        return sendJson(res, limited ? 402 : 400, { error: errorMessage(error) })
+      }
+    }
+    if (pathname === '/api/studio/report/run') {
+      const isPro = isProCompanion(options)
+      // Uploads always go to the live session, whichever one the browser is showing.
+      const files = (stringList(body.fileIds) ?? []).map(id => studio.uploadedFile(id))
+      if (files.includes(undefined))
+        return sendJson(res, 400, { error: 'That file is no longer here. Drop it again.' })
+      try {
+        const { run } = await target.runReport(String(body.reportId ?? ''), {
+          files: files.map(file => ({ path: file!.path, name: file!.name })),
+          deepAudit: hasFeature(isPro, 'audit_deep'),
+        })
+        recordTelemetry({ event: 'local_action', tier: isPro ? 'pro' : 'free', feature: 'report_run', outcome: 'ok' })
+        broadcastSessionsList()
+        return sendJson(res, 200, { sessionId: run.sessionId })
+      }
+      catch (error) {
+        return sendJson(res, 400, { error: errorMessage(error) })
+      }
+    }
+    if (pathname === '/api/studio/report/delete') {
+      const removed = target.deleteReport(String(body.reportId ?? ''))
+      broadcastSessionsList()
+      return removed ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'That report is already gone.' })
     }
     if (pathname === '/api/studio/export-html') {
       const isPro = isProCompanion(options)

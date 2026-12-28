@@ -75,9 +75,7 @@
   },
   "dependencies": {
     "@smallwebco/tinypivot-core": "workspace:*",
-    "@tanstack/react-table": "^8.20.0",
-    "apexcharts": "^4.3.0",
-    "react-apexcharts": "^1.6.0"
+    "@tanstack/react-table": "^8.20.0"
   },
   "devDependencies": {
     "@types/react": "^18.2.0",

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { extractCodeWorkup, formatCodeForDisplay } from './code-trace.js'
-import { extractSqlLineage } from './lineage.js'
+import { extractSqlLineage, readsLocalFile } from './lineage.js'
 
 /**
  * Harvests upstream data-source, SQL query, file-export, and filtering steps from the active
@@ -285,7 +285,7 @@ function inferDialectFromContext(hint: string, sql: string): { badge: string, di
     return { badge: 'SNOWFLAKE', dialect: 'Snowflake SQL' }
   if (lower.includes('bigquery') || /\bbq\s+query\b/.test(lower) || /`[\w-]+\.[\w-]+\.[\w-]+`/.test(sql))
     return { badge: 'BIGQUERY', dialect: 'BigQuery SQL' }
-  if (lower.includes('postgres') || lower.includes('psql') || lower.includes('supabase') || /::(?:int|numeric|text|date|timestamp)\b/i.test(sql))
+  if (lower.includes('postgres') || lower.includes('psql') || lower.includes('supabase') || (!readsLocalFile(sql) && /::(?:int|numeric|text|date|timestamp)\b/i.test(sql)))
     return { badge: 'POSTGRES', dialect: 'PostgreSQL SQL' }
   if (lower.includes('databricks') || lower.includes('spark'))
     return { badge: 'DATABRICKS', dialect: 'Databricks SQL' }
@@ -295,7 +295,7 @@ function inferDialectFromContext(hint: string, sql: string): { badge: string, di
     return { badge: 'MYSQL', dialect: 'MySQL SQL' }
   if (lower.includes('sqlite'))
     return { badge: 'SQLITE', dialect: 'DuckDB SQL' }
-  if (lower.includes('duckdb') || /\bread_(?:csv|parquet|json)(?:_auto)?\s*\(/i.test(sql))
+  if (lower.includes('duckdb') || readsLocalFile(sql) || /\bread_(?:csv|parquet|json)(?:_auto)?\s*\(/i.test(sql))
     return { badge: 'DUCKDB', dialect: 'DuckDB SQL' }
   if (lower.includes('warehouse') || lower.includes('catalog') || /\b(?:FROM|JOIN)\s+[A-Z_][\w$]*\.[A-Z_][\w$]*\.[A-Z_][\w$]*/i.test(sql))
     return { badge: 'WAREHOUSE SQL', dialect: 'Snowflake SQL' }

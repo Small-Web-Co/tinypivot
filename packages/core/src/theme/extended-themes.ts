@@ -6,17 +6,34 @@ export interface ExtendedThemeDef {
   readonly id: ExtendedThemeId
   readonly label: string
   readonly appearance: 'light' | 'dark'
+  /** `'modern'` themes also restyle Studio (sans labels, sentence case, softer lines), not just its colours. */
+  readonly family?: 'modern'
+  /** One line for the theme menu. */
+  readonly description?: string
   readonly bg: string
   readonly surface2: string
   readonly surface3: string
   readonly fg: string
+  /** Labels and supporting text; derived from `fg` and `muted` when left out. */
+  readonly secondary?: string
+  /** Quietest text. Keep at 4.5:1 or better on `surface3`. */
   readonly muted: string
   readonly border: string
   readonly accent: string
+  /** Colour of success and live states; the second chart colour when left out. */
+  readonly success?: string
   readonly colors: readonly [string, string, string, string, string, string, string, string]
 }
 
 export const EXTENDED_THEME_IDS = [
+  'blanc',
+  'pebble',
+  'fjord',
+  'sorbet',
+  'onyx',
+  'orbit',
+  'clay',
+  'volt',
   'alpine-milk',
   'buttercream-diner',
   'coastal-linen',
@@ -63,6 +80,142 @@ export const EXTENDED_THEME_IDS = [
 export type ExtendedThemeId = typeof EXTENDED_THEME_IDS[number]
 
 export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
+  'blanc': {
+    id: 'blanc',
+    label: 'Blanc',
+    appearance: 'light',
+    family: 'modern',
+    description: 'Pure white, black ink, one-colour controls',
+    bg: '#ffffff',
+    surface2: '#fafafa',
+    surface3: '#f2f2f3',
+    fg: '#0a0a0a',
+    secondary: '#52525b',
+    muted: '#67676f',
+    border: '#e8e8ea',
+    accent: '#171717',
+    success: '#0b7a53',
+    colors: ['#2563eb', '#db2115', '#069a98', '#f56508', '#8736f7', '#42a32e', '#d30e74', '#bd8408'],
+  },
+  'pebble': {
+    id: 'pebble',
+    label: 'Pebble',
+    appearance: 'light',
+    family: 'modern',
+    description: 'White canvas, cool grey panels, soft indigo',
+    bg: '#ffffff',
+    surface2: '#f7f7f9',
+    surface3: '#eeeef2',
+    fg: '#1c1d22',
+    secondary: '#555764',
+    muted: '#646673',
+    border: '#e5e5eb',
+    accent: '#5151cd',
+    success: '#17794f',
+    colors: ['#5b5bd6', '#64a128', '#c1409b', '#bc8816', '#039fa9', '#e2415c', '#2088e9', '#f06717'],
+  },
+  'fjord': {
+    id: 'fjord',
+    label: 'Fjord',
+    appearance: 'light',
+    family: 'modern',
+    description: 'Misty blue-grey with deep teal',
+    bg: '#f8fbfc',
+    surface2: '#eff5f7',
+    surface3: '#e4edf0',
+    fg: '#0f2a33',
+    secondary: '#3d5862',
+    muted: '#4c6670',
+    border: '#d8e4e8',
+    accent: '#006787',
+    success: '#0b7450',
+    colors: ['#0081a7', '#ab8718', '#498fe7', '#b94480', '#4461d6', '#df6f44', '#9760d1', '#03976e'],
+  },
+  'sorbet': {
+    id: 'sorbet',
+    label: 'Sorbet',
+    appearance: 'light',
+    family: 'modern',
+    description: 'Bright white with a raspberry accent',
+    bg: '#ffffff',
+    surface2: '#fdf9fa',
+    surface3: '#f8eff2',
+    fg: '#2a1520',
+    secondary: '#664a56',
+    muted: '#765a66',
+    border: '#efe3e7',
+    accent: '#cc1556',
+    success: '#0c7652',
+    colors: ['#e11d62', '#b68900', '#2e7de4', '#ef6a00', '#05a099', '#c05d52', '#9646d0', '#02a145'],
+  },
+  'onyx': {
+    id: 'onyx',
+    label: 'Onyx',
+    appearance: 'dark',
+    family: 'modern',
+    description: 'Neutral black with white controls',
+    bg: '#0a0a0b',
+    surface2: '#121214',
+    surface3: '#1c1c1f',
+    fg: '#f4f4f5',
+    secondary: '#a9a9b2',
+    muted: '#8f8f99',
+    border: '#232327',
+    accent: '#fafafa',
+    success: '#3ecf8e',
+    colors: ['#4c8dff', '#ef7909', '#00b29d', '#f94d54', '#a67afe', '#b18c13', '#ed61b0', '#5fb53f'],
+  },
+  'orbit': {
+    id: 'orbit',
+    label: 'Orbit',
+    appearance: 'dark',
+    family: 'modern',
+    description: 'Blue-black with a periwinkle accent',
+    bg: '#101116',
+    surface2: '#16171e',
+    surface3: '#20222b',
+    fg: '#e8e9f0',
+    secondary: '#a5a8b8',
+    muted: '#9093a5',
+    border: '#262833',
+    accent: '#9ea3ff',
+    success: '#4cc79a',
+    colors: ['#7c83f5', '#f5506c', '#1cadab', '#e87227', '#06a4ee', '#a99537', '#d45abb', '#3fad50'],
+  },
+  'clay': {
+    id: 'clay',
+    label: 'Clay',
+    appearance: 'dark',
+    family: 'modern',
+    description: 'Warm charcoal with terracotta',
+    bg: '#191614',
+    surface2: '#211d1a',
+    surface3: '#2c2723',
+    fg: '#f3ece5',
+    secondary: '#b8aba0',
+    muted: '#a29589',
+    border: '#322c27',
+    accent: '#ee9166',
+    success: '#5fc3a0',
+    colors: ['#e07a4a', '#00af91', '#b877d5', '#709623', '#049dd5', '#e75f85', '#6f7adb', '#bd9707'],
+  },
+  'volt': {
+    id: 'volt',
+    label: 'Volt',
+    appearance: 'dark',
+    family: 'modern',
+    description: 'Graphite with an electric lime accent',
+    bg: '#0f1110',
+    surface2: '#151817',
+    surface3: '#1f2321',
+    fg: '#eef2ee',
+    secondary: '#a6aea8',
+    muted: '#8d9690',
+    border: '#242927',
+    accent: '#c8f250',
+    success: '#4fd19a',
+    colors: ['#7fae1a', '#af68e9', '#14ad80', '#f0723f', '#26a2c5', '#bb942e', '#db5ea2', '#7189ee'],
+  },
   'alpine-milk': {
     id: 'alpine-milk',
     label: 'Alpine Milk',
@@ -71,7 +224,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#f2f2f3',
     surface3: '#eaebeb',
     fg: '#333940',
-    muted: '#939699',
+    muted: '#666a6f',
     border: '#dadbdc',
     accent: '#4a90d9',
     colors: ['#3d7cc9', '#4a9256', '#8a5fb0', '#b28422', '#c94f46', '#2e8fa0', '#5292dd', '#e0655b'],
@@ -84,7 +237,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#f4ecd6',
     surface3: '#ede5cf',
     fg: '#4d3f33',
-    muted: '#a19585',
+    muted: '#716456',
     border: '#dfd6c2',
     accent: '#d1603d',
     colors: ['#3f74a8', '#5c8a3c', '#a2538c', '#ac7c14', '#c8432f', '#38857a', '#5089bf', '#e0553f'],
@@ -97,7 +250,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#f2efe8',
     surface3: '#ebe8e2',
     fg: '#3d4652',
-    muted: '#989a9d',
+    muted: '#636971',
     border: '#dcdad5',
     accent: '#2f8fa6',
     colors: ['#3a74ad', '#57904d', '#91589a', '#ac8125', '#c25547', '#2f8fa6', '#4c89c4', '#d96a5a'],
@@ -110,7 +263,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#e8f2ef',
     surface3: '#e1ebe7',
     fg: '#2f4640',
-    muted: '#8c9c97',
+    muted: '#596d67',
     border: '#d1dcd9',
     accent: '#2aa88a',
     colors: ['#3f7ab8', '#3d9060', '#8858ab', '#a48224', '#c05045', '#26948e', '#5190cc', '#d76458'],
@@ -123,7 +276,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#f6f6f6',
     surface3: '#ededee',
     fg: '#1f2328',
-    muted: '#8b8d8f',
+    muted: '#6a6c6f',
     border: '#dbdcdd',
     accent: '#1a6fd4',
     colors: ['#1a6fd4', '#2f7d3c', '#7d4bb5', '#9a6a00', '#c13a24', '#1b7c8c', '#388ae8', '#dd4a30'],
@@ -136,7 +289,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#f0ecf4',
     surface3: '#e8e5ed',
     fg: '#40374f',
-    muted: '#9892a2',
+    muted: '#6c6478',
     border: '#dad6df',
     accent: '#7a5bbf',
     colors: ['#4a6fc0', '#4a8f56', '#8557b8', '#a67e28', '#c04e56', '#3e8496', '#5d84d6', '#d86470'],
@@ -149,7 +302,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#f6f6f6',
     surface3: '#ededee',
     fg: '#1f2328',
-    muted: '#8b8d8f',
+    muted: '#6a6c6f',
     border: '#dbdcdd',
     accent: '#0969da',
     colors: ['#0969da', '#116329', '#8250df', '#9d5c00', '#cf222e', '#1b7c83', '#218bff', '#a40e26'],
@@ -162,7 +315,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#eaeae8',
     surface3: '#e3e3e1',
     fg: '#333331',
-    muted: '#8f8f8d',
+    muted: '#656563',
     border: '#d3d3d1',
     accent: '#b3402e',
     colors: ['#4f6d94', '#5d7f52', '#85607f', '#987921', '#b3402e', '#4d7f7c', '#6182ab', '#cc4f3b'],
@@ -175,7 +328,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#edf2e8',
     surface3: '#e5ebe0',
     fg: '#3a4a35',
-    muted: '#939e8e',
+    muted: '#5f6d5a',
     border: '#d6ddd1',
     accent: '#5da24f',
     colors: ['#4478b0', '#4f9440', '#90569c', '#a8831f', '#c65043', '#37897a', '#558dc6', '#dd6455'],
@@ -188,7 +341,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#f6ece5',
     surface3: '#efe4dd',
     fg: '#4d3a33',
-    muted: '#a1938c',
+    muted: '#74645d',
     border: '#e1d5ce',
     accent: '#e07a4f',
     colors: ['#4472ac', '#578c42', '#9c5589', '#ab7c1c', '#c44f36', '#3a8878', '#5687c2', '#dc6146'],
@@ -201,7 +354,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#eff1f3',
     surface3: '#e7eaeb',
     fg: '#2e3a42',
-    muted: '#8e969a',
+    muted: '#616b71',
     border: '#d7dadd',
     accent: '#2277cc',
     colors: ['#2c6fbe', '#3d8a4e', '#8455a8', '#b07c22', '#c74e42', '#22808a', '#3d85d8', '#e0604f'],
@@ -214,7 +367,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#ebebeb',
     surface3: '#e3e3e3',
     fg: '#1a1a1a',
-    muted: '#838383',
+    muted: '#656565',
     border: '#d1d1d1',
     accent: '#8e8e8e',
     colors: ['#8e8e8e', '#8e8e8e', '#5c5c5c', '#5c5c5c', '#5c5c5c', '#8e8e8e', '#5c5c5c', '#1a1a1a'],
@@ -227,7 +380,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#f1ebdc',
     surface3: '#eae4d5',
     fg: '#4a3f2e',
-    muted: '#9e9585',
+    muted: '#6f6554',
     border: '#dcd5c6',
     accent: '#b5722a',
     colors: ['#3a6ea5', '#587f35', '#96568e', '#9a7410', '#b8442f', '#337a70', '#4a82bd', '#d4553c'],
@@ -240,7 +393,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#f2e8df',
     surface3: '#ebe0d7',
     fg: '#4a382c',
-    muted: '#9e9085',
+    muted: '#716156',
     border: '#ddd2c8',
     accent: '#c05a35',
     colors: ['#47709f', '#5f8a3a', '#9d5680', '#a97a16', '#bd4a2d', '#3e8570', '#5985b5', '#d55c3c'],
@@ -253,7 +406,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#111b25',
     surface3: '#1a252f',
     fg: '#b8cdd9',
-    muted: '#47606f',
+    muted: '#768e9c',
     border: '#26323c',
     accent: '#4fe3c1',
     colors: ['#4a90c9', '#52c79a', '#9179c9', '#d4b25e', '#e26a6a', '#3fbdc9', '#6dabdd', '#e6ca7f'],
@@ -266,7 +419,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#1f2325',
     surface3: '#282d2e',
     fg: '#c8d3d3',
-    muted: '#576466',
+    muted: '#899596',
     border: '#343a3b',
     accent: '#7fd8c4',
     colors: ['#729fc0', '#7cbfa0', '#a68fc0', '#d2b071', '#dd7a72', '#66c2b5', '#8fb8d4', '#e3c78e'],
@@ -279,7 +432,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#211a10',
     surface3: '#2c2316',
     fg: '#f0c88a',
-    muted: '#7a6238',
+    muted: '#a48756',
     border: '#3c301f',
     accent: '#ffb642',
     colors: ['#c98d4f', '#b8a83f', '#cf8a62', '#ffb642', '#e8763f', '#d4a852', '#dca86e', '#ffcc70'],
@@ -292,7 +445,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#222121',
     surface3: '#2b2b2a',
     fg: '#d6d2cc',
-    muted: '#5f5c58',
+    muted: '#95918c',
     border: '#393837',
     accent: '#e05d3a',
     colors: ['#8aa0b4', '#9aab84', '#b193a8', '#cfae7a', '#d96a4d', '#8fafa8', '#a4b9cc', '#e0c493'],
@@ -305,7 +458,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#211b1c',
     surface3: '#2b2525',
     fg: '#ddccc6',
-    muted: '#6d5a58',
+    muted: '#9b8985',
     border: '#393232',
     accent: '#ff6b4a',
     colors: ['#9188c4', '#97ad72', '#d47a94', '#f0a04f', '#f25c4a', '#8fb2a8', '#aba3d6', '#fcba70'],
@@ -318,7 +471,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#1b2027',
     surface3: '#242931',
     fg: '#c2cedb',
-    muted: '#56626f',
+    muted: '#86929f',
     border: '#30363e',
     accent: '#4fa8ff',
     colors: ['#4f95e0', '#81b366', '#9d85cf', '#d4a95f', '#e57373', '#56b3c4', '#74aeec', '#e5c07e'],
@@ -331,7 +484,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#231d1b',
     surface3: '#2d2724',
     fg: '#e0cfc4',
-    muted: '#6b5a50',
+    muted: '#9c8b81',
     border: '#3b3430',
     accent: '#f0955c',
     colors: ['#8e9fb3', '#a3b06a', '#c98a8e', '#e8a75a', '#e06c4f', '#8fb0a2', '#a8b9cc', '#f5bf77'],
@@ -344,7 +497,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#201c2b',
     surface3: '#2a2536',
     fg: '#dcd2ee',
-    muted: '#6a5f85',
+    muted: '#948aac',
     border: '#383344',
     accent: '#ff7edb',
     colors: ['#7a9bf5', '#72e0aa', '#c980f2', '#fdca6a', '#f66e93', '#5fd0e5', '#97b2f8', '#fed98c'],
@@ -357,7 +510,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#1b222f',
     surface3: '#252b39',
     fg: '#ccd6ea',
-    muted: '#58657f',
+    muted: '#8692aa',
     border: '#323947',
     accent: '#83a8f2',
     colors: ['#6f96e8', '#7cbf8e', '#a687e0', '#d9b06e', '#de6e7c', '#67b7cf', '#8db0f2', '#e9c78c'],
@@ -370,7 +523,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#222623',
     surface3: '#2b2f2c',
     fg: '#ccd5cd',
-    muted: '#5d6a5f',
+    muted: '#8d988e',
     border: '#383c39',
     accent: '#a9c7ad',
     colors: ['#8ea8c0', '#99bd9b', '#b39cbb', '#d3bb8b', '#d59090', '#92bab2', '#a7bed3', '#e3cea4'],
@@ -383,7 +536,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#1a1e24',
     surface3: '#25292f',
     fg: '#e6edf3',
-    muted: '#6e7681',
+    muted: '#88909a',
     border: '#34393f',
     accent: '#2f81f7',
     colors: ['#58a6ff', '#3fb950', '#bc8cff', '#d29922', '#ff7b72', '#39c5cf', '#79c0ff', '#e3b341'],
@@ -396,7 +549,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#192027',
     surface3: '#232930',
     fg: '#c9d4de',
-    muted: '#4f6272',
+    muted: '#81919e',
     border: '#30373e',
     accent: '#8fb8d8',
     colors: ['#6da3cf', '#7fb88a', '#a58cc7', '#d8b174', '#d9707c', '#6fb5b8', '#8abde4', '#e8c88f'],
@@ -409,7 +562,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#1e2520',
     surface3: '#262e29',
     fg: '#c4d2c5',
-    muted: '#55665a',
+    muted: '#87978a',
     border: '#333b36',
     accent: '#9dc2a0',
     colors: ['#77a3b5', '#8fbf8f', '#a793bb', '#c9ad72', '#cf7a70', '#7cb5a3', '#93bccb', '#ddc48d'],
@@ -422,7 +575,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#1a221b',
     surface3: '#232c24',
     fg: '#c6d5c2',
-    muted: '#52654f',
+    muted: '#849580',
     border: '#303930',
     accent: '#8fd48f',
     colors: ['#6d9cba', '#74bd74', '#a488bd', '#cdb35e', '#d4756b', '#6bb8a0', '#8ab6d1', '#e0ca7e'],
@@ -435,7 +588,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#191922',
     surface3: '#23242d',
     fg: '#d8dcf0',
-    muted: '#5c5e78',
+    muted: '#878aa2',
     border: '#32323c',
     accent: '#ff4fd8',
     colors: ['#4f9cff', '#3ddc97', '#c774ff', '#ffd166', '#ff5370', '#2fd6e0', '#7cb6ff', '#ffe08a'],
@@ -448,7 +601,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#251d22',
     surface3: '#2f272b',
     fg: '#e2cdd6',
-    muted: '#6e5a63',
+    muted: '#9f8a93',
     border: '#3d3439',
     accent: '#f27fa5',
     colors: ['#8f95d6', '#8cba92', '#cd85c0', '#dfae79', '#ec6d8b', '#83b7b2', '#aab0e5', '#efc694'],
@@ -461,7 +614,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#251b1d',
     surface3: '#2f2525',
     fg: '#dfcbc2',
-    muted: '#705a58',
+    muted: '#9f8985',
     border: '#3d3232',
     accent: '#d96459',
     colors: ['#8f97b8', '#94ad72', '#c07e93', '#d8a55c', '#cf5a52', '#8fb0a0', '#a9b1cc', '#e8be7c'],
@@ -474,7 +627,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#172224',
     surface3: '#202b2d',
     fg: '#c2d8d8',
-    muted: '#4d6467',
+    muted: '#7d9495',
     border: '#2d393b',
     accent: '#35d0c0',
     colors: ['#5b9fc4', '#6cc48e', '#9d8ccc', '#d1b366', '#e0736e', '#3fc4b7', '#7db8d8', '#e2c985'],
@@ -487,7 +640,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#131f15',
     surface3: '#1b291d',
     fg: '#a8e5a8',
-    muted: '#3f6b3f',
+    muted: '#669866',
     border: '#263828',
     accent: '#58f158',
     colors: ['#55b884', '#4fd24f', '#8fce74', '#a5dc5f', '#cf9a5f', '#5fdcb0', '#77d1a2', '#bfeb82'],
@@ -500,7 +653,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#171c22',
     surface3: '#21262c',
     fg: '#cfdae2',
-    muted: '#526270',
+    muted: '#808e9a',
     border: '#2e343b',
     accent: '#6ef2b8',
     colors: ['#5fa5e8', '#55dfa2', '#a888ef', '#e5c568', '#ee7189', '#47d3d6', '#82bcf2', '#f1d787'],
@@ -513,7 +666,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#221c17',
     surface3: '#2b2520',
     fg: '#d9c8b8',
-    muted: '#6d5e50',
+    muted: '#9a8b7c',
     border: '#39322c',
     accent: '#c98a4b',
     colors: ['#8c95a8', '#96a86a', '#b58a92', '#d3a35f', '#cf6f52', '#8fac93', '#a6afc0', '#e4bb7d'],
@@ -526,7 +679,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#1f1f2a',
     surface3: '#292832',
     fg: '#d9d4c8',
-    muted: '#625f72',
+    muted: '#928e94',
     border: '#37363e',
     accent: '#ffc247',
     colors: ['#7d8fd0', '#9cb56b', '#bb87c0', '#ffc247', '#e0705f', '#76b7ad', '#98a9e0', '#ffd36e'],
@@ -539,7 +692,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#1d1d1d',
     surface3: '#252525',
     fg: '#b4b4b4',
-    muted: '#707070',
+    muted: '#8c8c8c',
     border: '#303030',
     accent: '#f4f4f4',
     colors: ['#707070', '#707070', '#b4b4b4', '#b4b4b4', '#b4b4b4', '#707070', '#b4b4b4', '#f4f4f4'],
@@ -552,7 +705,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#231f1c',
     surface3: '#2d2925',
     fg: '#ddd0bf',
-    muted: '#6e6355',
+    muted: '#9a8f7f',
     border: '#3b3631',
     accent: '#e8a860',
     colors: ['#8598b0', '#a0b06a', '#bd8aa2', '#e0a45c', '#d96e56', '#92b39c', '#a0b2c8', '#efbc7c'],
@@ -565,7 +718,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#181818',
     surface3: '#232323',
     fg: '#ededed',
-    muted: '#666666',
+    muted: '#8a8a8a',
     border: '#333333',
     accent: '#ff3b30',
     colors: ['#7fb2e8', '#9fd08a', '#d093d0', '#e6c15c', '#ff4d42', '#74cfd1', '#9dc7f2', '#f2d47c'],
@@ -578,7 +731,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#221c2e',
     surface3: '#2c2538',
     fg: '#d6cbe6',
-    muted: '#635677',
+    muted: '#9689a8',
     border: '#393245',
     accent: '#c9a1f0',
     colors: ['#7f95dc', '#83bb8d', '#b98ae0', '#dcae76', '#e07396', '#7fb8c4', '#9cafe9', '#edc793'],
@@ -591,7 +744,7 @@ export const EXTENDED_THEMES: Record<ExtendedThemeId, ExtendedThemeDef> = {
     surface2: '#333643',
     surface3: '#3e414c',
     fg: '#f7f7ee',
-    muted: '#66759f',
+    muted: '#a4adc1',
     border: '#4c4f59',
     accent: '#b696f7',
     colors: ['#b696f7', '#4df08a', '#ff7ed1', '#f5f28a', '#ff5d57', '#90ecf6', '#d0b0fb', '#fbfcae'],
@@ -611,31 +764,70 @@ export function isExtendedTheme(value: unknown): value is ExtendedThemeId {
   return typeof value === 'string' && value in EXTENDED_THEMES
 }
 
+export function isModernTheme(value: unknown): boolean {
+  return isExtendedTheme(value) && EXTENDED_THEMES[value].family === 'modern'
+}
+
+function mixHex(from: string, to: string, t: number): string {
+  const b = hexToRgbTuple(to)
+  return `#${hexToRgbTuple(from).map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join('')}`
+}
+
+/** WCAG contrast ratio of two hex colours. */
+export function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [a, b].map((hex) => {
+    const [r, g, bl] = hexToRgbTuple(hex).map((v) => {
+      const c = v / 255
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl
+  }).sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+/** Moves a colour towards the theme's text colour until it reads as text (4.5:1) on every surface. */
+function readableAsText(color: string, t: ExtendedThemeDef): string {
+  let out = color
+  for (let step = 0.05; step <= 1 && [t.bg, t.surface2, t.surface3].some(s => contrastRatio(out, s) < 4.5); step += 0.05)
+    out = mixHex(color, t.fg, step)
+  return out
+}
+
 /** Returns CSS custom properties that style Studio & DataGrid surfaces to match an extended theme. */
 export function getExtendedThemeCssVars(id: ExtendedThemeId): Record<string, string> {
   const t = EXTENDED_THEMES[id]
-  const [ar, ag, ab] = hexToRgbTuple(t.accent)
+  const accent = readableAsText(t.accent, t)
+  const [ar, ag, ab] = hexToRgbTuple(accent)
+  const secondary = t.secondary ?? mixHex(t.muted, t.fg, 0.35)
+  // Text on accent-filled buttons: white or near-black, whichever reads better on this accent.
+  const inverse = contrastRatio('#ffffff', accent) >= contrastRatio('#0a0a0a', accent) ? '#ffffff' : '#0a0a0a'
+  const softAlpha = t.family === 'modern' ? 0.08 : 0.14
+  const borderAlpha = t.family === 'modern' ? 0.24 : 0.36
   return {
     '--color-background-primary': t.bg,
     '--color-background-secondary': t.surface2,
     '--color-background-tertiary': t.surface3,
     '--color-text-primary': t.fg,
-    '--color-text-secondary': t.muted,
+    '--color-text-secondary': secondary,
     '--color-text-tertiary': t.muted,
+    '--color-text-inverse': inverse,
+    '--tp-on-accent': inverse,
     '--color-border-primary': t.border,
-    '--tp-accent': t.accent,
-    '--tp-accent-soft': `rgba(${ar}, ${ag}, ${ab}, 0.14)`,
-    '--tp-accent-border': `rgba(${ar}, ${ag}, ${ab}, 0.36)`,
+    '--color-border-secondary': mixHex(t.border, t.fg, 0.14),
+    '--tp-accent': accent,
+    '--tp-accent-2': readableAsText(t.success ?? t.colors[1], t),
+    '--tp-accent-soft': `rgba(${ar}, ${ag}, ${ab}, ${softAlpha})`,
+    '--tp-accent-border': `rgba(${ar}, ${ag}, ${ab}, ${borderAlpha})`,
     '--vpg-bg-primary': t.bg,
     '--vpg-bg-secondary': t.surface2,
     '--vpg-bg-tertiary': t.surface3,
     '--vpg-bg-hover': t.surface3,
     '--vpg-text-primary': t.fg,
-    '--vpg-text-secondary': t.muted,
+    '--vpg-text-secondary': secondary,
     '--vpg-text-muted': t.muted,
     '--vpg-border-default': t.border,
     '--vpg-border-subtle': t.border,
-    '--vpg-accent-primary': t.accent,
-    '--vpg-accent-hover': t.accent,
+    '--vpg-accent-primary': accent,
+    '--vpg-accent-hover': accent,
   }
 }

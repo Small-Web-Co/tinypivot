@@ -223,6 +223,26 @@ describe('terminal chart kinds', () => {
     expect(card).not.toMatch(/\b1%/)
   })
 
+  it('opens a file with many dates on a line of its money column, and raw timestamps on categories', () => {
+    const columns = (dates: number) => [
+      { name: 'order_date', type: 'date' as const, distinctCount: dates, sampleValues: ['2026-01-01'] },
+      { name: 'region', type: 'string' as const, distinctCount: 4, sampleValues: ['East', 'West'] },
+      { name: 'units', type: 'number' as const, distinctCount: 9, sampleValues: ['1'] },
+      { name: 'revenue', type: 'number' as const, distinctCount: 900, sampleValues: ['10.5'] },
+    ]
+    const daily = suggestVisualConfigs(columns(336), 'orders.csv')
+    expect(daily.chartConfig).toMatchObject({ type: 'line', xAxis: { field: 'order_date' }, yAxis: { field: 'revenue' } })
+    expect(daily.chartConfig?.seriesField).toBeUndefined()
+    expect(daily.pivotConfig?.rowFields).toEqual(['region'])
+
+    const timestamps = suggestVisualConfigs(columns(1000), 'orders.csv')
+    expect(timestamps.chartConfig).toMatchObject({ type: 'bar', xAxis: { field: 'region' }, yAxis: { field: 'revenue' } })
+
+    // A year of months still reads best as stacked bars.
+    const monthly = suggestVisualConfigs(columns(12), 'orders.csv')
+    expect(monthly.chartConfig).toMatchObject({ type: 'stackedBar', xAxis: { field: 'order_date' }, seriesField: { field: 'region' } })
+  })
+
   it('defaults non-additive rate/percent columns to avg and grouped bars instead of summing and stacking', () => {
     const suggested = suggestVisualConfigs([
       { name: 'region', type: 'string', distinctCount: 4, nullCount: 0, sampleValues: ['NA', 'EMEA'] },

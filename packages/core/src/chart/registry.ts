@@ -17,8 +17,7 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     label: 'Bar Chart',
     icon: 'M3 3v18h18V3H3zm4 14H5v-6h2v6zm4 0H9V7h2v10zm4 0h-2V9h2v8zm4 0h-2v-4h2v4z',
     description: 'Compare values across categories',
-    renderer: 'apex',
-    apexType: 'bar',
+    renderer: 'echarts',
     aliases: ['bars', 'column', 'columns', 'column chart', 'histogram', 'ranking'],
     zones: { ...DIMENSION_X, ...MEASURE_Y, extra: GROUP_SERIES },
     requiredFields: ['dimension', 'measure'],
@@ -32,8 +31,7 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     label: 'Stacked Bar',
     icon: 'M3 3v18h18V3H3zm4 14H5v-3h2v3zm0-4H5v-3h2v3zm4 4H9v-5h2v5zm0-6H9v-4h2v4zm4 6h-2v-3h2v3zm0-4h-2v-5h2v5zm4 4h-2v-2h2v2zm0-3h-2v-2h2v2z',
     description: 'Compare composition across categories',
-    renderer: 'apex',
-    apexType: 'bar',
+    renderer: 'echarts',
     aliases: ['stacked', 'stacked column', 'stacked bars', 'composition'],
     zones: { ...DIMENSION_X, ...MEASURE_Y, extra: { slot: 'seriesField', label: 'Series (stacking field)', placeholder: 'Drop a dimension to stack by' } },
     requiredFields: ['dimension', 'measure'],
@@ -46,8 +44,7 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     label: 'Line Chart',
     icon: 'M3.5 18.5l6-6 4 4 8-8M14.5 8.5h6v6',
     description: 'Show trends over time or sequence',
-    renderer: 'apex',
-    apexType: 'line',
+    renderer: 'echarts',
     aliases: ['trend', 'time series', 'timeseries', 'lines', 'sparkline'],
     zones: { ...DIMENSION_X, ...MEASURE_Y, extra: GROUP_SERIES },
     requiredFields: ['dimension', 'measure'],
@@ -60,8 +57,7 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     label: 'Area Chart',
     icon: 'M3 17l6-6 4 4 8-8v10H3z',
     description: 'Show magnitude and trends',
-    renderer: 'apex',
-    apexType: 'area',
+    renderer: 'echarts',
     aliases: ['filled line', 'mountain', 'stacked area'],
     zones: { ...DIMENSION_X, ...MEASURE_Y, extra: GROUP_SERIES },
     requiredFields: ['dimension', 'measure'],
@@ -75,8 +71,7 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     label: 'Pie Chart',
     icon: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8v8l5.66 5.66C14.28 19.04 13.18 20 12 20z',
     description: 'Show proportions of a whole',
-    renderer: 'apex',
-    apexType: 'pie',
+    renderer: 'echarts',
     aliases: ['share', 'proportion'],
     zones: { xAxis: 'Slices (dimension)', xAxisPlaceholder: 'Drop a dimension', yAxis: 'Values (measure)', yAxisPlaceholder: 'Drop a measure' },
     requiredFields: ['dimension', 'measure'],
@@ -90,8 +85,7 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     label: 'Donut Chart',
     icon: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 14c-2.21 0-4-1.79-4-4s1.79-4 4-4 4 1.79 4 4-1.79 4-4 4z',
     description: 'Proportions with center space for metrics',
-    renderer: 'apex',
-    apexType: 'donut',
+    renderer: 'echarts',
     aliases: ['doughnut', 'ring'],
     zones: { xAxis: 'Slices (dimension)', xAxisPlaceholder: 'Drop a dimension', yAxis: 'Values (measure)', yAxisPlaceholder: 'Drop a measure' },
     requiredFields: ['dimension', 'measure'],
@@ -104,8 +98,7 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     label: 'Scatter Plot',
     icon: 'M7 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm5-6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm5 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm-3 4a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
     description: 'Show relationships between two variables',
-    renderer: 'apex',
-    apexType: 'scatter',
+    renderer: 'echarts',
     aliases: ['scatterplot', 'scatter plot', 'xy', 'correlation', 'dot plot', 'points'],
     zones: {
       xAxis: 'X-Axis (measure)',
@@ -123,8 +116,7 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     label: 'Bubble Chart',
     icon: 'M7 14a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm5-5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm5 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
     description: 'Three-dimensional comparison',
-    renderer: 'apex',
-    apexType: 'bubble',
+    renderer: 'echarts',
     aliases: ['bubbles'],
     zones: {
       xAxis: 'X-Axis (measure)',
@@ -143,8 +135,7 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     label: 'Heatmap',
     icon: 'M3 3h4v4H3V3zm6 0h4v4H9V3zm6 0h4v4h-4V3zM3 9h4v4H3V9zm6 0h4v4H9V9zm6 0h4v4h-4V9zM3 15h4v4H3v-4zm6 0h4v4H9v-4zm6 0h4v4h-4v-4z',
     description: 'Visualize density or intensity',
-    renderer: 'apex',
-    apexType: 'heatmap',
+    renderer: 'echarts',
     aliases: ['heat map', 'matrix', 'cross tab', 'crosstab', 'grid'],
     zones: {
       ...DIMENSION_X,
@@ -162,8 +153,7 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     label: 'Radar Chart',
     icon: 'M12 2L4 6v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V6l-8-4zm0 3.18l6 3v5.09c0 4.08-2.76 7.91-6 9.14V5.18z',
     description: 'Compare multiple variables',
-    renderer: 'apex',
-    apexType: 'radar',
+    renderer: 'echarts',
     aliases: ['spider', 'web', 'star', 'spider web'],
     zones: {
       xAxis: 'Axes (dimension)',
@@ -710,7 +700,7 @@ export function getChartTypeInfo(type: ChartType): ChartTypeInfo | undefined {
 }
 
 export function getChartRenderer(type: ChartType): ChartRenderer {
-  return TYPE_BY_ID.get(type)?.renderer ?? 'apex'
+  return TYPE_BY_ID.get(type)?.renderer ?? 'echarts'
 }
 
 export function isD3ChartType(type: ChartType): boolean {

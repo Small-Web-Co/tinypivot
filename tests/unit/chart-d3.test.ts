@@ -63,11 +63,11 @@ describe('chart type registry', () => {
     }
   })
 
-  it('routes the new types to D3 and keeps the classic ones on ApexCharts', () => {
+  it('routes the new types to D3 and keeps the classic ones on ECharts', () => {
     for (const type of ['choropleth', 'bullet', 'radialBar', 'radialArea', 'treemap', 'sunburst'] as const)
       expect(getChartRenderer(type)).toBe('d3')
     for (const type of ['bar', 'line', 'pie', 'heatmap', 'radar'] as const)
-      expect(getChartRenderer(type)).toBe('apex')
+      expect(getChartRenderer(type)).toBe('echarts')
   })
 
   it('gives every D3 type a terminal fallback note', () => {
@@ -609,7 +609,7 @@ describe('house style', () => {
     ])
     expect(longNames.rotate).toBe(-35)
     expect(longNames.hideOverlappingLabels).toBe(true)
-    // Rotated labels disable ApexCharts' broken height-based `trim` and reserve geometric space.
+    // Rotated labels disable the broken height-based `trim` and reserve geometric space.
     expect(longNames.trim).toBe(false)
     expect(longNames.minHeight).toBeGreaterThanOrEqual(90)
     expect(longNames.maxHeight).toBeGreaterThanOrEqual(140)

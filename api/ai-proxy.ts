@@ -96,8 +96,8 @@ function detectProvider(apiKey: string): AIProvider {
 // Get default model based on provider (cheap/fast models)
 function getDefaultModel(provider: AIProvider): string {
   switch (provider) {
-    case 'anthropic': return 'claude-3-haiku-20240307'
-    case 'openrouter': return 'anthropic/claude-3-haiku'
+    case 'anthropic': return 'claude-haiku-5-5'
+    case 'openrouter': return 'anthropic/claude-haiku-5.5'
     case 'openai': return 'gpt-4o-mini'
   }
 }
@@ -121,6 +121,8 @@ async function callAnthropic(
         role: m.role === 'system' ? 'user' : m.role,
         content: m.content,
       })),
+      // Haiku 5.5 thinks by default, billed as output; one query does not need it.
+      ...(/claude-haiku-5[.-]5/.test(model) ? { thinking: { type: 'disabled' } } : {}),
     }),
   })
 
@@ -131,7 +133,7 @@ async function callAnthropic(
   }
 
   const data = await response.json()
-  return data.content[0]?.text || ''
+  return data.content?.find((block: { type?: string }) => block.type === 'text')?.text || ''
 }
 
 async function callOpenAI(
@@ -179,6 +181,7 @@ async function callOpenRouter(
       model,
       max_tokens: 2048,
       messages,
+      ...(/claude-haiku-5[.-]5/.test(model) ? { reasoning: { effort: 'none' } } : {}),
     }),
   })
 

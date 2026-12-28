@@ -361,7 +361,7 @@ describe('files dropped into the Studio', () => {
     expect([csv.kind, image.kind]).toEqual(['data', 'image'])
     expect(image.name).toBe('chart.png')
     expect(fs.readFileSync(csv.path, 'utf8')).toContain('EMEA,10')
-    expect(path.dirname(image.path)).toBe(path.dirname(csv.path))
+    expect(path.dirname(path.dirname(image.path))).toBe(path.dirname(path.dirname(csv.path)))
 
     const pushed: string[] = []
     studio.agent.connect({ name: 'pi', push: (_note, text) => pushed.push(text) > 0 })

@@ -7,10 +7,6 @@ import { PivotSkeleton } from '../../packages/react/src/components/PivotSkeleton
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-vi.mock('react-apexcharts', () => ({
-  default: () => React.createElement('div', { className: 'mock-apex-chart' }),
-}))
-
 function createDataTransfer() {
   const store = new Map<string, string>()
   return {
