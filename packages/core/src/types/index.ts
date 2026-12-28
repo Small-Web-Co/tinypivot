@@ -475,6 +475,52 @@ export interface CustomD3Layer {
   strokeWidth?: number
 }
 
+/** A chart inside an infographic. The short names save tokens; the tool's own field names work too. */
+export interface InfographicChart {
+  type?: string
+  x?: string
+  y?: string
+  series?: string
+  agg?: string
+  size?: string
+  target?: string
+  facet?: string
+  highlight?: string[]
+  marks?: Array<{ label: string, at?: string, to?: string, y?: number }>
+  xAxisField?: string
+  yAxisField?: string
+  seriesField?: string
+  aggregation?: string
+}
+
+/** One block of an infographic: exactly one of `text` … `code`, plus how it sits on the page. */
+export interface InfographicBlock {
+  /** A paragraph; `**bold**` and facts such as `{sum revenue}` */
+  text?: string
+  /** Big numbers, each `"value | label | note"` */
+  stats?: string[]
+  chart?: InfographicChart
+  /** Arrows showing which groups drove a change between two periods */
+  why?: { by: string, y: string, over: string, from?: string, to?: string }
+  /** A stream that narrows step by step, with the people who left peeling off */
+  leak?: { step: string, y: string }
+  /** Shares as 100 dots */
+  dots?: { by: string, y: string, highlight?: string[] }
+  /** One dot per row along a scale, with the outliers named */
+  swarm?: { label: string, y: string, by?: string, highlight?: string[] }
+  /** Freeform markup, drawn in the sandbox; facts are filled in */
+  html?: string
+  css?: string
+  /** Freeform JavaScript with real D3, run in the sandbox */
+  code?: string
+  title?: string
+  note?: string
+  /** Side by side with the next block on wide pages */
+  w?: 'half' | 'third'
+  /** Height in pixels, for `chart` and `code` */
+  h?: number
+}
+
 /** Declarative multi-layer D3 visualization spec (safe JSON, unlimited visual compositions) or sandboxed custom D3 code. */
 export interface CustomD3Spec {
   /** Optional geographic basemap (`world` | `us-states` | `auto`); overlays layers at region centroids. */
@@ -495,9 +541,27 @@ export interface CustomD3Spec {
   layers?: CustomD3Layer[]
   /**
    * Sandboxed custom D3/SVG script escape hatch. Runs inside a CSP-locked `<iframe sandbox="allow-scripts">`
-   * with zero parent DOM/cookie/network access and receives `({ svg, d3, data, width, height, theme })`.
+   * with zero parent DOM/cookie/network access and receives
+   * `({ root, svg, d3, data, width, height, theme, fmt })`.
    */
   code?: string
+  /**
+   * A ready-made infographic worked out from the chart's own fields: `why` explains a change
+   * (x = period, y = measure, series = group), `leak` shows where people drop out (x = step, y = count).
+   */
+  story?: 'why' | 'leak'
+  /** Periods the `why` story compares; first and last when left out */
+  from?: string
+  to?: string
+  /** An infographic composed block by block; follows `story` when both are given */
+  blocks?: InfographicBlock[]
+  /** Freeform markup, drawn in the sandbox */
+  html?: string
+  css?: string
+  /** Small line above the headline */
+  kicker?: string
+  /** Sentence under the headline */
+  dek?: string
 }
 
 /** Where a choropleth draws. `'auto'` picks from the region names in the data. */

@@ -5,6 +5,8 @@ import type {
   ChartMark,
   ChartThemePreset,
   CustomD3Spec,
+  InfographicBlock,
+  InfographicCheck,
   PivotConfig,
 } from '@smallwebco/tinypivot-core'
 import type { AnalyzeMethod } from './analyze.js'
@@ -19,14 +21,16 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
 import { completable } from '@modelcontextprotocol/sdk/server/completable.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { CHART_THEME_IDS, CHART_TYPES, resolveChartType } from '@smallwebco/tinypivot-core'
+import { CHART_THEME_IDS, CHART_TYPES, checkInfographic, INFOGRAPHIC_GUIDE, isInfographicConfig, patchBlocks, resolveChartType, withoutFacts } from '@smallwebco/tinypivot-core'
 import { z } from 'zod'
 import { extractSqlFilterPredicates, harvestLocalAgentTrace } from './agent-trace.js'
 import { runAnalysis } from './analyze.js'
 import { auditQueryResult, formatAuditWarnings, formatProGuardPreviewFooter, formatProGuardTeaser, formatSqlRepairHint, peekDeepAuditSummary } from './audit.js'
 import { bigQueryConfigFromEnv, bigQueryConnector } from './bigquery.js'
+import { checkClaims } from './claims.js'
 import { CHANNEL_NOTIFICATION, claudeChannelEnabled } from './claude-channel.js'
 import { clickHouseConfigFromEnv, clickHouseConnector } from './clickhouse.js'
 import { readSavedConnections, writeSavedConnection } from './config-files.js'
@@ -88,9 +92,10 @@ export function buildInstructions({
     : ''
   return [
     'Use TinyPivot for any ranking, breakdown, comparison, trend, map, chart, or pivot instead of Markdown tables/SVG/matplotlib; pass chartConfig/pivotConfig in 1 call.',
-    `1 CTE via query/query_* with db.schema.table (no LIMIT); load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) take sql+transform; connect_warehouse for live DBs.`,
-    'D3: choropleth, geoSpike, geoBubble, bullet, waterfall, candlestick, lollipop, marimekko, sankey, streamgraph, boxplot, bump, calendar, network, radialBar, radialArea, treemap, sunburst, slope, custom; facetField facets.',
+    `1 CTE via query/query_* with db.schema.table (no LIMIT); load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) take sql+transform.`,
+    'D3: choropleth, geoSpike, geoBubble, bullet, waterfall, candlestick, lollipop, marimekko, sankey, streamgraph, boxplot, bump, calendar, network, radialBar, radialArea, treemap, sunburst, slope; facetField facets.',
     'Why / did-it-work: configure_chart marks [{label, at | at+to | y}], highlight.',
+    'Infographic: customSpec {story:"why"} (x period, series), {story:"leak"} (x step) or {help:true}.',
     'Totals exact. Pre-compute numerator / denominator shares (1 row/pt); never sum % or use percentOfTotal within-period.',
     'keepExisting: true to compare; clear_datasets resets. Pass why + ask.',
     ...(warehouseLine ? [warehouseLine] : []),
@@ -428,9 +433,11 @@ function filterNote(asked: string[] | undefined, shown: string[] | undefined): s
 
 function toCoreChartConfig(input: ChartInput, source?: string, columns?: string[]): Partial<ChartConfig> {
   // The schema already rejected unknown names, so this always resolves.
-  const type = resolveChartType(input.type ?? 'bar') ?? 'bar'
+  const spec = input.customSpec as CustomD3Spec | undefined
+  const hasCustomSpec = Boolean(spec && (Array.isArray(spec.layers) || Array.isArray(spec.blocks) || spec.story || spec.code || spec.html))
+  // A page or layers only make sense on the custom type, so nobody has to say so.
+  const type = hasCustomSpec ? 'custom' : resolveChartType(input.type ?? 'bar') ?? 'bar'
   const aggregation = input.aggregation as ChartAggregation
-  const hasCustomSpec = Boolean(input.customSpec && (Array.isArray(input.customSpec.layers) || typeof input.customSpec.code === 'string'))
   const col = (name: string) => resolveColumnName(name, columns)
   return {
     type,
@@ -451,7 +458,7 @@ function toCoreChartConfig(input: ChartInput, source?: string, columns?: string[
       ...(input.geography ? { geography: input.geography } : {}),
       ...(input.startAtZero === undefined ? {} : { startAtZero: input.startAtZero }),
       ...(input.stackMode ? { stackMode: input.stackMode } : {}),
-      ...(hasCustomSpec ? { customSpec: input.customSpec as unknown as CustomD3Spec } : {}),
+      ...(hasCustomSpec ? { customSpec: spec } : {}),
       ...(input.annotations === undefined ? {} : { annotations: input.annotations }),
       ...(source ? { source } : {}),
       ...(input.variant ? { variant: input.variant } : {}),
@@ -460,6 +467,50 @@ function toCoreChartConfig(input: ChartInput, source?: string, columns?: string[
       ...(input.marks?.length ? { marks: input.marks.map(mark => markSchema.parse(mark)) } : {}),
     },
   }
+}
+
+/** `{ patch: { "2": block } }` changes blocks of the page on screen, so an edit does not resend the rest. */
+function applyInfographicPatch(input: ChartInput, current: Partial<ChartConfig> | undefined): ChartInput {
+  const { patch, ...changes } = input.customSpec ?? {}
+  if (!patch || typeof patch !== 'object')
+    return input
+  const shown = current?.type === 'custom' ? current.options?.customSpec : undefined
+  if (!shown?.blocks && !shown?.story)
+    throw new Error('patch: there is no infographic on this dataset to change')
+  return {
+    ...input,
+    title: input.title ?? current?.options?.title,
+    footnote: input.footnote ?? current?.options?.footnote,
+    seriesField: input.seriesField ?? current?.seriesField?.field,
+    customSpec: { ...shown, ...changes, blocks: patchBlocks(shown.blocks ?? [], patch as Record<string, InfographicBlock | null>) },
+  }
+}
+
+/** Compiles freeform code without running it, so a typo comes back to the agent rather than to the user's screen. */
+function codeSyntaxErrors(spec: CustomD3Spec | undefined): string[] {
+  return [spec?.code, ...(spec?.blocks ?? []).map(block => block?.code)].flatMap((code) => {
+    if (typeof code !== 'string')
+      return []
+    try {
+      new vm.Script(`(function () {\n${code}\n})`)
+      return []
+    }
+    catch (error) {
+      return [`code: ${(error as Error).message}`]
+    }
+  })
+}
+
+const MAX_INFOGRAPHIC_LINES = 12
+
+/** What an infographic says once its facts are filled in, and any number typed by hand that the data does not hold. */
+function describeInfographic(ds: StoredDataset, { text, typed }: InfographicCheck): string[] {
+  const more = text.length - MAX_INFOGRAPHIC_LINES
+  const unbacked = checkClaims(withoutFacts(typed), [{ name: ds.name, rows: ds.rows }]).filter(claim => claim.status === 'not-found')
+  return [
+    `The page reads: ${text.slice(0, MAX_INFOGRAPHIC_LINES).join(' / ')}${more > 0 ? ` / +${more} more` : ''}`,
+    ...(unbacked.length ? [`> **Number warning**: ${unbacked.map(claim => claim.text).join(', ')} typed by hand and not found in the data. Use a fact such as {sum FIELD}, or drop it.`] : []),
+  ]
 }
 
 function buildAppPayload(
@@ -1023,7 +1074,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'open_tinypivot',
     {
       title: 'Open TinyPivot',
-      description: 'Open Studio (grid, pivot, chart).',
+      description: 'Open Studio.',
       inputSchema: {
         datasetId: z.string().optional(),
         viewMode: z.enum(VIEW_MODE_VALUES).optional(),
@@ -1327,12 +1378,33 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
       _meta: INLINE_UI_META,
     },
-    async ({ datasetId, chartTheme, why, filters, ...chartInput }, extra) => {
-      const { xAxisField, yAxisField, aggregation, seriesField } = chartInput
+    async ({ datasetId, chartTheme, why, filters, ...requested }, extra) => {
+      if (requested.customSpec?.help)
+        return { content: [{ type: 'text' as const, text: INFOGRAPHIC_GUIDE }] }
       const sessionKey = extractSessionKey(extra) ?? DEFAULT_SESSION_KEY
       const ds = store.get(datasetId, sessionKey)
       if (!ds) {
         return datasetNotFoundError(datasetId, store, sessionKey)
+      }
+
+      const dsCols = ds.columns.map(column => column.name)
+      let chartInput: ChartInput
+      let page: InfographicCheck | null = null
+      try {
+        chartInput = applyInfographicPatch(requested, ds.chartConfig)
+      }
+      catch (error) {
+        return { isError: true, content: [{ type: 'text' as const, text: (error as Error).message }] }
+      }
+      const { xAxisField, yAxisField, aggregation, seriesField } = chartInput
+      const chartConfig = toCoreChartConfig(chartInput, ds.name, dsCols)
+      const type = chartConfig.type!
+      if (isInfographicConfig(chartConfig as ChartConfig)) {
+        page = checkInfographic(chartConfig as ChartConfig, ds.rows)
+        // Nothing is shown until every column and fact resolves; the guide comes with the first error.
+        page.errors.push(...codeSyntaxErrors(chartConfig.options?.customSpec))
+        if (page.errors.length > 0)
+          return { isError: true, content: [{ type: 'text' as const, text: `Not drawn. Fix:\n${page.errors.map(error => `- ${error}`).join('\n')}\n\n${INFOGRAPHIC_GUIDE}` }] }
       }
 
       if (chartTheme && (isPro || chartTheme === 'code')) {
@@ -1341,9 +1413,6 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       else if (chartTheme && !isPro) {
         recordGateHit('theme', 'configure_chart')
       }
-      const dsCols = ds.columns.map(column => column.name)
-      const chartConfig = toCoreChartConfig(chartInput, ds.name, dsCols)
-      const type = chartConfig.type!
       const columnNames = new Set(dsCols)
       const filterFields = filters
         ?.map(field => resolveColumnName(field, dsCols))
@@ -1354,8 +1423,9 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         ...(filterFields ? { filterFields } : {}),
       }, sessionKey)
 
+      // A page of text and pictures has no card worth its tokens.
       const format = cardFormat()
-      const chartBlock = format.drawCharts ? formatTerminalChart(ds, chartConfig, format) : formatChartFacts(ds, chartConfig)
+      const chartBlock = page ? '' : format.drawCharts ? formatTerminalChart(ds, chartConfig, format) : formatChartFacts(ds, chartConfig)
       const summaryParts: string[] = []
       if (ds.truncatedForFreeTier) {
         summaryParts.push(
@@ -1363,15 +1433,20 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
           '',
         )
       }
-      const integrityWarning = detectNonAdditiveSumWarning(ds, chartConfig)
+      const integrityWarning = page ? null : detectNonAdditiveSumWarning(ds, chartConfig)
       if (integrityWarning) {
         summaryParts.push(integrityWarning, '')
       }
-      summaryParts.push(
-        `Configured **${type}** chart on **${ds.name}**: X = \`${xAxisField}\`, Y = \`${aggregation}(${yAxisField})\`${seriesField ? `, series = \`${seriesField}\`` : ''}${chartInput.targetField ? `, target = \`${chartInput.targetField}\`` : ''}.`,
-        ...describeChartForText(ds.rows, chartConfig),
-        ...filterNote(filters, filterFields),
-      )
+      if (page) {
+        summaryParts.push('Infographic drawn in TinyPivot.', ...describeInfographic(ds, page), ...filterNote(filters, filterFields))
+      }
+      else {
+        summaryParts.push(
+          `Configured **${type}** chart on **${ds.name}**: X = \`${xAxisField}\`, Y = \`${aggregation}(${yAxisField})\`${seriesField ? `, series = \`${seriesField}\`` : ''}${chartInput.targetField ? `, target = \`${chartInput.targetField}\`` : ''}.`,
+          ...describeChartForText(ds.rows, chartConfig),
+          ...filterNote(filters, filterFields),
+        )
+      }
       const liveCompanionUrl = await resolveCompanionUrlForTool()
       if (chartBlock)
         summaryParts.push('', chartBlock)
@@ -2112,7 +2187,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'history',
     {
       title: 'Saved Pulls',
-      description: 'List pulls/sessions, reopen, or show savings.',
+      description: 'Pulls, sessions, savings.',
       inputSchema: {
         open: z.string().optional(),
         sessions: z.boolean().optional(),
@@ -2212,7 +2287,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'list_datasets',
     {
       title: 'List Datasets',
-      description: 'List loaded datasets & warehouse tables.',
+      description: 'List datasets & warehouse tables.',
       inputSchema: {},
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
     },
@@ -2290,7 +2365,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'fetch_dataset_rows',
     {
       title: 'Fetch Dataset Rows (App Internal)',
-      description: 'Internal app-only tool to fetch full dataset rows without hitting trajectory limits.',
+      description: 'App-only: dataset rows.',
       inputSchema: {
         datasetId: z.string().optional(),
         offset: z.number().int().min(0).default(0),
@@ -2348,7 +2423,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'set_session_model',
     {
       title: 'Set Active LLM Model (App Internal)',
-      description: 'Persist the active LLM model used to dollarize token savings for this session.',
+      description: 'App-only: set the model for savings.',
       inputSchema: {
         model: z.string(),
         customRatePerMillion: z.number().min(0).optional(),
@@ -2371,7 +2446,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'record_local_action',
     {
       title: 'Record Local 0-Token Action (App Internal)',
-      description: 'Update cumulative session savings when the user explores data locally without re-prompting the LLM.',
+      description: 'App-only: record local savings.',
       inputSchema: {
         datasetId: z.string().optional(),
       },
@@ -2417,7 +2492,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'set_visual_theme',
     {
       title: 'Set Theme',
-      description: 'Set Studio/chart/terminal theme.',
+      description: 'Set the theme.',
       inputSchema: {
         theme: visualThemeSchema,
       },
@@ -2459,7 +2534,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     'get_datasets_state',
     {
       title: 'Get Datasets State (App Internal)',
-      description: 'Internal app-only tool returning all loaded datasets for the UI switcher.',
+      description: 'App-only: dataset list.',
       inputSchema: {},
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,
       _meta: APP_ONLY_META,

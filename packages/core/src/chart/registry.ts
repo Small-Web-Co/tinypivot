@@ -563,11 +563,11 @@ export const CHART_TYPES: ChartTypeInfo[] = [
   },
   {
     type: 'custom',
-    label: 'Custom D3',
+    label: 'Custom & infographic',
     icon: 'M4 17l5-5 4 3 7-8M4 20h16M7 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
-    description: 'Unlimited layered D3 grammar (dual-axis, histograms, density, facets, maps) or sandboxed D3 code',
+    description: 'A tailored infographic, layered D3 grammar (dual-axis, histograms, density, facets, maps) or sandboxed HTML and D3',
     renderer: 'd3',
-    aliases: ['custom d3', 'layered', 'combo', 'combo chart', 'dual axis', 'bar line', 'histogram', 'density', 'ridgeline', 'ribbon', 'fan chart', 'gantt', 'strip', 'error bar', 'custom chart'],
+    aliases: ['custom d3', 'layered', 'combo', 'combo chart', 'dual axis', 'bar line', 'histogram', 'density', 'ridgeline', 'ribbon', 'fan chart', 'gantt', 'strip', 'error bar', 'custom chart', 'infographic', 'story'],
     zones: {
       ...DIMENSION_X,
       ...MEASURE_Y,
@@ -578,7 +578,7 @@ export const CHART_TYPES: ChartTypeInfo[] = [
     terminalFallback: { as: 'bar', note: 'Custom layered D3 visual drawn in TinyPivot; this text card summarizes values.' },
     requiredFields: ['dimension', 'measure'],
     optionalFields: ['dimension', 'measure'],
-    guidance: 'Compose any combination of D3 layers via options.customSpec.layers or customSpec.code',
+    guidance: 'Ask your agent for an infographic, or compose D3 layers via options.customSpec',
     bestFor: ['Dual-axis volume + share combos', 'Histograms & density ridges', 'Confidence ribbons', 'Sandboxed bespoke D3'],
   },
 ]
@@ -710,6 +710,14 @@ export function isD3ChartType(type: ChartType): boolean {
 /** True when a chart config renders through the D3 engine (native D3 type or small-multiples `facetField`). */
 export function isD3ChartConfig(config: ChartConfig): boolean {
   return isD3ChartType(config.type) || Boolean(config.facetField)
+}
+
+/** The module that draws a config: `@smallwebco/tinypivot-core/<engine>`. */
+export function chartEngine(config: ChartConfig): 'd3' | 'echarts' | 'infographic' {
+  const { story, blocks, html, code } = (config.type === 'custom' && config.options?.customSpec) || {}
+  if (story || blocks?.length || html || code?.trim())
+    return 'infographic'
+  return isD3ChartConfig(config) ? 'd3' : 'echarts'
 }
 
 export function getChartZoneLabels(type: ChartType): ChartZoneLabels {

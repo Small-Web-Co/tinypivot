@@ -21,7 +21,9 @@ Use the `tinypivot` MCP server for any chart, map, trend or period comparison, p
 7. **Datasets.** `keepExisting: true` only to compare datasets in one conversation; `clear_datasets` resets.
 8. **Answer briefly.** For a chart, give the computed takeaway, the numbers that matter and the Studio link. Show a returned Markdown pivot table as it is, not in a code fence. If a ` ```text ` chart card comes back, show it verbatim unless the reply says the user already sees it. Answer Studio messages with `studio_reply` when it is offered.
 
-For a cause, launch, goal or one segment, add `marks` and `highlight` with `configure_chart`. For their format, and for maps, sankey, waterfall, boxplot, bump, small multiples, dual axes or a custom chart, read [references/charts.md](references/charts.md) first. At most six colours on any chart; group the rest as `Other`.
+To explain why a number changed or where people drop out, call `configure_chart` with `customSpec: {"story": "why"}` (x = period, y, series) or `{"story": "leak"}` (x = step, y).
+
+For a cause, launch, goal or one segment, add `marks` and `highlight` with `configure_chart`. For their format, and for maps, sankey, waterfall, boxplot, bump, small multiples, dual axes, an infographic of your own or a custom chart, read [references/charts.md](references/charts.md) first. At most six colours on any chart; group the rest as `Other`.
 
 ## Other tools
 

@@ -22,6 +22,7 @@ import {
   CHART_MARKER_OPTIONS,
   CHART_THEME_PRESETS,
   CHART_TYPES,
+  chartEngine,
   createDefaultChartConfig,
   formatFieldLabel,
   getChartGuidance,
@@ -31,7 +32,6 @@ import {
   getD3ChartTheme,
   groupChartTypesByCategory,
   isChartConfigValid,
-  isD3ChartConfig,
   resolveChartSortOrder,
   resolveChartTheme,
 } from '@smallwebco/tinypivot-core'
@@ -614,7 +614,7 @@ onMounted(() => {
       <!-- Chart Preview -->
       <div class="vpg-chart-preview-panel">
         <div v-if="chartIsValid" class="vpg-chart-container">
-          <ChartHost :key="isD3ChartConfig(chartConfig) ? 'd3' : 'echarts'" :spec="chartSpec" />
+          <ChartHost :key="chartEngine(chartConfig)" :spec="chartSpec" />
         </div>
         <div v-else class="vpg-chart-empty-state">
           <svg class="vpg-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">

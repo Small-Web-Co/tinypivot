@@ -693,7 +693,9 @@ export async function startCompanionServer(options: StartCompanionOptions): Prom
         })
       }
       const html = withThemeMeta(await options.loadHtml(), isPro ? options.store.getVisualTheme() : 'code', loadSavedStudioLayout())
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      // Freeform visuals run in a frame with no network. This keeps the frame from being sent elsewhere
+      // with the data in its address.
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': 'frame-src \'none\'' })
       res.end(html)
       return
     }

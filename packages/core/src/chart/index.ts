@@ -18,7 +18,7 @@ import type {
 } from '../types/index.js'
 import { EXTENDED_THEMES } from '../theme/extended-themes.js'
 import { looksLikeDate } from '../utils/index.js'
-import { getChartTypeInfo } from './registry.js'
+import { chartEngine, getChartTypeInfo } from './registry.js'
 
 export * from './d3-data.js'
 export * from './d3-theme.js'
@@ -40,6 +40,7 @@ export {
   CHART_TYPE_CATEGORIES,
   CHART_TYPE_IDS,
   CHART_TYPES,
+  chartEngine,
   getChartRenderer,
   getChartTypeInfo,
   getChartZoneLabels,
@@ -594,7 +595,7 @@ export function isChartConfigValid(config: ChartConfig): boolean {
   if (!getChartTypeInfo(config.type))
     return false
   if (config.type === 'custom')
-    return Boolean(config.options?.customSpec?.code?.trim() || config.options?.customSpec?.layers?.length || (config.xAxis && config.yAxis))
+    return Boolean(chartEngine(config) === 'infographic' || config.options?.customSpec?.layers?.length || (config.xAxis && config.yAxis))
   if (config.type === 'boxplot')
     return Boolean(config.yAxis)
   if (config.type === 'network')

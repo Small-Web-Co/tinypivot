@@ -65,6 +65,7 @@ export {
   CHART_TYPE_CATEGORIES,
   CHART_TYPE_IDS,
   CHART_TYPES,
+  chartEngine,
   chartFootnote,
   chartKicker,
   chartMarkers,
@@ -199,6 +200,13 @@ export {
 } from './export/index.js'
 export type { PivotExportData, SourceData, XlsxInspectResult, XlsxReadResult, XlsxSampleRow, XlsxSheetSummary } from './export/index.js'
 
+export { resolveFacts, withoutFacts } from './infographic/facts.js'
+
+export type { FactResult } from './infographic/facts.js'
+
+export { checkInfographic, INFOGRAPHIC_GUIDE, isInfographicConfig, patchBlocks } from './infographic/spec.js'
+export type { InfographicCheck } from './infographic/spec.js'
+
 // Layout
 export { FILL_SNAP_PX, heightToFill, measureFill, snapToFill } from './layout/index.js'
 
@@ -274,9 +282,7 @@ export type { RowSpanCell } from './pivot/rowspan.js'
 
 // Selection
 export { isInSelection, selectionBounds, selectionCellClass } from './selection/index.js'
-
 export type { CellPosition } from './selection/index.js'
-
 // Unified themes
 export {
   chartGlowApplies,
@@ -294,6 +300,7 @@ export {
   TERMINAL_PALETTES,
   UNIFIED_THEME_IDS,
 } from './theme/index.js'
+
 export type {
   ChartFillMode,
   ChartGlow,
@@ -305,7 +312,6 @@ export type {
   TerminalPalette,
   UnifiedThemeId,
 } from './theme/index.js'
-
 // Types
 export type {
   ActiveFilter,
@@ -374,16 +380,18 @@ export type {
   DateRange,
   DrillThroughDescriptor,
   DrillThroughResult,
-
   ExportEvent,
   ExportOptions,
+
   FieldRole,
   FieldRoleOverrides,
   FieldStats,
   // Event Types
   FilterEvent,
-
   GridOptions,
+  InfographicBlock,
+
+  InfographicChart,
   LicenseFeatures,
   LicenseInfo,
   // License Types
