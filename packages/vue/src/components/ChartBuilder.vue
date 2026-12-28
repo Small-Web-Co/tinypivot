@@ -20,6 +20,7 @@ import type { ApexOptions } from 'apexcharts'
 import {
   analyzeFieldsForChart,
   CHART_AGGREGATIONS,
+  CHART_FONT_SANS,
   CHART_MARKER_OPTIONS,
   CHART_THEME_PRESETS,
   CHART_TYPES,
@@ -43,6 +44,7 @@ import {
   inferChartValueFormat,
   isChartConfigValid,
   isD3ChartConfig,
+  isModernTheme,
   processChartData,
   processChartDataForHeatmap,
   processChartDataForPie,
@@ -358,7 +360,7 @@ const chartOptions = computed<ApexOptions>(() => {
   const resolvedColors = options.colors && options.colors.length > 0
     ? options.colors
     : getChartThemeColors(activePreset)
-  const monoFont = 'ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace'
+  const monoFont = isModernTheme(activePreset) ? CHART_FONT_SANS : 'ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace'
   const sansFont = 'var(--font-sans, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif)'
   // Surface colours follow the grid theme; fills, radii, curves and glow follow the chart preset.
   const look = getChartLook(props.theme, activePreset)

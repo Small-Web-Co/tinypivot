@@ -110,6 +110,7 @@ body,
 
 /* Everyday readable themes: clean modern typography, subtle rounding, low eye strain. */
 .tp-mcp-shell.tp-theme-daylight {
+  --tp-on-accent: var(--color-text-inverse);
   --tp-accent: #2563eb;
   --tp-accent-2: #0d9488;
   --tp-accent-soft: rgba(37, 99, 235, 0.1);
@@ -126,6 +127,7 @@ body,
 }
 
 .tp-mcp-shell.tp-theme-sand {
+  --tp-on-accent: var(--color-text-inverse);
   --tp-accent: #1d4ed8;
   --tp-accent-2: #0f766e;
   --tp-accent-soft: rgba(29, 78, 216, 0.1);
@@ -183,6 +185,7 @@ body,
 }
 
 .tp-mcp-shell.tp-theme-greenbar {
+  --tp-on-accent: var(--color-text-inverse);
   --tp-accent: #0f7a4f;
   --tp-accent-2: #b58a1a;
   --tp-accent-soft: rgba(15, 122, 79, 0.14);
@@ -199,6 +202,7 @@ body,
 }
 
 .tp-mcp-shell.tp-theme-onebit {
+  --tp-on-accent: var(--color-text-inverse);
   --tp-accent: #111111;
   --tp-accent-2: #111111;
   --tp-accent-soft: rgba(17, 17, 17, 0.1);
@@ -244,6 +248,123 @@ body,
   --color-text-inverse: #07110b;
   --color-border-primary: rgba(53, 214, 137, 0.2);
   --color-border-secondary: rgba(53, 214, 137, 0.34);
+}
+
+/* The amber and violet step badges need deeper inks on a light surface. */
+.tp-surface-light .tp-trace-badge.is-filter {
+  color: #92560a;
+}
+
+.tp-surface-light .tp-trace-badge.is-transform {
+  color: #6d3fc4;
+}
+
+/* Modern themes (Blanc, Pebble, Fjord, Sorbet, Onyx, Orbit, Clay, Volt): their colours are set inline
+   by getExtendedThemeCssVars; this sets the shape. Labels and table figures use the sans face, and
+   only code keeps the monospace one. */
+.tp-mcp-shell.tp-look-modern {
+  --tp-code-font: ui-monospace, SFMono-Regular, 'JetBrains Mono', 'Fira Code', Menlo, Monaco, Consolas, monospace;
+  --tp-mono: var(--tp-sans);
+  --tp-radius: 8px;
+  --tp-lift: 0 0 0 1px var(--color-border-secondary), 0 1px 2px rgba(0, 0, 0, 0.08);
+  font-variant-numeric: tabular-nums;
+}
+
+.tp-look-modern
+  :is(
+    code,
+    pre,
+    .cm-editor,
+    .tp-studio-sql,
+    .tp-run-sql-line,
+    .tp-ws-sql-preview,
+    .tp-ws-sql-editor,
+    .tp-ws-fyi-code,
+    .tp-nb-code-box,
+    .tp-nb-code-area,
+    .tp-lg-sql-chip,
+    .tp-lg-sql-inspect,
+    .tp-transform-code,
+    .tp-sql-code-viewer-body
+  ) {
+  --tp-mono: var(--tp-code-font);
+}
+
+/* Sentence case instead of small caps. */
+.tp-look-modern
+  :is(
+    .tp-studio-tag,
+    .tp-studio-label,
+    .tp-run-report-head,
+    .tp-ws-chip-kind,
+    .tp-ws-collapse-btn,
+    .tp-ws-fyi-label,
+    .tp-ws-rev-head,
+    .tp-run-badge-mini,
+    .tp-nb-data-toggle,
+    .tp-lineage-detail-k,
+    .tp-lineage-strip-tag,
+    .tp-lg-badge,
+    .tp-run-table th,
+    .tp-run-callout-title,
+    .tp-lineage-rail-head,
+    .tp-mcp-theme-group-head,
+    .tp-transform-head,
+    .tp-agent-outer-drop-label,
+    .tp-verify-section-head h4,
+    .tp-share-label,
+    .tp-trace-badge,
+    .tp-trace-pill-key
+  ) {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.tp-mcp-shell.tp-look-modern :is(.tp-ws-chip-kind, .tp-lineage-strip-tag, .tp-trace-pill-key) {
+  text-transform: capitalize;
+}
+
+.tp-look-modern :where(button, input, select, textarea) {
+  font-family: inherit;
+}
+
+.tp-look-modern .tp-mcp-theme-popover {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+}
+
+/* The selected segment is a raised tile, not an outlined tint. */
+.tp-look-modern .tp-mcp-segmented {
+  border-color: transparent;
+}
+
+.tp-look-modern .tp-mcp-seg-btn.active {
+  background: var(--color-background-primary);
+  color: var(--color-text-primary);
+  box-shadow: var(--tp-lift);
+}
+
+/* Tables: row lines only, and column names as written. */
+.tp-mcp-shell.tp-look-modern .vpg-header-text {
+  font-size: 12px;
+}
+
+.tp-mcp-shell.tp-look-modern :is(.vpg-header-cell, .vpg-header-cell *, .vpg-pivot-table thead th) {
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+  border-right-color: transparent !important;
+  border-bottom-color: var(--color-border-secondary) !important;
+}
+
+.tp-mcp-shell.tp-look-modern :is(.vpg-data-grid .vpg-cell, .vpg-pivot-table tbody td) {
+  border-right-color: transparent !important;
+}
+
+.tp-mcp-shell.tp-look-modern .vpg-pivot-table :is(th, td, td *) {
+  font-family: var(--tp-sans) !important;
+}
+
+.tp-mcp-shell.tp-look-modern :is(.vpg-data-grid, .vpg-pivot-config, .vpg-pivot-skeleton) {
+  --vpg-surface-striped: transparent;
 }
 
 /* Single sleek 36px IDE header bar — strictly single-line */
@@ -727,7 +848,7 @@ body,
 .tp-mcp-btn-primary {
   background: var(--tp-accent);
   border-color: var(--tp-accent);
-  color: #0b101b;
+  color: var(--tp-on-accent, #0b101b);
   font-weight: 600;
 }
 
@@ -806,7 +927,7 @@ body,
 
 .tp-mcp-toast-cta:hover {
   background: var(--tp-accent);
-  color: #0b101b;
+  color: var(--tp-on-accent, #0b101b);
 }
 
 .tp-mcp-toast-close {

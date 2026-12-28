@@ -1190,14 +1190,14 @@ export async function runInitCommand(args: string[], deps: InitDeps = {}): Promi
   else if (opts.licenseInfo) {
     console.log('\nNext steps:')
     console.log('  1. Restart your AI client(s) so the tinypivot MCP server loads with your license.')
-    console.log('  2. Confirm it worked: ask your agent "Open TinyPivot" — the watermark is gone and all 13 visual themes are unlocked.')
+    console.log('  2. Confirm it worked: ask your agent "Open TinyPivot" — the watermark is gone and all 62 visual themes are unlocked.')
   }
   else {
     console.log('\nNext steps:')
     console.log('  1. Chart one of your own files: npx @smallwebco/tinypivot-mcp@latest ./your-data.csv (no file handy? Use "demo" instead of a path)')
     console.log('  2. Restart your AI client(s), then ask: "Open TinyPivot and chart sample SaaS revenue by region" (or run /tinypivot in pi).')
     console.log('  3. Free tier includes unlimited local files (CSV, Excel, Parquet, JSON), charts, SQL, Studio + lineage, basic stats, and 3 free deep-audit previews.')
-    console.log('     Upgrade to Pro ($49 once, no subscription) for direct warehouses (BigQuery, Snowflake, Databricks, ClickHouse, Postgres, MySQL), unlimited deep SQL trap guards, full Data Science shelf, Recursive Data Memory, white-label HTML/.xlsx, and all 13 themes: https://tiny-pivot.com/pricing')
+    console.log('     Upgrade to Pro ($49 once, no subscription) for direct warehouses (BigQuery, Snowflake, Databricks, ClickHouse, Postgres, MySQL), unlimited deep SQL trap guards, full Data Science shelf, Recursive Data Memory, white-label HTML/.xlsx, and all 62 themes: https://tiny-pivot.com/pricing')
   }
 
   if (!updatesResult) {
