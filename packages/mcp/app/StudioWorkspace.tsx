@@ -560,7 +560,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
 
           <div className="tp-ws-pane-head-right">
             {!collapsed && rows.length > 0 && visualMode === 'chart' && (
-              <div className="tp-mcp-theme-wrap">
+              <div className="tp-mcp-theme-wrap tp-ws-extra">
                 <button
                   type="button"
                   className={`tp-mcp-theme-trigger ${sortMenuOpen ? 'active' : ''}`}
@@ -599,7 +599,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
             {!collapsed && rows.length > 0 && visualMode === 'chart' && (
               <button
                 type="button"
-                className={`tp-mcp-btn ${showLegend ? 'active' : ''}`}
+                className={`tp-mcp-btn tp-ws-extra ${showLegend ? 'active' : ''}`}
                 aria-pressed={showLegend}
                 title={showLegend ? 'Hide chart legend' : 'Show chart legend'}
                 onClick={onToggleLegend}
@@ -611,7 +611,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               <>
                 <button
                   type="button"
-                  className="tp-mcp-btn"
+                  className="tp-mcp-btn tp-ws-extra"
                   title="Copy pivot as Markdown"
                   onClick={() => onCopyMarkdown(visualPaneRef.current)}
                 >
@@ -821,7 +821,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
               <>
                 <button
                   type="button"
-                  className="tp-mcp-btn"
+                  className="tp-mcp-btn tp-ws-extra"
                   title="Copy visible rows as Markdown table"
                   onClick={() => onCopyMarkdown(dataPaneRef.current)}
                 >
@@ -883,7 +883,7 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
 
   return (
     <div className="tp-workspace">
-      {outputs.length > 0 && (
+      {outputs.length > (layout.fullIde ? 0 : 1) && (
         <nav className="tp-ws-stepper" aria-label="Session outputs">
           <div className="tp-ws-stepper-arrows">
             <button

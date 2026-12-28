@@ -11,6 +11,8 @@ In a terminal agent, the first TinyPivot step opens the Studio at `http://127.0.
 - **Keep Studio off completely (zero ports, zero browser popups):** pass `--no-studio` (or set `TINYPIVOT_NO_STUDIO=1` / `TINYPIVOT_NO_COMPANION=1`).
 - **Keep Studio running without auto-opening a browser tab:** pass `--no-open` (or set `TINYPIVOT_OPEN_STUDIO=0` / `TINYPIVOT_NO_OPEN=1`).
 
+The Studio opens on the answer, its chart and its table. **Full IDE** in the header adds SQL, lineage, sessions, the notebook, themes and every toolbar, and the choice is remembered.
+
 When enabled, TinyPivot Studio has three parts:
 
 - **Trace:** every step, newest last, marked as the agent's or yours, with its reason (the `why` the agent passes), what it shows (for example `line chart: sum(mrr) by month`), the row count, and the SQL or file filter behind it. File loads are shown as the SQL that reproduces them.
@@ -38,7 +40,8 @@ Auto-detect and wire all installed AI harnesses on your machine (Claude Code, Cl
 
 ```bash
 npx @smallwebco/tinypivot-mcp@latest init
-# Optional: launch an instant browser Studio + terminal chart preview right away
+# It ends by offering to chart one of your own files (-y skips every prompt).
+# Optional: preview the Studio on sample data instead
 npx @smallwebco/tinypivot-mcp@latest demo
 ```
 
@@ -46,7 +49,7 @@ Options:
 
 - `--targets=claude,claude-desktop,cursor,opencode,antigravity,antigravity-cli,pi,codex` — configure specific harnesses
 - `--license=TP-...` — include your `TINYPIVOT_LICENSE_KEY` in the generated MCP config
-- `--connect` (or `--connect=bigquery,snowflake,databricks,clickhouse,mysql`) — let your agent query warehouses you are already signed in to with their own CLIs (included in Free). `init` always lists the sign-ins it finds; only this flag connects them, and only a project, connection or profile name is written, never a secret
+- `--connect` (or `--connect=bigquery,snowflake,databricks,clickhouse,mysql`) — let your agent query warehouses you are already signed in to with their own CLIs (querying them needs Pro). `init` always lists the sign-ins it finds; only this flag connects them, and only a project, connection or profile name is written, never a secret
 - `--local` — wire a local build (`node .../dist/cli.js`) for local development
 - `--no-rules` — skip adding the auto-use TinyPivot rule to `~/.claude/CLAUDE.md`
 - `--dry-run` — preview changes without modifying files
@@ -129,7 +132,7 @@ In terminal-first harnesses (**Claude Code, Ghostty, OpenCode, pi, Codex CLI**),
 
 TinyPivot works with any data your agent can reach. Use whichever workflow matches your stack:
 
-- **Direct Snowflake, BigQuery, Databricks, ClickHouse, MySQL and PostgreSQL (Free):** TinyPivot runs read-only SQL in the warehouse itself, so totals are computed where the data lives and only the result comes back. Every step's SQL shows in the Studio and can be re-checked there. See [Direct connections](#direct-connections) below.
+- **Direct Snowflake, BigQuery, Databricks, ClickHouse, MySQL and PostgreSQL (Pro):** TinyPivot runs read-only SQL in the warehouse itself, so totals are computed where the data lives and only the result comes back. Every step's SQL shows in the Studio and can be re-checked there. See [Direct connections](#direct-connections) below.
 
 - **BigQuery, Snowflake, MySQL, DuckDB, Databricks, SQLite, ClickHouse, or Postgres (CLI / file handoff — 0 raw rows in LLM context):** Export query output to `.csv`, `.tsv`, `.json`, or `.jsonl` via `bq`, `snowsql`, `mysql`, `duckdb`, `databricks`, or `psql` and pass the path to `load_file` (or pipe stdout straight into `npx @smallwebco/tinypivot-mcp@latest --open`).
 - **Any MCP Server or API (Stripe, GitHub, BigQuery MCP, Snowflake MCP, REST APIs):** Pipe structured JSON rows (up to `~50` rows already in memory) directly into `load_data` with `chartConfig` / `pivotConfig` in a single call — no temp CSV required (for larger sets, write a file and use `load_file`).
@@ -223,7 +226,7 @@ TinyPivot MCP ships with a generous **Free tier** out of the box — no account 
 | Visual themes | `Code` theme (Dark & Light) | All 13 themes (`Code`, `Daylight`, `Sand`, `Graphite`, `Phosphor`, `Nord`, `Thermal`, `Mono`, `Paper`, `Greenbar`, `1-Bit`, `Amber CRT`, `Green CRT`) |
 | Drill-Through modals | — | Included |
 | Formatted `.xlsx` Excel export | — | Included |
-| Direct Snowflake, BigQuery, Databricks, ClickHouse, MySQL & PostgreSQL (`query_*` + 0-scan `profile` & BM25 catalog search) | Included | Included + **1-call deep trap profiling & cached deep SQL audits** |
+| Direct Snowflake, BigQuery, Databricks, ClickHouse, MySQL & PostgreSQL (`query_*` + 0-scan `profile` & BM25 catalog search) | — | **Included**, with **1-call deep trap profiling & cached deep SQL audits** |
 | Watermark-free UI, HTML & terminal cards | — | Included |
 
 > **Zero Truncation on Free:** TinyPivot never caps local Free datasets to a partial subset — every chart, pivot, and SQL query reflects 100% of your local file. Read the full Internal + External (MIT KramaBench & Adyen DABstep) benchmark white paper at [tiny-pivot.com/whitepaper](https://tiny-pivot.com/whitepaper) or download the [Official PDF White Paper](https://tiny-pivot.com/TinyPivot-Trust-Layer-Whitepaper.pdf).
@@ -240,7 +243,7 @@ Unlock Pro or Team at [tiny-pivot.com/pricing](https://tiny-pivot.com/pricing).
 | `load_data` | Loads flat JSON rows already in memory (up to `~50` rows) from any other MCP tool, API, or small SQL query without writing a temp CSV; renders chart + pivot in 1 call. |
 | `configure_pivot` | Computes a deterministic pivot table via `@smallwebco/tinypivot-core` (zero LLM math errors). |
 | `configure_chart` | Configures and opens the interactive Chart Builder (`bar`, `stackedBar`, `line`, `area`, `pie`, `donut`, maps (`choropleth`), `bullet`, `radialBar`, `radialArea`, `slope`, `treemap`, `sunburst`, etc.; loose names like `map` work too). |
-| `analyze` | Deterministic 1-call Data Science shelf on `datasetId`, `filePath`, or direct `warehouse` + `table` (SQL-pushed sufficient statistics): `explain_change` and `ab_test` on Free; full Pro SRM + Holm-Bonferroni, controlled `regression`, right-censored `cohort_retention`, and seasonal `anomalies`. |
+| `analyze` | Deterministic 1-call Data Science shelf on `datasetId`, `filePath`, or, on Pro, direct `warehouse` + `table` (SQL-pushed sufficient statistics): `explain_change` and `ab_test` on Free; full Pro SRM + Holm-Bonferroni, controlled `regression`, right-censored `cohort_retention`, and seasonal `anomalies`. |
 | `query_snowflake` | *(Optional)* Runs read-only Snowflake `SELECT` (or `queries[]`) after a text check and an `EXPLAIN` plan check (read steps only, scan-capped) and opens the result in TinyPivot. Listed when `TINYPIVOT_SNOWFLAKE_ACCOUNT` and `TINYPIVOT_SNOWFLAKE_USER` are set. |
 | `query_databricks` | *(Optional)* Runs read-only Databricks SQL `SELECT` (or `queries[]`) after a text check and an `EXPLAIN` plan check (no write or DDL steps) and opens the result in TinyPivot. Listed when `TINYPIVOT_DATABRICKS_PROFILE` or `TINYPIVOT_DATABRICKS_HOST` is set. |
 | `query_clickhouse` | *(Optional)* Runs read-only ClickHouse `SELECT` (or `queries[]`) with server-enforced `readonly`, scan and time limits, and opens the result in TinyPivot. Listed when `TINYPIVOT_CLICKHOUSE_URL` is set (or `TINYPIVOT_CLICKHOUSE_USE_CLIENT_CONFIG=1`). |
@@ -248,7 +251,7 @@ Unlock Pro or Team at [tiny-pivot.com/pricing](https://tiny-pivot.com/pricing).
 | `query_mysql` | *(Optional)* Runs read-only MySQL/MariaDB `SELECT` (or `queries[]`) inside a server-enforced read-only transaction with a statement time limit, and opens the result in TinyPivot. Listed when `TINYPIVOT_MYSQL_URL` or `TINYPIVOT_MYSQL_DATABASE` is set. |
 | `query_postgres` | *(Optional)* Runs AST-validated read-only `SELECT` queries directly against `DATABASE_URL` and opens results in TinyPivot. |
 | `list_datasets` | Lists all loaded datasets, row counts, and inferred schemas. |
-| `profile` | Profiles a loaded dataset, scans a local folder (`dirPath`), or profiles a connected warehouse (`warehouse` + optional `tables` or BM25 `query` search across large catalogs; 0-scan schemas on Free, 1-pass deep trap probes on Pro) in 1 call. |
+| `profile` | Profiles a loaded dataset, scans a local folder (`dirPath`), or profiles a connected warehouse (`warehouse` + optional `tables` or BM25 `query` search across large catalogs; warehouse profiling needs Pro) in 1 call. |
 | `history` | Lists every earlier pull, or reopens one by id without re-querying. Pulls are saved locally under `~/.local/share/tinypivot/history` for 30 days. |
 
 Data tools take an optional `why`: one sentence the agent writes about each step, shown in the Studio trace.
@@ -258,7 +261,7 @@ Data tools take an optional `why`: one sentence the agent writes about each step
 - `--no-studio` / `TINYPIVOT_NO_STUDIO=1` (alias: `--no-companion` / `TINYPIVOT_NO_COMPANION=1`) — Disable the localhost Studio HTTP server completely (zero ports bound, zero browser windows — ideal for CI, SSH, and automated benchmarks)
 - `--no-open` / `TINYPIVOT_OPEN_STUDIO=0` (alias: `TINYPIVOT_NO_OPEN=1`) — Keep the localhost Studio server running so you can open its URL manually, without auto-popping a browser tab on the first tool call
 - `TINYPIVOT_LICENSE_KEY` — TinyPivot MCP Pro/Team license key (`TP-MCPP-...` or `TP-MCPT-...`; note that UI Library `TP-PRO*` keys apply to `@smallwebco/tinypivot-react`/`-vue` only)
-- `DATABASE_URL` — Optional PostgreSQL connection string for direct read-only `query_postgres` (included in Free). The tool is only offered to the model when this is set
+- `DATABASE_URL` — Optional PostgreSQL connection string for direct read-only `query_postgres` (Pro). The tool is only offered to the model when this is set
 - `TINYPIVOT_ALLOWED_TABLES` — Comma-separated table allowlist for `query_postgres`
 - `TINYPIVOT_SNOWFLAKE_ACCOUNT`, `TINYPIVOT_SNOWFLAKE_USER` — Optional Snowflake account for direct read-only `query_snowflake`; sign-in, session and limit settings are under [Direct connections](#direct-connections)
 - `TINYPIVOT_DATABRICKS_PROFILE` or `TINYPIVOT_DATABRICKS_HOST` — Optional Databricks workspace for direct read-only `query_databricks`; see [Direct connections](#direct-connections)

@@ -1295,6 +1295,8 @@ export function McpApp() {
     }
   }, [askComment, canMessageHost, canUpdateContext, selectedContext, showToast])
 
+  // The Studio opens on the answer, its chart and its table; the rest waits behind "Full IDE".
+  const simpleStudio = Boolean(studio) && !workspace.layout.fullIde
   const extendedSurface = isExtendedTheme(visualTheme) ? EXTENDED_THEMES[visualTheme].appearance : null
   const effectiveSurface = extendedSurface ?? (gridTheme === 'dark' ? 'dark' : 'light')
   const shellClass = [
@@ -1303,6 +1305,7 @@ export function McpApp() {
     (extendedSurface || userSurfaceOverride || transportMode === 'companion') ? `tp-surface-${effectiveSurface}` : '',
     !studio && !inlineCustomizeOpen ? 'tp-mcp-focus' : '',
     !studio ? `tp-mcp-view-${viewMode}` : 'tp-mcp-studio-mode',
+    simpleStudio ? 'tp-studio-simple' : '',
   ].filter(Boolean).join(' ')
   const shellStyle: React.CSSProperties = {
     ...(isExtendedTheme(visualTheme) ? getExtendedThemeCssVars(visualTheme) : {}),
@@ -1369,7 +1372,7 @@ export function McpApp() {
             </div>
           )}
 
-          {studio && (
+          {studio && !simpleStudio && (
             <div className="tp-mcp-segmented" role="tablist" aria-label="Studio workspace view">
               <button
                 type="button"
@@ -1394,7 +1397,7 @@ export function McpApp() {
             </div>
           )}
 
-          {studio && workspace.layout.studioView === 'ide' && (
+          {studio && !simpleStudio && workspace.layout.studioView === 'ide' && (
             <button
               type="button"
               className={`tp-mcp-pill ${studioOpen ? 'tp-mcp-pill-accent' : ''}`}
@@ -1442,7 +1445,7 @@ export function McpApp() {
                   </span>
                 )
           )}
-          {transportMode === 'companion' && !studioPaused && (
+          {transportMode === 'companion' && !studioPaused && !simpleStudio && (
             <button
               type="button"
               className="tp-mcp-pill"
@@ -1465,7 +1468,7 @@ export function McpApp() {
         </div>
 
         <div className="tp-mcp-bar-right">
-          {studio && (
+          {studio && !simpleStudio && (
             <button
               type="button"
               className={`tp-mcp-btn ${studio.pinned ? 'active' : ''}`}
@@ -1497,7 +1500,7 @@ export function McpApp() {
               ✦ Upgrade to Pro
             </button>
           )}
-          {studio && layoutCustomized && (
+          {studio && !simpleStudio && layoutCustomized && (
             <button
               type="button"
               className="tp-mcp-btn"
@@ -1510,7 +1513,7 @@ export function McpApp() {
               Reset layout
             </button>
           )}
-          {(totalRows > 0 || savingsSummary.lifetimeTokens > 0) && (
+          {!simpleStudio && (totalRows > 0 || savingsSummary.lifetimeTokens > 0) && (
             <div className="tp-mcp-savings-wrap">
               <button
                 type="button"
@@ -1620,7 +1623,21 @@ export function McpApp() {
             </div>
           )}
 
-          {(() => {
+          {studio && (
+            <button
+              type="button"
+              className="tp-mcp-btn tp-full-ide-toggle"
+              aria-pressed={!simpleStudio}
+              title={simpleStudio
+                ? 'Show SQL, lineage, sessions, notebook, themes and every toolbar'
+                : 'Show only the answer, its chart and its table'}
+              onClick={() => workspace.setFullIde(simpleStudio)}
+            >
+              {simpleStudio ? 'Full IDE' : 'Simple view'}
+            </button>
+          )}
+
+          {!simpleStudio && (() => {
             const currentThemeMeta = VISUAL_THEMES.find(t => t.id === visualTheme) ?? VISUAL_THEMES[0]
             return (
               <div className="tp-mcp-theme-wrap">
@@ -2026,6 +2043,7 @@ export function McpApp() {
                   setOuterDropEdge(null)
                 }}
                 draggableHeaderProps={opts?.draggableHeaderProps ?? outerAgentDragProps}
+                simple={simpleStudio}
                 collapsed={opts?.collapsed}
                 onToggleCollapse={opts?.onToggleCollapse}
               />
@@ -2240,7 +2258,8 @@ export function McpApp() {
             )
           })()}
 
-      {showUpdatesBar && (
+      {/* A first result deserves the whole window: ask for an email once there is a second one. */}
+      {showUpdatesBar && (!simpleStudio || sessionOutputs.length > 1) && (
         <UpdatesOptInBar
           onSubscribe={handleSubscribeUpdates}
           onDismiss={handleDismissUpdates}

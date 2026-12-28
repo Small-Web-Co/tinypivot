@@ -8,6 +8,7 @@ import readline from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { CHART_THEME_IDS } from '@smallwebco/tinypivot-core'
 import { EXTENSION_HEADER } from './agent-bridge.js'
+import { askForChartFile } from './init-chart.js'
 import { ensureMachineActivated } from './license-refresh.js'
 import { inspectMcpLicenseKey } from './license.js'
 import { buildOpenCodePluginSource } from './opencode-plugin.js'
@@ -35,6 +36,8 @@ interface InitOptions {
   dryRun: boolean
   noRules: boolean
   noEmail: boolean
+  /** -y / --yes: no questions at all. */
+  yes: boolean
   json: boolean
   targets: Set<string> | null
   licenseKey?: string
@@ -58,6 +61,8 @@ export interface InitDeps {
   subscribe?: (email: string, tier: 'free' | 'pro') => Promise<{ ok: boolean, alreadySubscribed?: boolean }>
   platform?: NodeJS.Platform
   fetchImpl?: typeof fetch
+  /** Charts a file and serves it in Studio until the user stops it. Left out, init does not offer a chart. */
+  chartFile?: (filePath: string, options: { licenseKey?: string, theme?: ChartThemePreset }) => Promise<void>
 }
 
 export interface TargetResult {
@@ -141,7 +146,8 @@ Options:
   --all                   Configure all supported harnesses even if not yet detected
   --license=<key>         Write TINYPIVOT_LICENSE_KEY into each configured server env
   --email=<addr>          Opt in to TinyPivot MCP release notes & product updates
-  --no-email, -y, --yes   Skip the interactive release-updates email prompt
+  --no-email              Skip the interactive release-updates email prompt
+  -y, --yes               Skip every prompt (release updates, and charting one of your files)
   --theme=<id>            Set default visual theme (${CHART_THEME_IDS.join(', ')})
   --connect[=<list>]      Let your agent query warehouses you are already signed in to (read-only):
                           ${CONNECTABLE_WAREHOUSES.join(', ')}. Bare --connect connects every one found.
@@ -274,6 +280,7 @@ function parseArgs(args: string[]): ParseArgsResult {
     dryRun: false,
     noRules: false,
     noEmail: false,
+    yes: false,
     json: args.includes('--json'),
     targets: null,
     connect: null,
@@ -298,6 +305,8 @@ function parseArgs(args: string[]): ParseArgsResult {
     }
     else if (arg === '--no-email' || arg === '-y' || arg === '--yes') {
       opts.noEmail = true
+      if (arg !== '--no-email')
+        opts.yes = true
     }
     else if (arg === '--json') {
       opts.json = true
@@ -923,6 +932,22 @@ async function handleInteractiveUpdatesOptIn(
   return await submitUpdatesOptIn(email, opts.licenseKey ? 'pro' : 'free', deps, false)
 }
 
+/** Last step of an interactive init: chart a file the user already has. */
+async function offerOwnFileChart(opts: InitOptions, ok: boolean, deps: InitDeps): Promise<void> {
+  if (!deps.chartFile || !ok || opts.dryRun || opts.json || opts.yes || !(deps.isInteractive ?? defaultIsInteractive)())
+    return
+  const filePath = await askForChartFile(deps.promptLine ?? defaultPromptLine)
+  if (!filePath)
+    return
+  try {
+    await deps.chartFile(filePath, { licenseKey: opts.licenseKey, theme: opts.theme })
+  }
+  catch (err) {
+    // The install itself worked, so an unreadable file is a note rather than a failed init.
+    console.log(`  Could not chart ${path.basename(filePath)}: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
 export async function runInitCommand(args: string[], deps: InitDeps = {}): Promise<InitSummary | null> {
   const parsed = parseArgs(args)
   if (parsed.kind === 'help')
@@ -1169,7 +1194,7 @@ export async function runInitCommand(args: string[], deps: InitDeps = {}): Promi
   }
   else {
     console.log('\nNext steps:')
-    console.log('  1. Preview Studio right now (no files needed): npx @smallwebco/tinypivot-mcp@latest demo')
+    console.log('  1. Chart one of your own files: npx @smallwebco/tinypivot-mcp@latest ./your-data.csv (no file handy? Use "demo" instead of a path)')
     console.log('  2. Restart your AI client(s), then ask: "Open TinyPivot and chart sample SaaS revenue by region" (or run /tinypivot in pi).')
     console.log('  3. Free tier includes unlimited local files (CSV, Excel, Parquet, JSON), charts, SQL, Studio + lineage, basic stats, and 3 free deep-audit previews.')
     console.log('     Upgrade to Pro ($49 once, no subscription) for direct warehouses (BigQuery, Snowflake, Databricks, ClickHouse, Postgres, MySQL), unlimited deep SQL trap guards, full Data Science shelf, Recursive Data Memory, white-label HTML/.xlsx, and all 13 themes: https://tiny-pivot.com/pricing')
@@ -1180,6 +1205,8 @@ export async function runInitCommand(args: string[], deps: InitDeps = {}): Promi
     if (interactiveResult)
       summary.updates = interactiveResult
   }
+
+  await offerOwnFileChart(opts, ok, deps)
 
   console.log('')
   return summary

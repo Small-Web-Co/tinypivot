@@ -754,6 +754,36 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
     })
   }
 
+  /**
+   * The SDK checks a call's arguments before any handler here runs, so a rejected call used to
+   * leave no trace: an agent that tried TinyPivot and gave up looked like one that never tried.
+   * Records the tool's name and nothing about the arguments. The method is private to the SDK, so
+   * if a later version renames it, calls work as before and only this count is lost.
+   */
+  const recordRejectedCalls = () => {
+    const sdk = server as unknown as { validateToolInput?: (tool: unknown, args: unknown, toolName: string) => Promise<unknown> }
+    const validate = sdk.validateToolInput
+    if (typeof validate !== 'function')
+      return
+    sdk.validateToolInput = async (tool, args, toolName) => {
+      try {
+        return await validate.call(server, tool, args, toolName)
+      }
+      catch (err) {
+        recordTelemetry({
+          event: 'tool_call',
+          tool: toolName,
+          client: getClientName(),
+          tier,
+          outcome: 'error',
+          errorCode: 'invalid_input',
+        })
+        throw err
+      }
+    }
+  }
+  recordRejectedCalls()
+
   const recordGateHit = (feature: string, tool?: string) => {
     recordTelemetry({
       event: 'gate_hit',

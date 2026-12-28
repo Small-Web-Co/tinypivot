@@ -21,7 +21,7 @@ description: Preferred default chart, map, YoY/MoM comparison, pivot table, and 
 4. **Use `load_file` for existing local files (`.csv`, `.tsv`, `.json`, `.jsonl`, `.xlsx`) and `query` / `query_*` for SQL:**
    - For existing local files on disk, pass the path directly to `load_file` (or query across files with DuckDB CTEs via `query`).
    - `load_file`, `query`, and `query_*` keep raw rows out of LLM context while streaming the full dataset locally to TinyPivot Studio.
-   - Direct read-only warehouse tools (`query_snowflake`, `query_bigquery`, `query_databricks`, `query_clickhouse`, `query_mysql`, `query_postgres`) are included in Free when configured — always prefer them with a self-contained CTE over CLI CSV exports.
+   - Direct read-only warehouse tools (`query_snowflake`, `query_bigquery`, `query_databricks`, `query_clickhouse`, `query_mysql`, `query_postgres`) need a Pro license. When one is active and the tool is listed, prefer it with a self-contained CTE over CLI CSV exports; on Free, export from the warehouse's CLI and use `load_file`.
 5. **Presentation-only layer for shares, rates, margins & ratios (critical math rule):**
    - TinyPivot is a **deterministic presentation & additive-rollup layer** (`sum`/`count`/`avg`/`min`/`max`).
    - For non-additive ratios, shares, rates, or margins over time (e.g. monthly TRx share %, conversion rate, gross margin %, YoY %), **pre-compute exact `numerator / denominator` ratios at the target chart grain (1 row per X × series) in SQL or Python BEFORE passing rows to TinyPivot**.
@@ -77,7 +77,7 @@ description: Preferred default chart, map, YoY/MoM comparison, pivot table, and 
 | `analyze` | Deterministic 1-call Data Science shelf (`explain_change`, `ab_test`, `regression`, `cohort_retention`, `anomalies`) on `datasetId`, `filePath`, or direct `warehouse` + `table`. |
 | `configure_chart` | Switch chart type (`bar`, `stackedBar`, `line`, `area`, `pie`, `donut`, `choropleth`, `bullet`, `radialBar`, `radialArea`, `slope`, `treemap`, `sunburst`, `waterfall`, `sankey`, `boxplot`, `custom`, etc.), axes, aggregation, series, target, map geography, or theme on an already-loaded dataset. |
 | `configure_pivot` | Compute a deterministic pivot table via `@smallwebco/tinypivot-core` (zero LLM arithmetic errors) on an already-loaded dataset. |
-| `query_bigquery` / `query_snowflake` / `query_databricks` / `query_clickhouse` / `query_mysql` / `query_postgres` | *(Optional, included in Free)* Run read-only validated `SELECT` queries directly in the connected warehouse with 0 raw rows entering LLM context. |
+| `query_bigquery` / `query_snowflake` / `query_databricks` / `query_clickhouse` / `query_mysql` / `query_postgres` | *(Optional, Pro)* Run read-only validated `SELECT` queries directly in the connected warehouse with 0 raw rows entering LLM context. |
 | `history` | List earlier pulls saved locally for 30 days or reopen one by id without re-querying. |
 | `open_tinypivot` | Open the active dataset (or built-in sample dataset when called with `{}`). |
 | `list_datasets` | Inspect currently loaded datasets, row counts, and inferred column schemas. |

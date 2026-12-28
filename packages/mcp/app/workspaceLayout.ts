@@ -32,6 +32,8 @@ export interface WorkspaceLayout {
   customizeOpen: boolean
   tablesWidth: number
   studioView: StudioViewMode
+  /** Full IDE: SQL, lineage, sessions, notebook and every toolbar. Off, the Studio shows the answer, the chart and the table. */
+  fullIde: boolean
 }
 
 export const WORKSPACE_STORAGE_KEY = 'tinypivot-studio-workspace-v2'
@@ -59,6 +61,7 @@ export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayout = {
   customizeOpen: false,
   tablesWidth: 220,
   studioView: 'ide',
+  fullIde: false,
 }
 
 const CORE_PANES: readonly WorkspacePaneId[] = ['sql', 'visual', 'data']
@@ -147,6 +150,7 @@ export function cloneDefaultLayout(): WorkspaceLayout {
     customizeOpen: DEFAULT_WORKSPACE_LAYOUT.customizeOpen,
     tablesWidth: DEFAULT_WORKSPACE_LAYOUT.tablesWidth,
     studioView: DEFAULT_WORKSPACE_LAYOUT.studioView,
+    fullIde: DEFAULT_WORKSPACE_LAYOUT.fullIde,
   }
 }
 
@@ -190,10 +194,13 @@ export function sanitizeWorkspaceLayout(raw: unknown): WorkspaceLayout {
     ? clampTablesWidth(obj.tablesWidth)
     : DEFAULT_WORKSPACE_LAYOUT.tablesWidth
   const studioView: StudioViewMode = obj.studioView === 'notebook' ? 'notebook' : 'ide'
+  // A layout saved before this setting existed belongs to someone who arranged the full IDE: keep it.
+  const fullIde = typeof obj.fullIde === 'boolean' ? obj.fullIde : Array.isArray(obj.rows)
 
-  return { rows, collapsed, heightWeights, widthWeights, agentSide, agentDock, agentWidth, agentHeight, agentOpen, customizeOpen, tablesWidth, studioView }
+  return { rows, collapsed, heightWeights, widthWeights, agentSide, agentDock, agentWidth, agentHeight, agentOpen, customizeOpen, tablesWidth, studioView, fullIde }
 }
 
+/** Whether the arrangement is untouched. `fullIde` is a choice of view, not an arrangement, so it does not count. */
 export function isDefaultWorkspaceLayout(layout: WorkspaceLayout): boolean {
   const sameRows = layout.rows.length === DEFAULT_WORKSPACE_LAYOUT.rows.length
     && layout.rows.every((row, r) =>
@@ -223,6 +230,26 @@ export function isDefaultWorkspaceLayout(layout: WorkspaceLayout): boolean {
     && Math.abs(layout.heightWeights[id] - DEFAULT_WORKSPACE_LAYOUT.heightWeights[id]) < 0.5
     && Math.abs(layout.widthWeights[id] - DEFAULT_WORKSPACE_LAYOUT.widthWeights[id]) < 0.5,
   )
+}
+
+/**
+ * Switches between the simple Studio and the full IDE. The simple one has no buttons for the
+ * notebook, the Agent pane or the SQL pane's collapse bar, so going back to it opens what it needs
+ * and closes the rest. The pane order and sizes are kept.
+ */
+export function switchFullIde(layout: WorkspaceLayout, fullIde: boolean): WorkspaceLayout {
+  if (layout.fullIde === fullIde)
+    return layout
+  if (fullIde)
+    return { ...layout, fullIde }
+  return {
+    ...layout,
+    fullIde,
+    studioView: 'ide',
+    agentOpen: true,
+    customizeOpen: false,
+    collapsed: { sql: true, visual: false, data: false, agent: false },
+  }
 }
 
 export function isRowCollapsed(row: WorkspacePaneId[], collapsed: Record<WorkspacePaneId, boolean>): boolean {
@@ -568,15 +595,15 @@ export function useWorkspaceLayout() {
   }, [scheduleServerSync])
 
   const reset = useCallback(() => {
-    const fresh = cloneDefaultLayout()
+    // Only the full IDE offers a reset, so stay in it.
+    const fresh = { ...cloneDefaultLayout(), fullIde: true }
     setLayout(fresh)
     try {
-      const storage = browserStorage()
-      storage?.removeItem(WORKSPACE_STORAGE_KEY)
-      storage?.removeItem(LEGACY_STUDIO_WIDTH_KEY)
+      browserStorage()?.removeItem(LEGACY_STUDIO_WIDTH_KEY)
     }
     catch {}
-    scheduleServerSync(null, true)
+    saveWorkspaceLayout(fresh)
+    scheduleServerSync(fresh, true)
   }, [scheduleServerSync])
 
   return {
@@ -641,6 +668,10 @@ export function useWorkspaceLayout() {
     ),
     setStudioView: useCallback(
       (studioView: StudioViewMode) => update(prev => (prev.studioView === studioView ? prev : { ...prev, studioView }), true),
+      [update],
+    ),
+    setFullIde: useCallback(
+      (fullIde: boolean) => update(prev => switchFullIde(prev, fullIde), true),
       [update],
     ),
     resetHeightWeights: useCallback(

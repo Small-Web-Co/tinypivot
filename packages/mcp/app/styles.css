@@ -6030,3 +6030,16 @@ body.tp-resizing-row {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+
+/* ============================================================================
+   Simple Studio (default): the answer, its chart and its table.
+   "Full IDE" in the header removes .tp-studio-simple and brings back every control.
+   An open SQL pane stays, so Edit SQL on an answer still works here.
+   ============================================================================ */
+.tp-studio-simple .tp-ws-pane-sql.is-collapsed,
+.tp-studio-simple .tp-ws-grip,
+.tp-studio-simple .tp-share-trigger,
+.tp-studio-simple .tp-ws-extra,
+.tp-studio-simple .tp-ws-pane-data .vpg-font-size-control {
+  display: none !important;
+}

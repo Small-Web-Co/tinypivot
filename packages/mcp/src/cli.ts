@@ -2,6 +2,7 @@
 import type { ChartThemePreset } from '@smallwebco/tinypivot-core'
 import type { CompanionServerHandle } from './companion.js'
 import { spawn } from 'node:child_process'
+import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CHART_THEME_IDS, TERMINAL_PALETTES } from '@smallwebco/tinypivot-core'
@@ -29,6 +30,8 @@ function openInBrowser(url: string) {
   const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url]
   try {
     const child = spawn(cmd, args, { stdio: 'ignore', detached: true })
+    // A missing opener (no xdg-open, say) arrives as an event, and unhandled it would end the process.
+    child.on('error', () => {})
     child.unref()
   }
   catch {
@@ -488,6 +491,95 @@ Options:
   return 0
 }
 
+interface PreviewOptions {
+  /** The file to chart. Left out, the built-in sample is shown. */
+  filePath?: string
+  /** Falls back to the license in the environment. */
+  licenseKey?: string
+  theme?: ChartThemePreset
+  port?: number
+  open?: boolean
+}
+
+/** Charts one dataset in the terminal and serves it in the Studio, with no agent involved, until Ctrl+C. */
+async function servePreview(options: PreviewOptions): Promise<void> {
+  const rawLicenseKey = options.licenseKey ?? resolveLicenseKey()
+  const licenseKey = isMcpLicenseKey(rawLicenseKey) ? rawLicenseKey : undefined
+  const rawDemoToken = process.env.TINYPIVOT_DEMO_TOKEN
+  const demoToken = isValidDemoToken(rawDemoToken) ? rawDemoToken : undefined
+  const isPro = Boolean(licenseKey || demoToken)
+  const store = new DatasetStore({
+    maxRowsPerDataset: hasFeature(isPro, 'unlimited_rows') ? Number.POSITIVE_INFINITY : FREE_TIER_ROW_LIMIT,
+  })
+  if (options.theme && (isPro || options.theme === 'code'))
+    store.setVisualTheme(options.theme)
+
+  const studio = new Studio(store)
+  const dataset = options.filePath ? await store.loadFromFile(options.filePath) : store.get(SAMPLE_DATASET_ID)
+  if (dataset && dataset.rows.length === 0)
+    throw new Error('the file has no rows.')
+  if (dataset) {
+    studio.recordDatasetStep(dataset, options.filePath
+      ? loadedFileStep(options.filePath, dataset)
+      : {
+          actor: 'agent',
+          tool: 'open_tinypivot',
+          why: 'Preview built-in 2026 SaaS revenue sample dataset in TinyPivot Studio',
+          sql: 'SELECT quarter, region, category, product, channel, rep, units, revenue, profit, margin_pct\nFROM sample_sales',
+        })
+  }
+
+  const handle = await startCompanionServer({
+    store,
+    studio,
+    standalone: true,
+    loadHtml: () => loadAppHtml(),
+    licenseKey,
+    demoToken,
+    port: options.port ?? 0,
+    idleStopMs: 0,
+    inactivityStopMs: 0,
+  })
+
+  if (dataset) {
+    const useTtyColor = Boolean(process.stdout.isTTY && !process.env.NO_COLOR)
+    const card = formatTerminalChart(dataset, dataset.chartConfig, {
+      showBranding: !isPro,
+      companionUrl: handle.link,
+      colorTheme: useTtyColor ? store.getVisualTheme() : undefined,
+      raw: useTtyColor,
+    })
+    if (card)
+      console.log(card)
+  }
+  console.error(`[tinypivot-mcp] Live ${options.filePath ? '' : 'demo '}Studio ready at ${handle.link} (press Ctrl+C to stop)`)
+  console.log(handle.link)
+  if (options.open !== false)
+    openInBrowser(handle.link)
+
+  await new Promise<void>((resolve) => {
+    const stop = () => {
+      void handle.close().finally(resolve)
+    }
+    process.once('SIGINT', stop)
+    process.once('SIGTERM', stop)
+  })
+}
+
+/** The Studio step for a file someone opened from the command line, so its chart arrives with a question and a source. */
+function loadedFileStep(filePath: string, dataset: { name: string, chartConfig?: { options?: { title?: string } } }) {
+  return {
+    actor: 'user' as const,
+    tool: 'load_file',
+    why: dataset.chartConfig?.options?.title ?? dataset.name,
+    file: path.resolve(filePath),
+  }
+}
+
+function browserOpenSuppressed(): boolean {
+  return process.env.TINYPIVOT_OPEN_STUDIO === '0' || process.env.TINYPIVOT_NO_OPEN === '1'
+}
+
 async function runDemoCommand(args: string[]): Promise<number> {
   if (args.includes('-h') || args.includes('--help')) {
     console.log(`
@@ -504,7 +596,7 @@ Options:
     return 0
   }
 
-  const noOpen = args.includes('--no-open') || process.env.TINYPIVOT_OPEN_STUDIO === '0' || process.env.TINYPIVOT_NO_OPEN === '1'
+  const noOpen = args.includes('--no-open') || browserOpenSuppressed()
   const portArg = args.find(a => a.startsWith('--port='))
   const port = portArg ? (Number(portArg.slice('--port='.length)) || 0) : 0
   const themeArg = args.find(a => a.startsWith('--theme='))?.slice('--theme='.length).trim().toLowerCase()
@@ -514,63 +606,7 @@ Options:
     return 1
   }
 
-  const rawLicenseKey = resolveLicenseKey()
-  const licenseKey = isMcpLicenseKey(rawLicenseKey) ? rawLicenseKey : undefined
-  const rawDemoToken = process.env.TINYPIVOT_DEMO_TOKEN
-  const demoToken = isValidDemoToken(rawDemoToken) ? rawDemoToken : undefined
-  const isPro = Boolean(licenseKey || demoToken)
-  const store = new DatasetStore({
-    maxRowsPerDataset: hasFeature(isPro, 'unlimited_rows') ? Number.POSITIVE_INFINITY : FREE_TIER_ROW_LIMIT,
-  })
-  if (themeArg && (isPro || themeArg === 'code'))
-    store.setVisualTheme(themeArg)
-
-  const studio = new Studio(store)
-  const sampleDs = store.get(SAMPLE_DATASET_ID)
-  if (sampleDs) {
-    studio.recordDatasetStep(sampleDs, {
-      actor: 'agent',
-      tool: 'open_tinypivot',
-      why: 'Preview built-in 2026 SaaS revenue sample dataset in TinyPivot Studio',
-      sql: 'SELECT quarter, region, category, product, channel, rep, units, revenue, profit, margin_pct\nFROM sample_sales',
-    })
-  }
-
-  const handle = await startCompanionServer({
-    store,
-    studio,
-    standalone: true,
-    loadHtml: () => loadAppHtml(),
-    licenseKey,
-    demoToken,
-    port,
-    idleStopMs: 0,
-    inactivityStopMs: 0,
-  })
-
-  if (sampleDs) {
-    const useTtyColor = Boolean(process.stdout.isTTY && !process.env.NO_COLOR)
-    const card = formatTerminalChart(sampleDs, sampleDs.chartConfig, {
-      showBranding: !isPro,
-      companionUrl: handle.link,
-      colorTheme: useTtyColor ? store.getVisualTheme() : undefined,
-      raw: useTtyColor,
-    })
-    if (card)
-      console.log(card)
-  }
-  console.error(`[tinypivot-mcp] Live demo Studio ready at ${handle.link} (press Ctrl+C to stop)`)
-  console.log(handle.link)
-  if (!noOpen)
-    openInBrowser(handle.link)
-
-  await new Promise<void>((resolve) => {
-    const stop = () => {
-      void handle.close().finally(resolve)
-    }
-    process.once('SIGINT', stop)
-    process.once('SIGTERM', stop)
-  })
+  await servePreview({ theme: themeArg as ChartThemePreset | undefined, port, open: !noOpen })
   return 0
 }
 
@@ -620,7 +656,12 @@ async function main() {
     return
   }
   if (args[0] === 'init') {
-    const summary = await runInitCommand(args.slice(1))
+    const summary = await runInitCommand(args.slice(1), {
+      chartFile: async (filePath, { licenseKey, theme }) => {
+        console.log(`\nOnce your agent has restarted, ask it: "Chart ${filePath} with TinyPivot"\n`)
+        await servePreview({ filePath, licenseKey, theme, open: !browserOpenSuppressed() })
+      },
+    })
     if (summary && summary.exitCode !== 0)
       process.exitCode = summary.exitCode
     return
@@ -963,6 +1004,8 @@ async function main() {
   for (const filePath of filesToLoad) {
     try {
       const ds = await store.loadFromFile(filePath, datasetName)
+      if (process.stdin.isTTY && process.stdout.isTTY && ds.rows.length > 0)
+        studio.recordDatasetStep(ds, loadedFileStep(filePath, ds))
       const truncSuffix = ds.truncatedForFreeTier
         ? ` (truncated from ${ds.sourceTotalRows.toLocaleString()} — Free tier limit: ${FREE_TIER_ROW_LIMIT.toLocaleString()} rows)`
         : ''
