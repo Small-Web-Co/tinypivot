@@ -6,6 +6,14 @@
 /** How close, in pixels, a dragged bottom edge must come to the container's bottom to snap to it. */
 export const FILL_SNAP_PX = 36
 
+/** Below this width, in pixels, a grid stacks its side-by-side panels instead of squeezing them. */
+export const NARROW_GRID_PX = 720
+
+/** Whether a grid this wide should use its narrow layout. A hidden grid measures 0 and keeps the layout it had. */
+export function isNarrowGrid(width: number, previous = false): boolean {
+  return width > 0 ? width < NARROW_GRID_PX : previous
+}
+
 /** Geometry the calculation needs, so it can be tested without a browser layout engine. */
 export interface FillGeometry {
   /** Top of the grid, in viewport pixels. */

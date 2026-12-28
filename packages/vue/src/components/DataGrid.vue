@@ -16,7 +16,7 @@ import type {
   PivotLayout,
   Theme,
 } from '@smallwebco/tinypivot-core'
-import { selectionBounds as boundsBetween, canUseDrillThrough, formatDate as coreFormatDate, formatNumber as coreFormatNumber, describeFilter, getDrillThroughRows, getFieldUniqueValues, heightToFill, loadCalculatedFields, measureFill, saveCalculatedFields, selectionCellClass, snapToFill } from '@smallwebco/tinypivot-core'
+import { selectionBounds as boundsBetween, canUseDrillThrough, formatDate as coreFormatDate, formatNumber as coreFormatNumber, describeFilter, getDrillThroughRows, getFieldUniqueValues, heightToFill, isNarrowGrid, loadCalculatedFields, measureFill, saveCalculatedFields, selectionCellClass, snapToFill } from '@smallwebco/tinypivot-core'
 /**
  * TinyPivot - Main DataGrid Component
  * Excel-like data grid with optional pivot table functionality
@@ -204,6 +204,21 @@ watch([filling, rootRef], ([fill, root], _previous, onCleanup) => {
     window.removeEventListener('resize', fitToContainer)
   })
 }, { immediate: true, flush: 'post' })
+
+// The layout follows the grid's own width, not the window's, so a grid in a narrow column stacks too.
+const isNarrow = ref(false)
+watch(rootRef, (root, _previous, onCleanup) => {
+  if (!root || typeof ResizeObserver === 'undefined')
+    return
+  const measure = () => {
+    isNarrow.value = isNarrowGrid(root.clientWidth, isNarrow.value)
+  }
+  measure()
+  const observer = new ResizeObserver(measure)
+  observer.observe(root)
+  onCleanup(() => observer.disconnect())
+}, { immediate: true, flush: 'post' })
+
 const isResizingVertically = ref(false)
 const verticalResizeStartY = ref(0)
 const verticalResizeStartHeight = ref(0)
@@ -715,6 +730,12 @@ function handleChartConfigChange(config: ChartConfig) {
   emit('chartConfigChange', config)
 }
 const showPivotConfig = ref(true)
+// Stacked, the field list would push a finished pivot out of view, so it starts closed. A host that
+// drives the view itself (as Studio does, with its own Customize button) keeps it open.
+watch(isNarrow, (narrow) => {
+  if (narrow && pivotIsConfigured.value && props.viewMode === undefined)
+    showPivotConfig.value = false
+})
 const draggingField = ref<string | null>(null)
 
 // Calculated fields state (persisted to localStorage)
@@ -1221,6 +1242,7 @@ function handleContainerClick(event: MouseEvent) {
       `vpg-font-${currentFontSize}`,
       `vpg-theme-${currentTheme}`,
       { 'vpg-striped': stripedRows },
+      { 'vpg-narrow': isNarrow },
       { 'vpg-resizing': resizingColumnId },
       { 'vpg-resizing-vertical': isResizingVertically },
     ]"

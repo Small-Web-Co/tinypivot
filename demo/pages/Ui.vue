@@ -140,7 +140,7 @@ const galleryConfig = computed(() => ({
           </h2>
         </header>
 
-        <div class="demo-controls">
+        <div class="demo-controls gallery-controls">
           <div class="gallery-tabs" role="tablist" aria-label="Chart type">
             <button
               v-for="chart in galleryCharts"
@@ -180,6 +180,7 @@ const galleryConfig = computed(() => ({
               font-size="sm"
               :theme="galleryTheme"
               :chart-config="galleryConfig"
+              :fill-height="true"
             />
           </div>
         </RetroWindow>
@@ -379,10 +380,29 @@ const galleryConfig = computed(() => ({
   font-size: 0.8rem;
 }
 
+.gallery-controls {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* One row that scrolls sideways on a phone, so the chart stays near the buttons that change it. */
 .gallery-tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  grid-column: 1 / -1;
+  gap: 8px;
+  min-width: 0;
+  margin-inline: calc(-1 * var(--gutter));
+  padding: 0 var(--gutter) 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.gallery-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.gallery-tab {
+  flex: none;
+  white-space: nowrap;
 }
 
 .gallery-tab[aria-selected='true'] {
@@ -405,6 +425,20 @@ const galleryConfig = computed(() => ({
   place-items: center;
   color: var(--win-muted);
   font-size: 0.85rem;
+}
+
+/* A phone has little room for a grid's own controls, so the frame takes most of the screen. */
+@media (max-width: 639px) {
+  .demo-frame {
+    height: 78vh;
+    height: 78svh;
+    min-height: 540px;
+  }
+
+  .demo-select select {
+    padding: 0 4px;
+    font-size: 0.74rem;
+  }
 }
 
 .quotes,
@@ -519,6 +553,12 @@ const galleryConfig = computed(() => ({
 @media (min-width: 768px) {
   .ui-hero {
     padding: 48px 0 64px;
+  }
+
+  .gallery-tabs {
+    flex-wrap: wrap;
+    margin-inline: 0;
+    padding: 0;
   }
 
   .feature-list {

@@ -208,7 +208,7 @@ export { checkInfographic, INFOGRAPHIC_GUIDE, isInfographicConfig, patchBlocks }
 export type { InfographicCheck } from './infographic/spec.js'
 
 // Layout
-export { FILL_SNAP_PX, heightToFill, measureFill, snapToFill } from './layout/index.js'
+export { FILL_SNAP_PX, heightToFill, isNarrowGrid, measureFill, NARROW_GRID_PX, snapToFill } from './layout/index.js'
 
 export type { FillGeometry } from './layout/index.js'
 

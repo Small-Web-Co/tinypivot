@@ -5489,6 +5489,190 @@
   background: var(--vpg-border-strong);
 }
 
+/* Narrow grids (phones, side panels): the grid sets .vpg-narrow from its own width. Panels that sit
+   side by side stack instead, result first, and rows of controls wrap or scroll sideways. */
+.vpg-data-grid.vpg-narrow .vpg-toolbar {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-toolbar .vpg-toolbar-left {
+  display: contents;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-toolbar .vpg-toolbar-right {
+  margin-left: auto;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-toolbar .vpg-view-toggle {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-toolbar .vpg-view-toggle .vpg-view-btn {
+  flex: 1 0 auto;
+  justify-content: center;
+  min-height: 2.25rem;
+  padding-inline: 0.5rem;
+  white-space: nowrap;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-toolbar .vpg-view-btn .vpg-icon {
+  display: none;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-search-container:has(.vpg-search-box) {
+  flex: 1 1 100%;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-search-container .vpg-search-box {
+  width: 100%;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-search-box .vpg-search-input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+}
+
+/* Below 16px, iOS zooms the page when a field takes focus. */
+@media (pointer: coarse) {
+  .vpg-data-grid.vpg-narrow :is(.vpg-search-input, .vpg-chart-type-search, .vpg-ai-search-input, .vpg-ai-input) {
+    font-size: 16px;
+  }
+}
+
+.vpg-data-grid.vpg-narrow .vpg-footer {
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  padding: 0.5rem 0.625rem 0.75rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-footer .vpg-footer-right,
+.vpg-data-grid.vpg-narrow .vpg-footer .vpg-demo-banner {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-pivot-container {
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  overflow-y: auto;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-pivot-container .vpg-pivot-config-panel {
+  width: 100%;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-pivot-config-panel .vpg-pivot-config {
+  height: auto;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-pivot-container .vpg-pivot-main:not(.vpg-full-width) {
+  flex: 0 0 22rem;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-toolbar .vpg-pivot-status,
+.vpg-data-grid.vpg-narrow .vpg-pivot-skeleton .vpg-config-summary,
+.vpg-data-grid.vpg-narrow .vpg-pivot-skeleton .vpg-watermark {
+  display: none;
+}
+
+/* With the field list closed, the shelves would only repeat it: the table gets their room. */
+.vpg-data-grid.vpg-narrow .vpg-pivot-main.vpg-full-width .vpg-config-bar {
+  display: none;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-chart-type-bar {
+  position: relative;
+  flex-wrap: nowrap;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-chart-type-bar .vpg-chart-type-picker {
+  position: static;
+  flex: none;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-chart-type-picker .vpg-chart-type-menu {
+  right: 0.5rem;
+  left: 0.5rem;
+  width: auto;
+  max-width: none;
+  max-height: min(390px, 50vh);
+}
+
+.vpg-data-grid.vpg-narrow .vpg-chart-type-bar .vpg-chart-theme-strip {
+  flex: 1 1 0;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-chart-theme-strip > * {
+  flex: none;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-chart-view .vpg-chart-builder {
+  min-height: 0;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-chart-builder .vpg-chart-builder-content {
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-chart-builder-content .vpg-chart-preview-panel {
+  flex: 1 0 21rem;
+  order: -2;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-chart-builder-content .vpg-chart-container {
+  padding: 0.5rem;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-chart-builder-content :is(.vpg-chart-config-panel, .vpg-chart-fields-panel) {
+  width: 100%;
+  border-top: 1px solid var(--vpg-border-default);
+  border-right: 0;
+  overflow: visible;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-chart-builder-content .vpg-chart-config-panel {
+  order: -1;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-ai-analyst .vpg-ai-picker-fullscreen {
+  min-height: 0;
+  padding: 1rem;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-ai-analyst .vpg-ai-split-layout {
+  flex-direction: column;
+}
+
+.vpg-data-grid.vpg-narrow .vpg-ai-split-layout .vpg-ai-chat-panel {
+  flex: 1 1 55%;
+  width: 100%;
+  min-height: 0;
+  max-width: none;
+  border-right: 0;
+  border-bottom: 1px solid var(--vpg-border-default);
+}
+
+.vpg-data-grid.vpg-narrow .vpg-ai-split-layout .vpg-ai-preview-panel {
+  flex: 1 1 45%;
+  min-height: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vpg-data-grid *,
   .vpg-pivot-skeleton * {
