@@ -42,6 +42,7 @@ import { mysqlConfigFromEnv, mysqlConnector } from './mysql.js'
 import { postgresConfigFromEnv, postgresConnector } from './postgres.js'
 import { inferModelFromClient, MODEL_CATALOG, tokensToUsd } from './pricing.js'
 import { formatProfile, formatProLoadTraps, profileDirectory } from './profile.js'
+import { formatReportList, formatReportRun, FREE_REPORT_LIMIT, ReportLimitError } from './reports.js'
 import { snowflakeConfigFromEnv, snowflakeConnector } from './snowflake.js'
 import { sqlfluffDialectForSql } from './sql-format.js'
 import { chartConfigFromPivot, consumeFreeDeepAuditPreview, DatasetStore, datasetView, DEFAULT_SESSION_KEY, formatSavingsReport, FREE_TIER_ROW_LIMIT } from './store.js'
@@ -1082,6 +1083,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
           ask,
           file: ds.source,
           where,
+          sheet: ds.loadedSheet,
           ...(effectiveSql ? { sql: effectiveSql } : {}),
           ...(parseTransformStep(transform) ? { transforms: parseTransformStep(transform) } : {}),
           ...(harvested.items.length > 0 ? { agentTrace: harvested.items } : {}),
@@ -2109,6 +2111,58 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         recordToolError('history', error, 'dataset_not_found', 'reopen')
         const message = error instanceof Error ? error.message : String(error)
         return { isError: true, content: [{ type: 'text' as const, text: `Could not reopen "${open}": ${message}. Try one of the saved pull IDs below, or call history with no arguments to list more.\n${formatHistoryList(history.list(5))}` }] }
+      }
+    },
+  )
+
+  // An analysis kept so it can run again on new files, with what changed since the last run.
+  server.registerTool(
+    'report',
+    {
+      title: 'Saved Reports',
+      description: 'For recurring analysis: save this session as a report, or run one on new `files` to get what changed.',
+      inputSchema: {
+        action: z.enum(['list', 'save', 'run']),
+        name: z.string().optional(),
+        files: z.array(z.string()).optional(),
+        datasets: z.array(z.string()).optional(),
+      },
+      annotations: STUDIO_REPLY_ANNOTATIONS,
+    },
+    async ({ action, name, files, datasets }) => {
+      const text = (message: string) => ({ content: [{ type: 'text' as const, text: message }] })
+      try {
+        if (action === 'list') {
+          recordToolOk('report', { feature: 'list' })
+          return text(formatReportList(studio.snapshot().reports))
+        }
+        if (!name?.trim())
+          return { isError: true as const, ...text(`Pass \`name\`: the report to ${action}.`) }
+        if (await withinBudget(studio.duck.prepare(), DUCKDB_WAIT_MS) === 'pending')
+          return text('DuckDB is downloading for its first use (about 20 MB, once). Call this again in a minute.')
+        if (action === 'save') {
+          const report = await studio.saveReport({ name, datasets, maxReports: hasFeature(isPro, 'unlimited_reports') ? undefined : FREE_REPORT_LIMIT })
+          recordToolOk('report', { feature: 'save' })
+          notifyCompanion()
+          const outputs = report.nodes.filter(node => node.output).map(node => node.name).join(', ')
+          const rerun = report.inputs.length > 0
+            ? `Next time, call report(action="run", name="${report.name}", files=["<new file>"]) for ${report.inputs.map(input => input.name).join(', ')}, or drop the new file on Reports in the Studio.`
+            : `Run it again with report(action="run", name="${report.name}").`
+          return text(`Saved the report "${report.name}": ${outputs}. ${rerun}`)
+        }
+        const { view, run, outputs } = await studio.runReport(name, { files: files?.map(file => ({ path: file })), deepAudit: hasFeature(isPro, 'audit_deep') })
+        recordToolOk('report', { feature: 'run', rowBucket: bucketRowCount(Math.max(0, ...outputs.map(output => output.rows.length))) })
+        const studioUrl = (await resolveCompanionUrlForTool())?.replace(/\/s\/[\w-]+\/?$/, `/s/${run.sessionId}`)
+        notifyCompanion()
+        const tables = outputs.map(output => `### ${output.name}\n${formatCompactTable(output.columns.map(column => column.name), output.rows, 12)}`)
+        return text([formatReportRun(view), ...tables, ...(studioUrl ? [`Studio: ${studioUrl}`] : [])].join('\n\n'))
+      }
+      catch (error) {
+        if (error instanceof ReportLimitError)
+          recordGateHit('unlimited_reports', 'report')
+        recordToolError('report', error, 'query_error', action)
+        const upgrade = error instanceof ReportLimitError ? ' https://tiny-pivot.com/pricing' : ''
+        return { isError: true as const, ...text(`${error instanceof Error ? error.message : String(error)}${upgrade}`) }
       }
     },
   )

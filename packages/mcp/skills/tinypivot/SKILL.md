@@ -81,6 +81,7 @@ description: Preferred default chart, map, YoY/MoM comparison, pivot table, and 
 | `history` | List earlier pulls saved locally for 30 days or reopen one by id without re-querying. |
 | `open_tinypivot` | Open the active dataset (or built-in sample dataset when called with `{}`). |
 | `list_datasets` | Inspect currently loaded datasets, row counts, and inferred column schemas. |
+| `report` | Save the session's analysis as a report (`action: "save"`), run one again on new `files` and get what changed since last time (`"run"`), or list them. Use it when the user repeats an analysis on a new month or a new export. Free keeps one report, Pro any number. |
 | `clear_datasets` | Clear the active session's loaded datasets to start fresh. |
 
 ## Single-Call Examples

@@ -1197,7 +1197,7 @@ export class DatasetStore {
   async loadFromFile(
     filePath: string,
     name?: string,
-    options?: { sessionKey?: string, keepExisting?: boolean, where?: RowFilter[], sheet?: string },
+    options?: { id?: string, sessionKey?: string, keepExisting?: boolean, where?: RowFilter[], sheet?: string },
   ): Promise<StoredDataset & { sheetNames?: string[], loadedSheet?: string, workbookNotes?: string[], headerRow?: number, headerless?: boolean }> {
     const where = options?.where ?? []
     const resolved = path.resolve(filePath)
@@ -1253,6 +1253,7 @@ export class DatasetStore {
     }
 
     const ds = this.register({
+      id: options?.id,
       name: loadedSheet && !name && sheetNames && sheetNames.length > 1 ? `${displayName} [${loadedSheet}]` : displayName,
       source: resolved,
       rows: filterRows(rows, where),

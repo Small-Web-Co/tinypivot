@@ -221,6 +221,7 @@ TinyPivot MCP ships with a generous **Free tier** out of the box — no account 
 | Universal DB support via `load_file`, stdin pipe & `load_data` | Included | Included |
 | Dataset row limit | **Unlimited local rows** | **Unlimited** |
 | SQL Guardrails & Repair Hints | Basic (`SUM`/`AVG` rate traps, zero-row hints, SQL repair) | **Deep** (join fan-out, chasm traps, partial periods, NULL drops, outlier distortion, Turn-1 guard) |
+| Saved reports: rerun an analysis on a new file and see what changed | 1 report, unlimited runs | **Unlimited reports** |
 | 1-Call Data Science Shelf (`analyze`) | `explain_change`, basic `ab_test` | **Full Pro shelf** (`ab_test` SRM + Holm-Bonferroni, controlled `regression`, right-censored `cohort_retention`, seasonal `anomalies`) |
 | Recursive Data Memory (`~/.local/share/tinypivot/memory.json`) | — | **Included** (learns schemas & Studio SQL edits locally) |
 | Visual themes | `Code` theme (Dark & Light) | All 13 themes (`Code`, `Daylight`, `Sand`, `Graphite`, `Phosphor`, `Nord`, `Thermal`, `Mono`, `Paper`, `Greenbar`, `1-Bit`, `Amber CRT`, `Green CRT`) |
@@ -251,6 +252,7 @@ Unlock Pro or Team at [tiny-pivot.com/pricing](https://tiny-pivot.com/pricing).
 | `query_mysql` | *(Optional)* Runs read-only MySQL/MariaDB `SELECT` (or `queries[]`) inside a server-enforced read-only transaction with a statement time limit, and opens the result in TinyPivot. Listed when `TINYPIVOT_MYSQL_URL` or `TINYPIVOT_MYSQL_DATABASE` is set. |
 | `query_postgres` | *(Optional)* Runs AST-validated read-only `SELECT` queries directly against `DATABASE_URL` and opens results in TinyPivot. |
 | `list_datasets` | Lists all loaded datasets, row counts, and inferred schemas. |
+| `report` | Saves the session's analysis as a report, runs one again on new `files` (matched by their columns), and says what changed since last time. The Studio's **Reports** button does the same: drop in the new file. |
 | `profile` | Profiles a loaded dataset, scans a local folder (`dirPath`), or profiles a connected warehouse (`warehouse` + optional `tables` or BM25 `query` search across large catalogs; warehouse profiling needs Pro) in 1 call. |
 | `history` | Lists every earlier pull, or reopens one by id without re-querying. Pulls are saved locally under `~/.local/share/tinypivot/history` for 30 days. |
 

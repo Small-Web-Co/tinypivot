@@ -40,6 +40,8 @@ export interface TraceStep {
   revisions?: StepRevision[]
   file?: string
   where?: RowFilter[]
+  /** For a load from a workbook: the sheet that was read. */
+  sheet?: string
   /** What is shown, e.g. "line chart: sum(mrr) by month, split by year". */
   view?: string
   /** The view as it was after this step, so opening the step shows exactly that. */
@@ -194,4 +196,58 @@ export interface StudioSnapshot {
   connectors?: SqlConnectorInfo[]
   /** The agent the Studio talks to, and the ways it reaches it live right now (empty: the Studio cannot message it). */
   agent: { name?: string, live: string[], busy: boolean, hint?: AgentHint }
+  /** Every saved report, most recently run first. */
+  reports: ReportSummary[]
+  /** The tables this session could save as a report. */
+  reportable: ReportOutput[]
+  /** Set when this session is one run of a saved report. */
+  reportRun?: ReportRunView
+}
+
+/** One chart, pivot or table a report rebuilds. */
+export interface ReportOutput {
+  datasetId: string
+  name: string
+  view: string
+}
+
+export interface ReportFile {
+  name: string
+  path: string
+}
+
+export interface ReportSummary {
+  id: string
+  name: string
+  outputs: number
+  /** The files the last run read. Empty for a report that only queries a warehouse. */
+  files: ReportFile[]
+  lastRunAt: string
+  /** The session that shows the last run. */
+  lastSessionId: string
+  runs: number
+}
+
+/** How one output differs from the run before it. */
+export interface ReportChange {
+  datasetId: string
+  name: string
+  status: 'changed' | 'same' | 'new'
+  direction?: 'up' | 'down'
+  headline: string
+  /** What moved the number, periods that were restated, groups that came or went. */
+  details: string[]
+}
+
+export interface ReportRunView {
+  reportId: string
+  name: string
+  at: string
+  /** When the run it is compared with was made; absent on the first. */
+  comparedAt?: string
+  files: ReportFile[]
+  comparedFiles?: ReportFile[]
+  changes: ReportChange[]
+  /** What to check before trusting the numbers: fixed dates, columns that changed type, audit findings. */
+  warnings: string[]
 }
