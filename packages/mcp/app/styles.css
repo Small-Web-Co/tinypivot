@@ -524,8 +524,14 @@ body,
   width: 210px;
 }
 
-/* Hide built-in ApexCharts hamburger toolbar inside MCP/Companion views */
-.tp-mcp-shell .apexcharts-toolbar {
+/* The pane clips what does not fit, so a chart shrinks to it instead of losing its axis and footnote. */
+.tp-ws-pane-visual .vpg-chart-container,
+.tp-ws-pane-visual .vpg-d3-host {
+  min-height: 0;
+}
+
+/* The Studio has its own Export menu */
+.tp-mcp-shell .vpg-ec-menu {
   display: none !important;
 }
 
@@ -1138,56 +1144,16 @@ body,
   }
 }
 
-@keyframes tp-block-drop {
-  0% {
-    opacity: 0;
-    transform: translateY(-10px) scaleY(0.92);
-  }
-  70% {
-    opacity: 1;
-    transform: translateY(1px) scaleY(1.01);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scaleY(1);
-  }
-}
-
 .tp-mcp-shell .vpg-chart-container,
 .tp-mcp-shell .vpg-pivot-table-wrapper,
 .tp-mcp-shell .vpg-grid-container {
   animation: tp-fade-settle 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* Staggered block settle on heatmap tiles only.
-   Note: Never apply CSS transform animations to .apexcharts-bar-area because
-   ApexCharts relies on `.apexcharts-flip-y` / `.apexcharts-flip-x` CSS transforms
-   to position rounded outer corners on stacked bars while keeping interior seams flat. */
-.tp-mcp-shell .apexcharts-heatmap-rect {
-  --tp-bar-delay: 0ms;
-  transform-box: fill-box;
-  transform-origin: center bottom;
-  animation: tp-block-drop 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  animation-delay: var(--tp-bar-delay, 0ms);
-}
-
-.tp-mcp-shell .apexcharts-heatmap-rect:nth-child(2) { --tp-bar-delay: 28ms; }
-.tp-mcp-shell .apexcharts-heatmap-rect:nth-child(3) { --tp-bar-delay: 56ms; }
-.tp-mcp-shell .apexcharts-heatmap-rect:nth-child(4) { --tp-bar-delay: 84ms; }
-.tp-mcp-shell .apexcharts-heatmap-rect:nth-child(5) { --tp-bar-delay: 112ms; }
-.tp-mcp-shell .apexcharts-heatmap-rect:nth-child(6) { --tp-bar-delay: 140ms; }
-.tp-mcp-shell .apexcharts-heatmap-rect:nth-child(7) { --tp-bar-delay: 168ms; }
-.tp-mcp-shell .apexcharts-heatmap-rect:nth-child(8) { --tp-bar-delay: 196ms; }
-.tp-mcp-shell .apexcharts-heatmap-rect:nth-child(9) { --tp-bar-delay: 224ms; }
-.tp-mcp-shell .apexcharts-heatmap-rect:nth-child(10) { --tp-bar-delay: 252ms; }
-.tp-mcp-shell .apexcharts-heatmap-rect:nth-child(11) { --tp-bar-delay: 280ms; }
-.tp-mcp-shell .apexcharts-heatmap-rect:nth-child(12) { --tp-bar-delay: 308ms; }
-
 @media (prefers-reduced-motion: reduce) {
   .tp-mcp-shell .vpg-chart-container,
   .tp-mcp-shell .vpg-pivot-table-wrapper,
-  .tp-mcp-shell .vpg-grid-container,
-  .tp-mcp-shell .apexcharts-heatmap-rect {
+  .tp-mcp-shell .vpg-grid-container {
     animation: none !important;
   }
 }

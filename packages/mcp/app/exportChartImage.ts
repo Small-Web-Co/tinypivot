@@ -1,8 +1,9 @@
 import type { GifFrame } from './gifEncoder'
+import { CHART_SETTLE_EVENT } from '@smallwebco/tinypivot-core'
 import { encodeGif89a } from './gifEncoder'
 
 /**
- * Exports the rendered chart inside a Studio Visual pane (D3 exhibit or ApexCharts)
+ * Exports the rendered chart inside a Studio Visual pane (either engine draws SVG)
  * as a crisp 2x HiDPI PNG image OR an animated GIF89a (capturing live SVG animations
  * or generating a smooth reveal animation for static exhibits).
  */
@@ -43,25 +44,7 @@ export function resolveBackground(container: HTMLElement): string {
   return '#ffffff'
 }
 
-const TRANSIENT_SVG_SELECTORS = [
-  '.apexcharts-xcrosshairs',
-  '.apexcharts-ycrosshairs',
-  '.apexcharts-ycrosshairs-hidden',
-  '.apexcharts-zoom-rect',
-  '.apexcharts-selection-rect',
-  '.svg_select_shape',
-  '.svg_select_handle',
-  '.apexcharts-tooltip',
-  '.apexcharts-xaxistooltip',
-  '.apexcharts-yaxistooltip',
-  '.apexcharts-toolbar',
-  '.apexcharts-element-hidden',
-  '.apexcharts-series-collapsed',
-  '.apexcharts-hide .apexcharts-series-points',
-  '.vpg-d3-crosshair',
-].join(', ')
-
-const IDENTITY_COLOR_MATRIX = '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0'
+const TRANSIENT_SVG_SELECTORS = '.vpg-d3-crosshair'
 
 /**
  * Clears transient hover, crosshair, focus, and tooltip state on a chart
@@ -76,31 +59,8 @@ export function unfocusChart(container: HTMLElement | null): void {
   if (active && container.contains(active) && typeof (active as HTMLElement).blur === 'function')
     (active as HTMLElement).blur()
 
-  // ApexCharts: dispatch mouseout/mouseleave on chart + any hover-filtered marks
-  // so ApexCharts resets hover filters, enlarged markers, and active crosshairs.
-  const apexLeaveTargets = container.querySelectorAll(
-    '.apexcharts-svg, .apexcharts-inner, .apexcharts-grid, .apexcharts-legend-series',
-  )
-  for (const el of apexLeaveTargets) {
-    el.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
-    el.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }))
-  }
-
-  const apexFilteredMarks = container.querySelectorAll(
-    '.apexcharts-bar-area[filter], .apexcharts-pie-area[filter], .apexcharts-area[filter], .apexcharts-marker[filter]',
-  )
-  for (const el of apexFilteredMarks)
-    el.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }))
-
-  container
-    .querySelectorAll('.apexcharts-xcrosshairs, .apexcharts-ycrosshairs, .apexcharts-tooltip, .apexcharts-xaxistooltip, .apexcharts-yaxistooltip')
-    .forEach(el => el.classList.remove('apexcharts-active'))
-  container
-    .querySelectorAll('.apexcharts-canvas')
-    .forEach(el => el.classList.remove('apexcharts-tooltip-active'))
-  container
-    .querySelectorAll('.legend-mouseover-inactive')
-    .forEach(el => el.classList.remove('legend-mouseover-inactive'))
+  // Core charts clear their own tooltip, crosshair and hover state, and repaint before returning.
+  container.querySelectorAll('.vpg-d3-host').forEach(el => el.dispatchEvent(new Event(CHART_SETTLE_EVENT)))
 
   // D3 exhibits: clear focus-dimming, hover crosshairs, and floating tooltips.
   const d3Targets = container.querySelectorAll('.vpg-d3-mark, .vpg-d3-host svg, .vpg-d3-host rect[style*="crosshair"]')
@@ -119,40 +79,20 @@ export function unfocusChart(container: HTMLElement | null): void {
 }
 
 /**
- * Strips interactive hover/crosshair/selection overlays and neutralizes hover
- * brightness filters on a cloned chart SVG before serialization.
+ * Strips interactive hover and crosshair overlays from a cloned chart SVG before serialization.
  */
-export function sanitizeSvgCloneForExport(
-  clone: SVGSVGElement,
-  options: { stripEmbeddedTitle?: boolean } = {},
-): void {
+export function sanitizeSvgCloneForExport(clone: SVGSVGElement): void {
   clone.querySelectorAll(TRANSIENT_SVG_SELECTORS).forEach(el => el.remove())
-
-  // Neutralize ApexCharts hover/active lighten/darken feColorMatrix while preserving
-  // any theme drop-shadow/glow filters chained after it.
-  clone.querySelectorAll('filter feColorMatrix[result="brightness"]').forEach((matrix) => {
-    matrix.setAttribute('values', IDENTITY_COLOR_MATRIX)
-  })
-
-  clone.querySelectorAll('[selected]').forEach(el => el.removeAttribute('selected'))
-  clone.querySelectorAll('.legend-mouseover-inactive').forEach(el => el.classList.remove('legend-mouseover-inactive'))
-
-  // Remove dynamic hover-only markers (line/area charts with default-marker-size="0").
-  clone.querySelectorAll('.apexcharts-marker[default-marker-size="0"]').forEach(el => el.remove())
 
   // Remove D3 focus-dimming state if any lingered on the clone.
   clone.classList.remove('vpg-d3-focus')
   clone.querySelectorAll('.vpg-d3-on').forEach(el => el.classList.remove('vpg-d3-on'))
-
-  if (options.stripEmbeddedTitle)
-    clone.querySelectorAll('.apexcharts-title-text, .apexcharts-subtitle-text').forEach(el => el.remove())
 }
 
 export function prepareSvgDataUrl(
   svg: SVGSVGElement,
   width: number,
   height: number,
-  options: { stripEmbeddedTitle?: boolean } = {},
 ): string {
   const clone = svg.cloneNode(true) as SVGSVGElement
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
@@ -175,7 +115,7 @@ export function prepareSvgDataUrl(
       target.setAttribute('fill', style.fill)
   }
 
-  sanitizeSvgCloneForExport(clone, options)
+  sanitizeSvgCloneForExport(clone)
 
   const xml = new XMLSerializer().serializeToString(clone)
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`
@@ -193,10 +133,80 @@ export function loadImage(src: string): Promise<HTMLImageElement> {
 export interface ExhibitLegendItem {
   label: string
   swatchColor: string
+  /** The swatch itself, where the chart draws it as a pattern, dash or shape */
+  swatchImage?: HTMLCanvasElement
   textColor: string
 }
 
+/** Width of a legend swatch in CSS pixels; every swatch is 10 tall. */
+export function legendSwatchWidth({ swatchImage }: ExhibitLegendItem): number {
+  return swatchImage ? (swatchImage.width / swatchImage.height) * 10 : 10
+}
+
+function svgNode(tag: string, attributes: Record<string, string | number>, text?: string): SVGElement {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag)
+  for (const [name, value] of Object.entries(attributes))
+    node.setAttribute(name, String(value))
+  if (text !== undefined)
+    node.textContent = text
+  return node
+}
+
+/**
+ * The whole exhibit as one SVG: background, takeaway, key, plot and footnotes. The plot alone
+ * leaves out the key, so a page that embeds it could not say which colour is which.
+ */
+export function exhibitSvg(container: HTMLElement): SVGSVGElement {
+  const { svg, svgW, svgH, canvasW, totalH, padX, padY, bg, chartY, keyMeta, lines, fonts } = measureExhibit(container)
+  const root = svgNode('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: `0 0 ${canvasW} ${totalH}`, role: 'img' }) as SVGSVGElement
+  root.append(svgNode('rect', { width: canvasW, height: totalH, fill: bg }))
+  let y = padY
+  const write = (rows: string[], font: ExhibitFont, size: number, weight: number, step: number): void => {
+    for (const row of rows) {
+      root.append(svgNode('text', { 'x': padX, 'y': y + size, 'fill': font.color, 'font-family': font.family, 'font-size': size, 'font-weight': weight }, row))
+      y += step
+    }
+  }
+  write(lines.kicker, fonts.kicker, 11, 600, 22)
+  write(lines.headline, fonts.headline, 18, 700, 24)
+  write(lines.dek, fonts.dek, 13, 400, 18)
+  let x = padX
+  const measure = document.createElement('canvas').getContext('2d')
+  for (const item of keyMeta) {
+    const width = legendSwatchWidth(item)
+    root.append(item.swatchImage
+      ? svgNode('image', { x, y: y + 6, width, height: 10, href: item.swatchImage.toDataURL('image/png') })
+      : svgNode('rect', { x, y: y + 6, width: 10, height: 10, rx: 3, fill: item.swatchColor }))
+    root.append(svgNode('text', { 'x': x + width + 4, 'y': y + 15, 'fill': item.textColor, 'font-family': fonts.dek.family, 'font-size': 11, 'font-weight': 500 }, item.label))
+    if (measure)
+      measure.font = `500 11px ${fonts.dek.family}`
+    x += width + 18 + (measure?.measureText(item.label).width ?? item.label.length * 6)
+  }
+
+  const plot = svg.cloneNode(true) as SVGSVGElement
+  if (!plot.getAttribute('viewBox'))
+    plot.setAttribute('viewBox', `0 0 ${svgW} ${svgH}`)
+  for (const [name, value] of Object.entries({ x: padX, y: chartY, width: svgW, height: svgH }))
+    plot.setAttribute(name, String(value))
+  // The live chart pins its SVG to the corner of its host; here it has a place of its own.
+  plot.removeAttribute('style')
+  sanitizeSvgCloneForExport(plot)
+  root.append(plot)
+
+  y = chartY + svgH + 8
+  write(lines.footer, fonts.footer, 11, 400, 16)
+  return root
+}
+
+interface ExhibitFont {
+  family: string
+  color: string
+}
+
 export interface ExhibitLayout {
+  /** Header and footer text, wrapped to the width of the plot */
+  lines: Record<'kicker' | 'headline' | 'dek' | 'footer', string[]>
+  fonts: Record<'kicker' | 'headline' | 'dek' | 'footer', ExhibitFont>
   svg: SVGSVGElement
   svgW: number
   svgH: number
@@ -216,7 +226,7 @@ export interface ExhibitLayout {
 
 export function measureExhibit(container: HTMLElement): ExhibitLayout {
   unfocusChart(container)
-  const svg = (container.querySelector('.vpg-d3-host svg') ?? container.querySelector('.apexcharts-svg') ?? container.querySelector('svg')) as SVGSVGElement | null
+  const svg = (container.querySelector('.vpg-d3-host svg') ?? container.querySelector('svg')) as SVGSVGElement | null
   if (!svg)
     throw new Error('No SVG chart found to export.')
 
@@ -249,6 +259,8 @@ export function measureExhibit(container: HTMLElement): ExhibitLayout {
     .filter(el => !el.hidden)
     .map(el => el.textContent?.trim() ?? '')
     .filter(Boolean)
+    // Studio's own source line often repeats what the chart's footnote already says.
+    .filter((line, i, lines) => !lines.slice(0, i).some(before => line.split(' · ').every(part => before.split(' · ').includes(part))))
 
   const headlineFont = headlineEl ? window.getComputedStyle(headlineEl) : null
   const kickerFont = kickerEl ? window.getComputedStyle(kickerEl) : null
@@ -286,48 +298,20 @@ export function measureExhibit(container: HTMLElement): ExhibitLayout {
   const chartY = padY + headerH
   const totalH = chartY + svgH + footerH + padY
 
-  const d3KeyMeta: ExhibitLegendItem[] = keyItems
+  const keyMeta: ExhibitLegendItem[] = keyItems
+    // A series switched off in the key is not in the picture.
+    .filter(item => !item.classList.contains('is-off'))
     .map((item) => {
       const label = item.textContent?.trim() ?? ''
       const swatch = item.querySelector<HTMLElement>('.vpg-d3-swatch')
       return {
         label,
+        swatchImage: swatch instanceof HTMLCanvasElement ? swatch : undefined,
         swatchColor: swatch ? window.getComputedStyle(swatch).backgroundColor : '#38bdf8',
         textColor: window.getComputedStyle(item).color || '#334155',
       }
     })
     .filter(k => k.label.length > 0)
-
-  const apexSeriesFills = [...svg.querySelectorAll<SVGElement>('.apexcharts-series')]
-    .map((g) => {
-      const shape = g.querySelector<SVGElement>('path, rect, circle')
-      const attr = shape?.getAttribute('fill')
-      if (attr && attr !== 'none' && attr !== 'transparent')
-        return attr
-      const comp = shape ? window.getComputedStyle(shape).fill : ''
-      return comp && comp !== 'none' && comp !== 'rgba(0, 0, 0, 0)' ? comp : ''
-    })
-
-  const apexKeyMeta: ExhibitLegendItem[] = d3KeyMeta.length > 0
-    ? []
-    : [...container.querySelectorAll<HTMLElement>('.apexcharts-legend-series')]
-        .map((item, idx) => {
-          const textEl = item.querySelector<HTMLElement>('.apexcharts-legend-text')
-          const marker = item.querySelector<HTMLElement>('.apexcharts-legend-marker')
-          const markerSvgFill = marker?.querySelector<SVGElement>('path, rect, circle')?.getAttribute('fill')
-          const markerBg = marker ? window.getComputedStyle(marker).backgroundColor : ''
-          const markerStyleColor = marker?.style.color || ''
-          const validColor = [markerSvgFill, markerBg, markerStyleColor, apexSeriesFills[idx]]
-            .find(c => Boolean(c && c !== 'none' && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)'))
-          return {
-            label: (textEl?.textContent ?? item.textContent ?? '').trim(),
-            swatchColor: validColor || '#38bdf8',
-            textColor: textEl ? window.getComputedStyle(textEl).color || '#334155' : '#334155',
-          }
-        })
-        .filter(k => k.label.length > 0)
-
-  const keyMeta = d3KeyMeta.length > 0 ? d3KeyMeta : apexKeyMeta
 
   const drawChrome = (ctx: CanvasRenderingContext2D) => {
     ctx.fillStyle = bg
@@ -376,13 +360,19 @@ export function measureExhibit(container: HTMLElement): ExhibitLayout {
       let kx = padX
       ctx.font = `500 11px ${fallbackSans}`
       for (const item of keyMeta) {
-        const itemW = 14 + ctx.measureText(item.label).width + 14
+        const swatchW = legendSwatchWidth(item)
+        const itemW = swatchW + 4 + ctx.measureText(item.label).width + 14
         if (kx + itemW > padX + contentW)
           break
-        ctx.fillStyle = item.swatchColor || '#38bdf8'
-        ctx.fillRect(kx, y + 2, 10, 10)
+        if (item.swatchImage) {
+          ctx.drawImage(item.swatchImage, kx, y + 2, swatchW, 10)
+        }
+        else {
+          ctx.fillStyle = item.swatchColor || '#38bdf8'
+          ctx.fillRect(kx, y + 2, 10, 10)
+        }
         ctx.fillStyle = item.textColor
-        ctx.fillText(item.label, kx + 14, y + 1)
+        ctx.fillText(item.label, kx + swatchW + 4, y + 1)
         kx += itemW
       }
     }
@@ -420,6 +410,13 @@ export function measureExhibit(container: HTMLElement): ExhibitLayout {
     dekText,
     footerLines,
     keyMeta,
+    lines: { kicker: kickerText ? [kickerText] : [], headline: wrappedHeadline, dek: wrappedDek, footer: wrappedFooter },
+    fonts: {
+      kicker: { family: kickerFont?.fontFamily || fallbackSans, color: kickerFont?.color || '#0284c7' },
+      headline: { family: headlineFont?.fontFamily || fallbackSans, color: headlineFont?.color || '#0f172a' },
+      dek: { family: dekFont?.fontFamily || fallbackSans, color: dekFont?.color || '#64748b' },
+      footer: { family: footerFont?.fontFamily || fallbackSans, color: footerFont?.color || '#64748b' },
+    },
     drawChrome,
   }
 }

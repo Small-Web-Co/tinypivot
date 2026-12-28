@@ -2,6 +2,7 @@ import type {
   AggregationFunction,
   ChartAggregation,
   ChartConfig,
+  ChartMark,
   ChartThemePreset,
   CustomD3Spec,
   PivotConfig,
@@ -88,6 +89,7 @@ export function buildInstructions({
     'Use TinyPivot for any ranking, breakdown, comparison, trend, map, chart, or pivot instead of Markdown tables/SVG/matplotlib; pass chartConfig/pivotConfig in 1 call.',
     `1 CTE via query/query_* with db.schema.table (no LIMIT); load_file/load_data(<=${LOAD_DATA_ROW_GUIDE} rows) take sql+transform; connect_warehouse for live DBs.`,
     'D3: choropleth, geoSpike, geoBubble, bullet, waterfall, candlestick, lollipop, marimekko, sankey, streamgraph, boxplot, bump, calendar, network, radialBar, radialArea, treemap, sunburst, slope, custom; facetField facets.',
+    'Why / did-it-work: configure_chart marks [{label, at | at+to | y}], highlight.',
     'Totals exact. Pre-compute numerator / denominator shares (1 row/pt); never sum % or use percentOfTotal within-period.',
     'keepExisting: true to compare; clear_datasets resets. Pass why + ask.',
     ...(warehouseLine ? [warehouseLine] : []),
@@ -145,6 +147,12 @@ function optionalCompletable(complete: (value: string | undefined) => string[]) 
   return completable(completable(z.string(), complete).optional(), complete)
 }
 
+/** A list that is empty when left out. A `.default([])` would print itself in every tool schema that holds one. */
+function optionalList<T extends z.ZodType>(item: T) {
+  return z.array(item).optional().transform(value => value ?? [])
+}
+const fieldListSchema = optionalList(z.string())
+
 const pivotValueSchema = z.object({
   field: z.string(),
   aggregation: z.enum(AGGREGATION_VALUES).default('sum'),
@@ -156,9 +164,9 @@ const rowFilterSchema = z.object({
 })
 
 const pivotConfigSchema = z.object({
-  rowFields: z.array(z.string()).default([]),
-  columnFields: z.array(z.string()).default([]),
-  valueFields: z.array(pivotValueSchema).default([]),
+  rowFields: fieldListSchema,
+  columnFields: fieldListSchema,
+  valueFields: optionalList(pivotValueSchema),
   showRowTotals: z.boolean().default(true),
   showColumnTotals: z.boolean().default(true),
 })
@@ -177,9 +185,28 @@ const chartFieldShape = {
   title: z.string().optional(),
 }
 
+const markSchema = z.object({
+  label: z.string(),
+  at: z.coerce.string().optional(),
+  to: z.coerce.string().optional(),
+  y: z.number().optional(),
+}).strict()
+
+/** Checked by superRefine, like the themes, so the shape is spelled out once (in the instructions) rather than in the tool schema. */
+const marksSchema = z.array(z.any()).optional().superRefine((value, ctx) => {
+  const bad = value?.findIndex(mark => !markSchema.safeParse(mark).success) ?? -1
+  if (bad >= 0) {
+    ctx.addIssue({
+      code: 'custom',
+      message: `marks[${bad}] is not a mark. Use { label, at } for an event, { label, at, to } for a range, or { label, y } with a number for a target.`,
+    })
+  }
+})
+
 /**
  * Finishing touches only `configure_chart` takes: map geography, bubble size, zero-baseline toggle,
- * declarative layered D3 `customSpec`, callouts, deck layout, and dashboard filters.
+ * declarative layered D3 `customSpec`, callouts, marks (events, ranges, targets), deck layout, and
+ * dashboard filters.
  */
 const chartStyleShape = {
   sizeField: z.string().optional(),
@@ -189,10 +216,12 @@ const chartStyleShape = {
   geography: z.enum(GEOGRAPHY_VALUES).optional(),
   startAtZero: z.boolean().optional(),
   stackMode: z.enum(['normalize', 'zero', 'wiggle']).optional(),
-  customSpec: z.record(z.string(), z.unknown()).optional(),
+  customSpec: z.looseObject({}).optional(),
   annotations: z.boolean().optional(),
   variant: z.enum(['editorial', 'deck']).optional(),
   footnote: z.string().optional(),
+  highlight: z.array(z.string()).optional(),
+  marks: marksSchema,
   filters: z.array(z.string()).optional(),
 }
 
@@ -211,6 +240,8 @@ type ChartInput = z.infer<typeof loadChartSchema> & {
   annotations?: boolean
   variant?: 'editorial' | 'deck'
   footnote?: string
+  highlight?: string[]
+  marks?: ChartMark[]
 }
 
 export interface CreateTinyPivotMcpServerOptions {
@@ -417,6 +448,8 @@ function toCoreChartConfig(input: ChartInput, source?: string, columns?: string[
       ...(source ? { source } : {}),
       ...(input.variant ? { variant: input.variant } : {}),
       ...(input.footnote ? { footnote: input.footnote } : {}),
+      ...(input.highlight?.length ? { highlight: input.highlight } : {}),
+      ...(input.marks?.length ? { marks: input.marks.map(mark => markSchema.parse(mark)) } : {}),
     },
   }
 }
@@ -1174,8 +1207,8 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
       description: 'Pivot active dataset (percentOfTotal = share of grand total).',
       inputSchema: {
         datasetId: z.string().optional(),
-        rowFields: z.array(z.string()).default([]),
-        columnFields: z.array(z.string()).default([]),
+        rowFields: fieldListSchema,
+        columnFields: fieldListSchema,
         valueFields: z.array(pivotValueSchema).min(1),
         why: whyParam,
         showRowTotals: z.boolean().default(true),
@@ -1895,7 +1928,7 @@ export function createTinyPivotMcpServer(options: CreateTinyPivotMcpServerOption
         filePath: z.string().optional(),
         warehouse: z.string().optional(),
         table: z.string().optional(),
-        params: z.record(z.string(), z.unknown()).optional(),
+        params: z.looseObject({}).optional(),
         why: whyParam,
       },
       annotations: READ_ONLY_LOCAL_ANNOTATIONS,

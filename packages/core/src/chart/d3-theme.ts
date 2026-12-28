@@ -1,7 +1,7 @@
 /**
  * Theme tokens for the D3-rendered charts. Built from the same `ChartLook`
  * (surface from the grid theme, style from the chart preset) and palette that
- * drive the ApexCharts types, so both renderers read as one system.
+ * drive the ECharts types, so both renderers read as one system.
  */
 import type { ChartLook, ChartPatternStyle } from '../theme/index.js'
 import type { ChartThemePreset } from '../types/index.js'
@@ -76,7 +76,7 @@ const SEQUENTIAL_STEPS = [0.14, 0.34, 0.55, 0.77, 1]
 
 /**
  * Resolve D3 tokens for a chart. `colors` overrides the preset palette
- * (`ChartOptions.colors`), as it does for ApexCharts.
+ * (`ChartOptions.colors`).
  */
 export function getD3ChartTheme(look: ChartLook, preset: ChartThemePreset, colors?: string[]): D3ChartTheme {
   const palette = colors && colors.length > 0 ? colors : getChartThemeColors(preset, 16)

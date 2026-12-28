@@ -31,6 +31,9 @@ export {
   US_STATE_ROWS,
 } from './geo.js'
 export type { MatchedRegion, RegionKind, RegionMatch, RegionMatchResult, ResolvedGeography } from './geo.js'
+export { resolveChartMarks, resolveHighlight } from './marks.js'
+export type { BandMark, EventMark, PointMark, ResolvedMarks, TargetMark } from './marks.js'
+export { formatPeriodLabel, periodAxisLabels } from './period.js'
 export {
   CHART_CATEGORY_LABELS,
   CHART_CATEGORY_ORDER,
@@ -52,6 +55,9 @@ export type { ChartAdvice, ChartAdviceRule } from './review.js'
 export { buildChartStory, categoryNoun, chartFootnote, chartKicker, commonLabelPrefix } from './story.js'
 
 export type { ChartStory } from './story.js'
+
+/** Dispatch on a chart's host before copying its SVG: clears the tooltip, crosshair and hover state at once. */
+export const CHART_SETTLE_EVENT = 'vpg-chart-settle'
 
 /**
  * Aggregation options for measures
@@ -358,7 +364,7 @@ export const CHART_MARKER_OPTIONS: Array<{ value: ChartMarkers, label: string }>
   { value: 'all', label: 'Points: on' },
 ]
 
-/** ApexCharts `markers` for a chart: points on scatter, radar, line, and area charts. */
+/** Point markers for a chart: points on scatter, radar, line, and area charts. */
 export function chartMarkers(
   type: ChartType,
   pointCount: number,
@@ -539,7 +545,7 @@ export function formatFieldLabel(field: string): string {
     .join(' ')
 }
 
-/** Extracts all finite numeric Y values from Apex-shaped axis series (`number[]`, `{ x, y }[]`, or `[x, y, z?][]`). */
+/** Extracts all finite numeric Y values from axis series (`number[]`, `{ x, y }[]`, or `[x, y, z?][]`). */
 export function extractSeriesYValues(series: unknown): number[] {
   if (!Array.isArray(series))
     return []
@@ -770,7 +776,8 @@ export function aggregateValues(values: number[], aggregation: ChartAggregation)
 
 const TEMPORAL_CATEGORY_RE = /^(?:\d{4}(?:-\d{2}(?:-\d{2})?)?|Q[1-4](?:\s*\d{4})?|\d{4}\s*Q[1-4]|FY\d{2,4}|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/i
 
-function isTemporalCategories(config: ChartConfig, categories: string[]): boolean {
+/** Whether the X axis runs over time: a temporal field, or labels that read as periods. */
+export function isTemporalCategories(config: ChartConfig, categories: string[]): boolean {
   if (config.xAxis?.role === 'temporal')
     return true
   if (categories.length === 0)
@@ -1149,7 +1156,7 @@ export function processChartDataForScatter(
   return { series }
 }
 
-/** Heatmap series data format for ApexCharts */
+/** Heatmap series data format */
 export interface HeatmapSeriesData {
   series: Array<{
     name: string
@@ -1159,7 +1166,7 @@ export interface HeatmapSeriesData {
 
 /**
  * Process data for heatmap charts
- * ApexCharts heatmaps need: series[] where each series is a Y category
+ * Heatmaps need: series[] where each series is a Y category
  * containing data[] of {x: X category, y: value}
  */
 export function processChartDataForHeatmap(
@@ -1277,7 +1284,7 @@ export function formatCategoryAxisLabel(label: unknown, maxChars = ROTATED_MAX_L
 
 /**
  * Computes anti-crowding X-axis label settings for category charts so dense time series
- * or long bucket/category names never overlap or get prematurely chopped by ApexCharts'
+ * or long bucket/category names never overlap or get prematurely chopped by the chart's
  * height-based rotated trim bug.
  */
 export function computeCategoryAxisLayout(categories: readonly string[]): CategoryAxisLayout {
@@ -1298,9 +1305,9 @@ export function computeCategoryAxisLayout(categories: readonly string[]): Catego
     }
   }
 
-  // ApexCharts applies `trim: true` on rotated labels using vertical `xAxisLabelsHeight - 10`
-  // as a horizontal pixel limit, chopping 20-char buckets down to ~8 chars, and divides
-  // rotated label bbox height by 1.5. Disable ApexCharts' trim on rotated labels, reserve
+  // A chart library may trim rotated labels using vertical `xAxisLabelsHeight - 10`
+  // as a horizontal pixel limit, chopping 20-char buckets down to ~8 chars, and divide
+  // rotated label bbox height by 1.5. Turn trimming off for rotated labels, reserve
   // real geometric height via `minHeight`/`maxHeight`, and pad left for the first label.
   const angleRad = (35 * Math.PI) / 180
   const effectiveMaxChars = Math.min(maxLen, ROTATED_MAX_LABEL_CHARS)

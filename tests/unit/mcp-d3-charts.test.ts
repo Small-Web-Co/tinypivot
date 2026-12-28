@@ -63,6 +63,19 @@ describe('d3 chart types over MCP', () => {
     expect(text).toContain('Bullet chart drawn in TinyPivot')
   })
 
+  it('marks the event a question is about, and says so in text', async () => {
+    const client = await connect()
+    const rows = ['2026-01', '2026-02', '2026-03', '2026-04'].map((month, i) => ({ month, signups: i < 2 ? 100 : 150 }))
+    await client.callTool({ name: 'load_data', arguments: { name: 'signups', rows } })
+    const chart = { type: 'line', xAxisField: 'month', yAxisField: 'signups' }
+    const marked = await client.callTool({ name: 'configure_chart', arguments: { ...chart, marks: [{ label: 'Launch', at: '2026-03' }, { label: 'Later', at: '2027-01' }] } })
+    expect(textOf(marked)).toContain('150 from "Launch" on, up 50% from 100 before')
+    expect(textOf(marked)).toContain('"Later" is not shown')
+    const wrong = await client.callTool({ name: 'configure_chart', arguments: { ...chart, marks: [{ label: 'Goal', y: 'high' }] } })
+    expect(wrong.isError).toBe(true)
+    expect(textOf(wrong)).toContain('marks[0] is not a mark')
+  })
+
   it('rejects an unknown chart type with the list of types', async () => {
     const client = await connect()
     await client.callTool({ name: 'load_data', arguments: { name: 'acme-bookings', rows: ROWS } })

@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /**
- * TinyPivot Vue - D3 chart host.
- * Loads the D3 renderer on first use and keeps it in sync with the chart spec.
+ * TinyPivot Vue - chart host.
+ * Loads the engine that draws the chart type on first use and keeps it in sync with the spec.
+ * Give it a `key` per engine, so a new engine starts from an empty host.
  */
 import type { D3ChartHandle, D3ChartSpec } from '@smallwebco/tinypivot-core/d3'
+import { isD3ChartConfig } from '@smallwebco/tinypivot-core'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 const props = defineProps<{
@@ -16,10 +18,13 @@ let handle: D3ChartHandle | null = null
 let unmounted = false
 
 onMounted(() => {
-  import('@smallwebco/tinypivot-core/d3')
-    .then(({ mountD3Chart }) => {
+  const load = isD3ChartConfig(props.spec.config)
+    ? import('@smallwebco/tinypivot-core/d3').then(m => m.mountD3Chart)
+    : import('@smallwebco/tinypivot-core/echarts').then(m => m.mountEChart)
+  load
+    .then((mount) => {
       if (!unmounted && host.value)
-        handle = mountD3Chart(host.value, props.spec)
+        handle = mount(host.value, props.spec)
     })
     .catch((error: unknown) => {
       if (!unmounted)

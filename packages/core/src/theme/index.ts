@@ -48,7 +48,7 @@ export function resolveChartTheme(
 /** How bars, pie slices and other filled marks are painted. */
 export type ChartFillMode = 'solid' | 'pattern'
 
-/** ApexCharts pattern names, cycled per series by the 1-bit look. */
+/** Pattern names, cycled per series by the 1-bit look. */
 export type ChartPatternStyle = 'verticalLines' | 'horizontalLines' | 'slantedLines' | 'squares' | 'circles'
 
 export interface ChartGlow {
@@ -56,7 +56,7 @@ export interface ChartGlow {
   opacity: number
 }
 
-/** Resolved rendering tokens for one chart. Framework components map these onto ApexCharts options. */
+/** Resolved rendering tokens for one chart. Both chart engines read them. */
 export interface ChartLook {
   isDark: boolean
   // Surface: follows the grid theme so the chart sits correctly on its background.
@@ -306,7 +306,7 @@ export function chartPatternFill(look: ChartLook, seriesCount: number): { types:
     return null
   const count = Math.max(1, seriesCount)
   const types = Array.from({ length: count }, (_, i) => (i === 0 ? 'solid' as const : 'pattern' as const))
-  // ApexCharts reads pattern styles by series index, so index 0 is a placeholder under the solid fill.
+  // Read by series index, so index 0 is a placeholder under the solid fill.
   const styles = Array.from({ length: count }, (_, i) => look.patternStyles[Math.max(0, i - 1) % look.patternStyles.length])
   return { types, styles }
 }

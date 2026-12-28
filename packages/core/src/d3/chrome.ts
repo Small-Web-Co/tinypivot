@@ -62,8 +62,25 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string): H
   return node
 }
 
+const SWATCH_SIZE = 10
+const SWATCH_SCALE = 3
+
 /** A swatch for the key; pattern fills (1-bit) become a hatched box, as CSS cannot use SVG patterns. */
 function swatch(entry: KeyEntry, theme: D3ChartTheme): HTMLElement {
+  if (entry.paint) {
+    // A canvas, so image exports can copy the swatch as it is.
+    const canvas = el('canvas', 'vpg-d3-swatch')
+    const { width, draw } = entry.paint
+    canvas.width = width * SWATCH_SCALE
+    canvas.height = SWATCH_SIZE * SWATCH_SCALE
+    canvas.style.width = `${width}px`
+    canvas.style.height = `${SWATCH_SIZE}px`
+    const context = canvas.getContext('2d')
+    context?.scale(SWATCH_SCALE, SWATCH_SCALE)
+    if (context)
+      draw(context, width, SWATCH_SIZE)
+    return canvas
+  }
   const box = el('span', 'vpg-d3-swatch')
   if (entry.fill.startsWith('url(')) {
     box.style.background = `repeating-linear-gradient(45deg, ${theme.ink} 0 1.5px, ${theme.surface} 1.5px 4px)`
@@ -107,6 +124,7 @@ export function createChrome(): ChartChrome {
     renderKey(entries, theme) {
       key.replaceChildren()
       key.hidden = entries.length === 0
+      key.style.fontFamily = theme.fontLabel
       for (const entry of entries) {
         const item = el('span', 'vpg-d3-key-item')
         item.style.color = theme.ink

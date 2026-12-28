@@ -3744,8 +3744,8 @@
   flex-wrap: wrap;
   gap: 0.25rem 0.875rem;
   margin: 0.375rem 0 0;
-  font-family: ui-monospace, SFMono-Regular, 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
   font-size: 0.6875rem;
+  padding: 0 0.25rem;
 }
 
 .vpg-d3-key-item {
@@ -3779,26 +3779,144 @@
 }
 
 /* ==========================================================================
-   ApexCharts Tooltip Overrides
+   Core charts (ECharts): plot, tooltip, switchable key and download menu
    ========================================================================== */
-/* Light mode tooltip - ensure dark text for better contrast */
-.apexcharts-tooltip.apexcharts-theme-light {
-  color: #1e293b !important;
+.vpg-ec-plot {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
-.apexcharts-tooltip.apexcharts-theme-light .apexcharts-tooltip-title {
-  color: #0f172a !important;
-  background: #f1f5f9 !important;
-  border-bottom-color: #e2e8f0 !important;
+.vpg-ec-tooltip {
+  border-radius: 10px !important;
+  box-shadow: 0 8px 28px rgba(2, 6, 23, 0.16) !important;
 }
 
-.apexcharts-tooltip.apexcharts-theme-light .apexcharts-tooltip-series-group {
-  color: #334155 !important;
+.vpg-ec-tip {
+  min-width: 132px;
+  max-width: 300px;
+  padding: 0.55rem 0.7rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: normal;
 }
 
-.apexcharts-tooltip.apexcharts-theme-light .apexcharts-tooltip-text-y-label,
-.apexcharts-tooltip.apexcharts-theme-light .apexcharts-tooltip-text-y-value {
-  color: #1e293b !important;
+.vpg-ec-tip-title {
+  margin-bottom: 0.2rem;
+  font-weight: 700;
+}
+
+.vpg-ec-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.vpg-ec-tip-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+}
+
+.vpg-ec-tip-dot[hidden] {
+  display: none;
+}
+
+.vpg-ec-tip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.78;
+}
+
+.vpg-ec-tip-value {
+  flex: none;
+  margin-left: auto;
+  padding-left: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.vpg-ec-tip-note {
+  margin-top: 0.2rem;
+  opacity: 0.72;
+}
+
+.vpg-ec-key-toggle {
+  cursor: pointer;
+  border-radius: 4px;
+  user-select: none;
+}
+
+.vpg-ec-key-toggle .vpg-d3-swatch {
+  border-radius: 3px;
+}
+
+.vpg-ec-key-toggle.is-off {
+  opacity: 0.42;
+  text-decoration: line-through;
+}
+
+.vpg-ec-key-toggle:focus-visible {
+  outline: 2px solid var(--vpg-focus-ring, var(--vpg-accent));
+  outline-offset: 2px;
+}
+
+.vpg-ec-menu {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 6;
+  color: var(--vpg-text-primary);
+  font-size: 0.75rem;
+}
+
+.vpg-ec-menu summary {
+  padding: 0 0.4rem;
+  border-radius: 6px;
+  cursor: pointer;
+  line-height: 1.5rem;
+  list-style: none;
+  opacity: 0.6;
+}
+
+.vpg-ec-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.vpg-ec-menu summary:hover,
+.vpg-ec-menu[open] summary {
+  background: var(--vpg-surface-hover, var(--vpg-surface-panel));
+  opacity: 1;
+}
+
+.vpg-ec-menu-list {
+  position: absolute;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 5rem;
+  padding: 0.25rem;
+  border: 1px solid var(--vpg-border-default);
+  border-radius: 8px;
+  background: var(--vpg-surface-elevated, var(--vpg-surface-bg));
+}
+
+.vpg-ec-menu-list button {
+  padding: 0.3rem 0.5rem;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vpg-ec-menu-list button:hover {
+  background: var(--vpg-surface-hover, var(--vpg-surface-panel));
 }
 
 /* ==========================================================================

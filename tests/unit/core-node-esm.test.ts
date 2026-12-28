@@ -76,6 +76,14 @@ describe('@smallwebco/tinypivot-core under Node module loaders', () => {
     expect(result).toBe('function')
   })
 
+  it('loads the ./echarts subpath export via Node ESM', () => {
+    const result = runNode(
+      tmpRoot,
+      'const m = await import("@smallwebco/tinypivot-core/echarts"); console.log(JSON.stringify(typeof m.mountEChart))',
+    )
+    expect(result).toBe('function')
+  })
+
   it('resolves the root export via CommonJS require(esm)', () => {
     const result = runNode(
       tmpRoot,

@@ -1,5 +1,5 @@
 import type { ExhibitLayout } from './exportChartImage'
-import { loadImage, measureExhibit, prepareSvgDataUrl, slugFilename, triggerDownload, wrapText } from './exportChartImage'
+import { legendSwatchWidth, loadImage, measureExhibit, prepareSvgDataUrl, slugFilename, triggerDownload, wrapText } from './exportChartImage'
 
 /**
  * Ray.so / Carbon-style Social Card renderer for TinyPivot charts and tables.
@@ -981,15 +981,21 @@ export async function renderSocialCardToCanvas(
     ctx.font = `600 11.5px ${SANS_FONT}`
     ctx.textBaseline = 'middle'
     for (const item of legendItems) {
-      const itemW = 14 + ctx.measureText(item.label).width + 18
+      const swatchW = legendSwatchWidth(item)
+      const itemW = swatchW + 4 + ctx.measureText(item.label).width + 18
       if (lx + itemW > ix + contentW)
         break
-      ctx.fillStyle = item.swatchColor
-      ctx.beginPath()
-      ctx.roundRect(lx, y + 4, 10, 10, 3)
-      ctx.fill()
+      if (item.swatchImage) {
+        ctx.drawImage(item.swatchImage, lx, y + 4, swatchW, 10)
+      }
+      else {
+        ctx.fillStyle = item.swatchColor
+        ctx.beginPath()
+        ctx.roundRect(lx, y + 4, 10, 10, 3)
+        ctx.fill()
+      }
       ctx.fillStyle = palette.mutedInk
-      ctx.fillText(item.label, lx + 15, y + 9.5)
+      ctx.fillText(item.label, lx + swatchW + 5, y + 9.5)
       lx += itemW
     }
     ctx.textBaseline = 'top'
@@ -1002,7 +1008,7 @@ export async function renderSocialCardToCanvas(
   // 4. Visual body (Chart SVG or Canvas Table)
   if (source.kind === 'chart') {
     const img = await loadImage(
-      prepareSvgDataUrl(source.exhibit.svg, source.exhibit.svgW, source.exhibit.svgH, { stripEmbeddedTitle: Boolean(title) }),
+      prepareSvgDataUrl(source.exhibit.svg, source.exhibit.svgW, source.exhibit.svgH),
     )
     ctx.drawImage(img, ix, y, contentW, bodyH)
     y += bodyH

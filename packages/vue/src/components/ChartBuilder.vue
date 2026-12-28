@@ -14,46 +14,29 @@ import type {
 import type { D3ChartSpec } from '@smallwebco/tinypivot-core/d3'
 /**
  * TinyPivot - Chart Builder Component
- * Drag-and-drop chart configuration with ApexCharts rendering
+ * Drag-and-drop chart configuration; the chart itself is drawn by ChartHost
  */
-import type { ApexOptions } from 'apexcharts'
 import {
   analyzeFieldsForChart,
   CHART_AGGREGATIONS,
   CHART_MARKER_OPTIONS,
   CHART_THEME_PRESETS,
   CHART_TYPES,
-  chartGlowApplies,
-  chartMarkers,
-  chartPatternFill,
-  computeCategoryAxisLayout,
   createDefaultChartConfig,
-  extractSeriesYValues,
-  formatCategoryAxisLabel,
-  formatChartValue,
-  formatCompactChartValue,
   formatFieldLabel,
   getChartGuidance,
   getChartLook,
-  getChartThemeColors,
   getChartTypeInfo,
   getChartZoneLabels,
   getD3ChartTheme,
   groupChartTypesByCategory,
-  inferChartValueFormat,
   isChartConfigValid,
   isD3ChartConfig,
-  processChartData,
-  processChartDataForHeatmap,
-  processChartDataForPie,
-  processChartDataForScatter,
-  resolveChartPercentScale,
   resolveChartSortOrder,
   resolveChartTheme,
-  shouldStartYAxisAtZero,
 } from '@smallwebco/tinypivot-core'
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import D3Chart from './D3Chart.vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import ChartHost from './ChartHost.vue'
 
 const props = defineProps<{
   data: Record<string, unknown>[]
@@ -70,20 +53,12 @@ const emit = defineEmits<{
 
 const CHART_THEME_LIST = Object.entries(CHART_THEME_PRESETS) as Array<[ChartThemePreset, (typeof CHART_THEME_PRESETS)[ChartThemePreset]]>
 
-/** Pattern fills are assigned per series index; this covers any realistic series count. */
-const MAX_PATTERNED_SERIES = 12
-
 const SORT_CYCLE: Array<{ value: ChartSortOrder, label: string, title: string }> = [
   { value: 'value-desc', label: '↓ Desc', title: 'Sorted highest to lowest value — click to switch to ascending' },
   { value: 'value-asc', label: '↑ Asc', title: 'Sorted lowest to highest value — click to switch to A–Z' },
   { value: 'label-asc', label: 'A–Z', title: 'Sorted alphabetically / chronologically — click to follow Data Grid sort' },
   { value: 'data', label: 'Grid', title: 'Following Data Grid sort order — click to switch to descending' },
 ]
-
-// Lazy load ApexCharts only on client side to avoid SSR issues
-const VueApexCharts = defineAsyncComponent(() =>
-  import('vue3-apexcharts').then(m => m.default),
-)
 
 /** ChartConfig keys a drop zone can hold. */
 type ZoneKey = 'xAxis' | 'yAxis' | 'seriesField' | 'colorField' | 'sizeField' | 'targetField'
@@ -204,7 +179,6 @@ const selectedChartType = computed(() =>
 // Drop-zone labels and slots come from the chart type registry
 const zoneLabels = computed(() => getChartZoneLabels(chartConfig.value.type))
 const isScatterType = computed(() => chartConfig.value.type === 'scatter' || chartConfig.value.type === 'bubble')
-const isD3Type = computed(() => isD3ChartConfig(chartConfig.value))
 
 // X and Y always; then the type's optional grouping and numeric zones
 const dropZones = computed(() => {
@@ -350,410 +324,7 @@ function updateAggregation(zone: ZoneKey, aggregation: ChartAggregation) {
 }
 
 // Chart rendering
-const chartOptions = computed<ApexOptions>(() => {
-  const config = chartConfig.value
-  const options = config.options || {}
-
-  const activePreset = activeChartTheme.value ?? options.chartTheme ?? 'code'
-  const resolvedColors = options.colors && options.colors.length > 0
-    ? options.colors
-    : getChartThemeColors(activePreset)
-  const monoFont = 'ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace'
-  const sansFont = 'var(--font-sans, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif)'
-  // Surface colours follow the grid theme; fills, radii, curves and glow follow the chart preset.
-  const look = getChartLook(props.theme, activePreset)
-  const isDark = look.isDark
-  const mutedColor = look.mutedColor
-  const hairlineColor = look.hairlineColor
-  const patternFill = chartPatternFill(look, MAX_PATTERNED_SERIES)
-  const isLineOrArea = config.type === 'line' || config.type === 'area'
-  const isBarLike = config.type === 'bar' || config.type === 'stackedBar'
-  const isScatterLike = config.type === 'scatter' || config.type === 'bubble'
-  const isStacked = config.type === 'stackedBar' || (Boolean(options.stacked) && ['bar', 'area'].includes(config.type))
-  const prefersReducedMotion = typeof window !== 'undefined'
-    && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  const animationsEnabled = (options.animated ?? true) && !prefersReducedMotion
-
-  const baseOptions: ApexOptions = {
-    chart: {
-      type: getApexChartType(config.type),
-      stacked: isStacked,
-      background: 'transparent',
-      foreColor: look.foreColor,
-      zoom: {
-        enabled: false,
-        allowMouseWheelZoom: false,
-      },
-      selection: {
-        enabled: false,
-      },
-      toolbar: {
-        show: true,
-        tools: {
-          download: true,
-          selection: false,
-          zoom: false,
-          zoomin: false,
-          zoomout: false,
-          pan: false,
-          reset: false,
-        },
-        export: {
-          csv: { filename: 'chart-data' },
-          svg: { filename: 'chart' },
-          png: { filename: 'chart' },
-        },
-      },
-      animations: {
-        enabled: animationsEnabled,
-        speed: isLineOrArea ? 560 : isBarLike ? 520 : 480,
-        animateGradually: {
-          enabled: animationsEnabled,
-          delay: isBarLike ? 48 : isLineOrArea ? 65 : 55,
-        },
-        dynamicAnimation: {
-          enabled: animationsEnabled,
-          speed: 320,
-        },
-      },
-      dropShadow: look.glow && chartGlowApplies(look, config.type)
-        ? {
-            enabled: true,
-            top: look.glow.lineOnly ? 4 : 0,
-            left: 0,
-            blur: look.glow.blur,
-            opacity: look.glow.opacity,
-            color: resolvedColors[0],
-          }
-        : { enabled: false },
-      fontFamily: sansFont,
-    },
-    colors: resolvedColors,
-    theme: {
-      mode: isDark ? 'dark' : 'light',
-    },
-    grid: {
-      show: options.showGrid ?? true,
-      borderColor: hairlineColor,
-      strokeDashArray: look.gridDash,
-      xaxis: { lines: { show: isScatterLike } },
-      yaxis: { lines: { show: true } },
-      padding: { top: 4, right: isScatterLike ? 28 : 12, bottom: 10, left: 6 },
-    },
-    legend: {
-      show: options.showLegend ?? true,
-      showForSingleSeries: true,
-      position: options.legendPosition || 'top',
-      horizontalAlign: 'left',
-      fontFamily: monoFont,
-      fontSize: '11px',
-      markers: {
-        size: 5,
-        shape: 'square',
-        strokeWidth: 0,
-        offsetX: -4,
-      },
-      itemMargin: { horizontal: 12, vertical: 4 },
-    },
-    dataLabels: {
-      enabled: options.showDataLabels ?? false,
-      style: {
-        fontFamily: monoFont,
-        fontSize: '11px',
-        fontWeight: 500,
-      },
-      formatter: (val: unknown) => {
-        if (isStacked && val === 0)
-          return ''
-        if (config.type === 'pie' || config.type === 'donut') {
-          return typeof val === 'number' ? formatChartValue(val, 'percent', options.decimals, 1) : String(val ?? '')
-        }
-        const fmt = resolvedValueFormat.value
-        const scale = percentScale.value
-        return typeof val === 'number' && fmt !== 'percent' && Math.abs(val) >= 1000
-          ? formatCompactChartValue(val, fmt, scale)
-          : formatChartValue(val, fmt, options.decimals, scale)
-      },
-    },
-    tooltip: {
-      theme: isDark ? 'dark' : 'light',
-      ...(isStacked ? { shared: true, intersect: false } : {}),
-      style: {
-        fontSize: '12px',
-        fontFamily: monoFont,
-      },
-      cssClass: isDark ? '' : 'apexcharts-tooltip-light',
-      marker: { show: true },
-      ...(scatterXFormat.value
-        ? {
-            x: {
-              formatter: (val: number) => {
-                const xf = scatterXFormat.value
-                if (!xf || !Number.isFinite(val))
-                  return String(val ?? '')
-                return formatChartValue(val, xf.fmt, options.decimals, xf.scale)
-              },
-            },
-          }
-        : {}),
-      y: {
-        formatter: (val: number) => formatChartValue(val, resolvedValueFormat.value, options.decimals, percentScale.value),
-      },
-    },
-    stroke: {
-      curve: look.curve,
-      width: config.type === 'line' ? look.lineWidth : config.type === 'area' ? 2 : isBarLike ? look.markStrokeWidth : 1.5,
-      ...(config.type === 'pie' || config.type === 'donut'
-        ? { colors: [look.surfaceColor] }
-        : isBarLike
-          ? { colors: [look.markStrokeWidth > 0 ? look.foreColor : 'transparent'] }
-          : {}),
-      ...(isLineOrArea && look.lineDashes.length > 0 ? { dashArray: look.lineDashes } : {}),
-    },
-    fill: patternFill && config.type !== 'line' && config.type !== 'scatter'
-      ? {
-          type: patternFill.types,
-          opacity: 1,
-          pattern: { style: patternFill.styles, width: 6, height: 6, strokeWidth: 2 },
-        }
-      : config.type === 'area'
-        ? {
-            type: 'gradient',
-            gradient: {
-              shadeIntensity: 1,
-              opacityFrom: look.areaOpacityFrom,
-              opacityTo: 0.02,
-              stops: [0, 95, 100],
-            },
-          }
-        : {
-            opacity: isStacked ? 1 : isBarLike ? look.barOpacity : 1,
-          },
-    ...(isBarLike
-      ? {
-          plotOptions: {
-            bar: {
-              borderRadius: look.barRadius,
-              borderRadiusApplication: 'end',
-              borderRadiusWhenStacked: 'last',
-              columnWidth: '54%',
-            },
-          },
-        }
-      : {}),
-    states: {
-      hover: {
-        filter: { type: 'lighten' },
-      },
-    },
-  }
-
-  // Add axis titles with monospace tabular numerals
-  if (config.xAxis) {
-    baseOptions.xaxis = {
-      ...baseOptions.xaxis,
-      ...(isScatterLike ? { type: 'numeric' as const, tickAmount: 5 } : {}),
-      axisBorder: { show: true, color: hairlineColor },
-      axisTicks: { show: false },
-      title: {
-        text: options.xAxisTitle || config.xAxis.label,
-        style: {
-          color: mutedColor,
-          fontSize: '11px',
-          fontWeight: 600,
-          fontFamily: monoFont,
-        },
-      },
-      labels: {
-        hideOverlappingLabels: true,
-        trim: true,
-        maxHeight: 84,
-        style: {
-          colors: mutedColor,
-          fontSize: '11px',
-          fontFamily: monoFont,
-        },
-        ...(scatterXFormat.value
-          ? {
-              formatter: (val: string) => {
-                const num = Number(val)
-                const xf = scatterXFormat.value
-                if (!Number.isFinite(num) || !xf)
-                  return val
-                return xf.fmt !== 'percent' && Math.abs(num) >= 1000
-                  ? formatCompactChartValue(num, xf.fmt, xf.scale)
-                  : formatChartValue(num, xf.fmt, options.decimals, xf.scale)
-              },
-            }
-          : {}),
-      },
-    }
-  }
-
-  if (config.yAxis && !['pie', 'donut', 'radar'].includes(config.type)) {
-    baseOptions.yaxis = {
-      tickAmount: config.type === 'heatmap' ? undefined : 5,
-      title: {
-        text: options.yAxisTitle || config.yAxis.label,
-        style: {
-          color: mutedColor,
-          fontSize: '11px',
-          fontWeight: 600,
-          fontFamily: monoFont,
-        },
-      },
-      labels: {
-        maxWidth: 110,
-        style: {
-          colors: mutedColor,
-          fontSize: '11px',
-          fontFamily: monoFont,
-        },
-        formatter: (val: number) => (
-          resolvedValueFormat.value !== 'percent' && Math.abs(val) >= 1000
-            ? formatCompactChartValue(val, resolvedValueFormat.value, percentScale.value)
-            : formatChartValue(val, resolvedValueFormat.value, options.decimals, percentScale.value)
-        ),
-      },
-    }
-  }
-
-  // Chart title
-  if (options.title) {
-    baseOptions.title = {
-      text: options.title,
-      align: 'left',
-      margin: 8,
-      style: {
-        fontSize: '14px',
-        fontWeight: 600,
-        fontFamily: sansFont,
-        color: look.titleColor,
-      },
-    }
-  }
-
-  // Pie/Donut specific
-  if (config.type === 'pie' || config.type === 'donut') {
-    baseOptions.plotOptions = {
-      pie: {
-        donut: {
-          size: config.type === 'donut' ? '62%' : '0%',
-          labels: {
-            show: config.type === 'donut',
-            value: {
-              fontFamily: monoFont,
-              fontWeight: 700,
-              formatter: (val: string) => {
-                const num = Number(val)
-                return Number.isFinite(num)
-                  ? formatChartValue(num, resolvedValueFormat.value, options.decimals, percentScale.value)
-                  : val
-              },
-            },
-            total: {
-              show: true,
-              label: 'TOTAL',
-              fontFamily: monoFont,
-              fontSize: '11px',
-              formatter: (w) => {
-                const total = w.globals.seriesTotals.reduce((a: number, b: number) => a + b, 0)
-                return formatChartValue(total, resolvedValueFormat.value, options.decimals, percentScale.value)
-              },
-            },
-          },
-        },
-      },
-    }
-  }
-
-  // Radar specific
-  if (config.type === 'radar') {
-    baseOptions.plotOptions = {
-      radar: {
-        polygons: {
-          strokeColors: hairlineColor,
-          fill: { colors: look.radarFill },
-        },
-      },
-    }
-  }
-
-  return baseOptions
-})
-
-const processedChartData = computed(() => {
-  const config = chartConfig.value
-  // D3 types shape their own data inside the lazy renderer
-  if (!chartIsValid.value || isD3Type.value)
-    return { categories: [] as string[], series: [] as ApexAxisChartSeries | ApexNonAxisChartSeries }
-
-  if (config.type === 'pie' || config.type === 'donut') {
-    const data = processChartDataForPie(props.data, config)
-    return {
-      categories: data.categories,
-      series: data.series[0]?.data || [],
-    }
-  }
-
-  if (config.type === 'scatter' || config.type === 'bubble') {
-    const scatterData = processChartDataForScatter(props.data, config)
-    return {
-      categories: [] as string[],
-      series: scatterData.series,
-    }
-  }
-
-  if (config.type === 'heatmap') {
-    const heatmapData = processChartDataForHeatmap(props.data, config)
-    return {
-      categories: [] as string[],
-      series: heatmapData.series,
-    }
-  }
-
-  // Standard charts (bar, stackedBar, line, area, radar)
-  return processChartData(props.data, config)
-})
-
-const activeValueField = computed(() =>
-  chartConfig.value.type === 'heatmap' ? chartConfig.value.colorField : chartConfig.value.yAxis,
-)
-
-const activeValueTransform = computed<ChartValueTransform>(() =>
-  (chartConfig.value.type === 'line' || chartConfig.value.type === 'area')
-    ? (chartConfig.value.options?.valueTransform ?? 'none')
-    : 'none',
-)
-
-const resolvedValueFormat = computed<'number' | 'percent' | 'currency'>(() => {
-  if (activeValueTransform.value === 'pctChange' || activeValueTransform.value === 'drawdown')
-    return 'percent'
-  if (activeValueTransform.value === 'indexed100')
-    return 'number'
-  return chartConfig.value.options?.valueFormat
-    ?? inferChartValueFormat(activeValueField.value?.field, chartConfig.value.options?.title, activeValueField.value?.aggregation)
-})
-
-const percentScale = computed<1 | 100>(() => {
-  if (resolvedValueFormat.value !== 'percent')
-    return 1
-  if (activeValueTransform.value === 'pctChange' || activeValueTransform.value === 'drawdown')
-    return 1
-  return resolveChartPercentScale(props.data, activeValueField.value?.field, extractSeriesYValues(processedChartData.value.series))
-})
-
-const scatterXFormat = computed(() => {
-  if (chartConfig.value.type !== 'scatter' && chartConfig.value.type !== 'bubble')
-    return null
-  const fmt = inferChartValueFormat(chartConfig.value.xAxis?.field)
-  const scale: 1 | 100 = fmt === 'percent' ? resolveChartPercentScale(props.data, chartConfig.value.xAxis?.field) : 1
-  return { fmt, scale }
-})
-
-const d3Spec = computed<D3ChartSpec | null>(() => {
-  if (!isD3Type.value)
-    return null
+const chartSpec = computed<D3ChartSpec>(() => {
   const look = getChartLook(props.theme, activeChartTheme.value)
   return {
     config: chartConfig.value,
@@ -763,142 +334,11 @@ const d3Spec = computed<D3ChartSpec | null>(() => {
   }
 })
 
-const chartSeries = computed(() => processedChartData.value.series)
-const chartLabels = computed(() => processedChartData.value.categories)
-
-const activeSortOrder = computed<ChartSortOrder>(() => resolveChartSortOrder(chartConfig.value, chartLabels.value))
-const activeSortMeta = computed(() => SORT_CYCLE.find(s => s.value === activeSortOrder.value) ?? SORT_CYCLE[0])
-
-// Update xaxis categories in options
-const chartOptionsWithCategories = computed<ApexOptions>(() => {
-  const options = { ...chartOptions.value }
-  const config = chartConfig.value
-  let markerPointCount = chartLabels.value.length
-  if (config.type === 'scatter' && Array.isArray(chartSeries.value)) {
-    markerPointCount = 0
-    for (const s of chartSeries.value) {
-      if (typeof s === 'object' && s && 'data' in s && Array.isArray(s.data))
-        markerPointCount += s.data.length
-    }
-  }
-  options.markers = chartMarkers(config.type, markerPointCount, config.options?.markers, getChartLook(props.theme, activeChartTheme.value).surfaceColor)
-
-  // Heatmap, scatter, bubble have x values in data itself
-  if (!['pie', 'donut', 'scatter', 'bubble', 'heatmap'].includes(config.type)) {
-    const axisLayout = computeCategoryAxisLayout(chartLabels.value)
-    options.xaxis = {
-      ...options.xaxis,
-      categories: chartLabels.value,
-      ...(axisLayout.tickAmount !== undefined ? { tickAmount: axisLayout.tickAmount } : {}),
-      labels: {
-        ...options.xaxis?.labels,
-        rotate: axisLayout.rotate,
-        rotateAlways: axisLayout.rotateAlways,
-        hideOverlappingLabels: axisLayout.hideOverlappingLabels,
-        trim: axisLayout.trim,
-        ...(axisLayout.minHeight !== undefined ? { minHeight: axisLayout.minHeight } : {}),
-        maxHeight: axisLayout.maxHeight,
-        ...(axisLayout.maxLabelChars !== undefined
-          ? { formatter: (val: string) => formatCategoryAxisLabel(val, axisLayout.maxLabelChars) }
-          : {}),
-      },
-    }
-    if (axisLayout.leftPadding > 6) {
-      options.grid = {
-        ...options.grid,
-        padding: {
-          ...options.grid?.padding,
-          left: Math.max(options.grid?.padding?.left ?? 6, axisLayout.leftPadding),
-        },
-      }
-    }
-    if (axisLayout.maxLabelChars !== undefined) {
-      options.tooltip = {
-        ...options.tooltip,
-        x: {
-          ...options.tooltip?.x,
-          formatter: (val: number, opts?: { dataPointIndex?: number }) => {
-            const idx = opts?.dataPointIndex
-            if (typeof idx === 'number' && idx >= 0 && idx < chartLabels.value.length)
-              return chartLabels.value[idx]
-            return String(val ?? '')
-          },
-        },
-      }
-    }
-  }
-
-  // Best-practice zero baseline on numeric Y-axes unless negative values exist or explicitly disabled
-  if (!['pie', 'donut', 'radar', 'heatmap'].includes(config.type) && !Array.isArray(options.yaxis)) {
-    const yValues = extractSeriesYValues(chartSeries.value)
-    if (shouldStartYAxisAtZero(yValues, config.options?.startAtZero)) {
-      options.yaxis = {
-        ...options.yaxis,
-        min: 0,
-        forceNiceScale: true,
-      }
-    }
-  }
-
-  if (config.type === 'pie' || config.type === 'donut') {
-    options.labels = chartLabels.value
-  }
-
-  // Heatmap specific options
-  if (config.type === 'heatmap') {
-    options.chart = {
-      ...options.chart,
-      type: 'heatmap',
-    }
-    options.xaxis = {
-      ...options.xaxis,
-      type: 'category',
-    }
-    options.dataLabels = {
-      enabled: true,
-      style: {
-        colors: ['#fff'],
-        fontSize: '10px',
-      },
-      formatter: (val: unknown) => {
-        if (val === null || val === undefined)
-          return ''
-        if (typeof val !== 'number')
-          return String(val)
-        return formatCompactChartValue(val, resolvedValueFormat.value, percentScale.value)
-      },
-    }
-    options.plotOptions = {
-      heatmap: {
-        shadeIntensity: 0.5,
-        radius: 2,
-        enableShades: true,
-        colorScale: {
-          inverse: false,
-        },
-      },
-    }
-    // Use primary accent color from the active visual theme preset
-    options.colors = [getChartThemeColors(activeChartTheme.value)[0]]
-    // Disable legend for heatmap (color scale is self-explanatory)
-    options.legend = { show: false }
-  }
-
-  const neededColors = Math.max(
-    16,
-    Array.isArray(chartSeries.value) ? chartSeries.value.length : 0,
-    chartConfig.value.type === 'pie' || chartConfig.value.type === 'donut' ? chartLabels.value.length : 0,
-  )
-  if ((!chartConfig.value.options?.colors || chartConfig.value.options.colors.length === 0) && chartConfig.value.type !== 'heatmap') {
-    options.colors = getChartThemeColors(activeChartTheme.value, neededColors)
-  }
-
-  return options
+const activeSortOrder = computed<ChartSortOrder>(() => {
+  const field = chartConfig.value.xAxis?.field
+  return resolveChartSortOrder(chartConfig.value, field ? props.data.map(row => String(row[field] ?? '')) : [])
 })
-
-function getApexChartType(type: ChartType) {
-  return getChartTypeInfo(type)?.apexType ?? 'bar'
-}
+const activeSortMeta = computed(() => SORT_CYCLE.find(s => s.value === activeSortOrder.value) ?? SORT_CYCLE[0])
 
 /** Configs from the MCP server carry field names only; show a readable label either way. */
 function zoneFieldLabel(field?: ChartField): string {
@@ -1174,22 +614,7 @@ onMounted(() => {
       <!-- Chart Preview -->
       <div class="vpg-chart-preview-panel">
         <div v-if="chartIsValid" class="vpg-chart-container">
-          <D3Chart v-if="d3Spec" :spec="d3Spec" />
-          <Suspense v-else>
-            <VueApexCharts
-              :key="`${chartConfig.type}-${Boolean(chartOptions.chart?.stacked)}-${props.theme ?? 'light'}-${activeChartTheme}-${JSON.stringify(chartConfig.xAxis)}-${JSON.stringify(chartConfig.yAxis)}-${JSON.stringify(chartConfig.seriesField)}`"
-              :type="getApexChartType(chartConfig.type)"
-              :options="chartOptionsWithCategories"
-              :series="chartSeries"
-              height="100%"
-            />
-            <template #fallback>
-              <div class="vpg-chart-loading">
-                <div class="vpg-chart-spinner" />
-                <span>Loading chart...</span>
-              </div>
-            </template>
-          </Suspense>
+          <ChartHost :key="isD3ChartConfig(chartConfig) ? 'd3' : 'echarts'" :spec="chartSpec" />
         </div>
         <div v-else class="vpg-chart-empty-state">
           <svg class="vpg-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
