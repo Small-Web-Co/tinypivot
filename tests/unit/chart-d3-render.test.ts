@@ -282,7 +282,7 @@ describe('expressive D3 charts & custom layered specs', () => {
     handle.destroy()
   })
 
-  it('renders sankey, streamgraph, boxplot, bump, calendar, network, small multiples, dual-axis + transforms, and sandboxed custom code', async () => {
+  it('renders sankey, streamgraph, boxplot, bump, calendar, network, small multiples and dual-axis + transforms', async () => {
     const theme = getD3ChartTheme(getChartLook('light', 'paper'), 'paper')
     const cases: Array<{ name: string, config: ChartConfig, rows: Record<string, unknown>[], expectSelector: string }> = [
       {
@@ -413,26 +413,6 @@ describe('expressive D3 charts & custom layered specs', () => {
       expect(host.querySelectorAll(c.expectSelector).length, `${c.name} (notes: ${JSON.stringify(statuses)})`).toBeGreaterThan(0)
       handle.destroy()
     }
-
-    // Sandboxed custom D3 code escape hatch mounts CSP-isolated iframe
-    const { host, handle } = await mount({
-      config: {
-        type: 'custom',
-        options: {
-          customSpec: {
-            code: 'svg.append("circle").attr("cx", width / 2).attr("cy", height / 2).attr("r", 40).attr("fill", theme.accent);',
-          },
-        },
-      },
-      data: [{ a: 1 }],
-      theme,
-      animate: false,
-    })
-    const iframe = host.querySelector('iframe.vpg-d3-sandbox-frame')
-    expect(iframe).not.toBeNull()
-    expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts')
-    expect(iframe?.getAttribute('srcdoc')).toContain('default-src \'none\'')
-    handle.destroy()
   })
 
   it('shows legends by default on D3 charts and hides them cleanly when showLegend is false', async () => {

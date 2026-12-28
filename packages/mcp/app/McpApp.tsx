@@ -17,7 +17,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { INTERACTIVE_ROW_LIMIT, ROW_PAGE_SIZE } from '../src/limits'
 import { rowAttachment, sliceAttachment, viewAttachment } from './attachments'
 import { postToStudio } from './companionApi'
-import { exhibitSvg, unfocusChart } from './exportChartImage'
+import { exhibitSvg, prepareExhibit, unfocusChart } from './exportChartImage'
 import { collectSessionOutputs, resolveActiveOutputIndex } from './runs'
 import { ShareCardModal } from './ShareCardModal'
 import { extractSocialCardSource } from './socialCard'
@@ -1054,11 +1054,13 @@ export function McpApp() {
   const handleCopyMarkdown = useCallback(() => copyMarkdownFrom(mainRef.current), [copyMarkdownFrom])
 
   const [inlineShareSource, setInlineShareSource] = useState<SocialCardSource | null>(null)
-  const handleOpenInlineShareCard = useCallback(() => {
+  const handleOpenInlineShareCard = useCallback(async () => {
     try {
       const mode: 'chart' | 'pivot' | 'grid' = viewMode === 'chart' ? 'chart' : viewMode === 'pivot' ? 'pivot' : 'grid'
-      if (mode === 'chart')
+      if (mode === 'chart') {
         unfocusChart(mainRef.current)
+        await prepareExhibit(mainRef.current, { frame: false })
+      }
       const source = extractSocialCardSource(mainRef.current, {
         mode,
         datasetName,
@@ -1174,8 +1176,10 @@ export function McpApp() {
     const activeStepId = activeOutput?.step.id
     if (activeStepId && targetSession === studio?.sessionId) {
       const visualPane = document.querySelector<HTMLElement>('.tp-ws-pane-visual')
-      if (visualPane?.querySelector('.vpg-d3-host svg'))
+      if (visualPane?.querySelector('.vpg-d3-host svg, .vpg-ig')) {
+        await prepareExhibit(visualPane)
         capturedSvgs[activeStepId] = new XMLSerializer().serializeToString(exhibitSvg(visualPane))
+      }
     }
     try {
       const res = await fetch('/api/studio/export-html', {

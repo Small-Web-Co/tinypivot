@@ -9,7 +9,7 @@ import { EXTENDED_THEMES, isExtendedTheme, isUnifiedTheme } from '@smallwebco/ti
 import { DataGrid } from '@smallwebco/tinypivot-react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { collectDataAndFilterTrace, composeFullWorkupSql, extractSqlLineage, summarizeTraceOverview } from '../src/lineage'
-import { exportChartElementToGif, exportChartElementToPng, unfocusChart } from './exportChartImage'
+import { exportChartElementToGif, exportChartElementToPng, prepareExhibit, unfocusChart } from './exportChartImage'
 import { ShareCardModal } from './ShareCardModal'
 import { extractSocialCardSource } from './socialCard'
 import { SqlPane } from './SqlPane'
@@ -399,12 +399,14 @@ export function StudioWorkspace(props: StudioWorkspaceProps) {
     return { sourceLabel, filters: mergedFilters.slice(0, 4) }
   }, [activeStep, allSteps, chartConfig, filterFields, pivotConfig, sqlText, sqlTool, visualMode])
 
-  const handleOpenShareCard = useCallback((mode: 'chart' | 'pivot' | 'grid') => {
+  const handleOpenShareCard = useCallback(async (mode: 'chart' | 'pivot' | 'grid') => {
     setExportMenuOpen(false)
     try {
       const container = mode === 'grid' ? dataPaneRef.current : visualPaneRef.current
-      if (mode === 'chart')
+      if (mode === 'chart') {
         unfocusChart(container)
+        await prepareExhibit(container, { frame: false })
+      }
       const source = extractSocialCardSource(container, {
         mode,
         datasetName,

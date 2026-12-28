@@ -250,6 +250,7 @@ export default defineConfig(({ mode }) => {
         // Subpaths first: the bare-package entry below would otherwise swallow them.
         '@smallwebco/tinypivot-core/d3': resolve(__dirname, 'packages/core/src/d3/index.ts'),
         '@smallwebco/tinypivot-core/echarts': resolve(__dirname, 'packages/core/src/echarts/index.ts'),
+        '@smallwebco/tinypivot-core/infographic': resolve(__dirname, 'packages/core/src/infographic/index.ts'),
         '@smallwebco/tinypivot-core': resolve(__dirname, 'packages/core/src/index.ts'),
       },
     },

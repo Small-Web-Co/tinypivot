@@ -24,7 +24,6 @@ import { drawNetwork, drawSankey } from './flows.js'
 import { drawGeoBubble, drawGeoSpike } from './geo-overlays.js'
 import { drawSunburst, drawTreemap } from './hierarchy.js'
 import { drawRadialArea, drawRadialBar } from './radial.js'
-import { mountSandboxedD3 } from './sandbox.js'
 import { drawSlope } from './slope.js'
 import { drawSmallMultiples } from './small-multiples.js'
 import 'd3-transition'
@@ -102,19 +101,13 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
   container.classList.add('vpg-d3-chart')
   const chrome = createChrome()
   const svgNode = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  const sandboxHost = document.createElement('div')
-  sandboxHost.className = 'vpg-d3-sandbox-host'
-  sandboxHost.style.display = 'none'
-  sandboxHost.style.width = '100%'
-  sandboxHost.style.flex = '1 1 auto'
-  container.append(chrome.header, chrome.key, svgNode, sandboxHost, chrome.footer)
+  container.append(chrome.header, chrome.key, svgNode, chrome.footer)
   const tooltip = createTooltip(container)
   const svg = select(svgNode)
   let spec = initial
   let generation = 0
   let hasDrawn = false
   let pendingLayoutRetry = false
-  let unmountSandbox: (() => void) | null = null
 
   const storyFor = (next: D3ChartSpec): ChartStory | null =>
     next.config.options?.annotations === false ? null : buildChartStory(next.data, next.config)
@@ -123,8 +116,8 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
 
   function render(): void {
     chrome.renderHeader(story, spec.theme, spec.config.options?.variant)
-    const width = svgNode.clientWidth || sandboxHost.clientWidth || container.clientWidth
-    const height = svgNode.clientHeight || sandboxHost.clientHeight || container.clientHeight
+    const width = svgNode.clientWidth || container.clientWidth
+    const height = svgNode.clientHeight || container.clientHeight
     // A hidden or newly mounted container retries once on the next frame; ResizeObserver handles later opens.
     if (width <= 0 || height <= 0) {
       if (!pendingLayoutRetry && typeof requestAnimationFrame !== 'undefined') {
@@ -138,36 +131,9 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
     }
     pendingLayoutRetry = false
     const current = ++generation
-    unmountSandbox?.()
-    unmountSandbox = null
     svg.selectAll('*').remove()
     tooltip.hide()
 
-    const customCode = spec.config.type === 'custom' ? spec.config.options?.customSpec?.code?.trim() : undefined
-    if (customCode) {
-      svgNode.style.display = 'none'
-      sandboxHost.style.display = 'block'
-      const notes: string[] = []
-      unmountSandbox = mountSandboxedD3(sandboxHost, {
-        code: customCode,
-        data: spec.data,
-        width,
-        height,
-        theme: spec.theme,
-        onError: (msg) => {
-          notes.push(`Custom D3 sandbox error: ${msg}`)
-          onStatus?.({ notes })
-        },
-      })
-      const options = spec.config.options ?? {}
-      chrome.renderKey([], spec.theme)
-      chrome.renderFooter({ story, source: options.source, footnote: options.footnote, rows: spec.data.length, notes, variant: options.variant }, spec.theme)
-      onStatus?.({ notes })
-      return
-    }
-
-    svgNode.style.display = ''
-    sandboxHost.style.display = 'none'
     svg.attr('viewBox', `0 0 ${width} ${height}`)
       .attr('role', 'img')
       .attr('aria-label', spec.config.options?.title || `${spec.config.type} chart`)
@@ -240,12 +206,9 @@ export function mountD3Chart(container: HTMLElement, initial: D3ChartSpec, onSta
       generation++
       cancelAnimationFrame(frame)
       observer?.disconnect()
-      unmountSandbox?.()
-      unmountSandbox = null
       chrome.header.remove()
       chrome.key.remove()
       svgNode.remove()
-      sandboxHost.remove()
       chrome.footer.remove()
       container.querySelector('.vpg-d3-tooltip')?.remove()
       container.classList.remove('vpg-d3-chart')

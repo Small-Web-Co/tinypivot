@@ -3,7 +3,7 @@
  * Loads the engine that draws the chart type on first use and keeps it in sync with the spec.
  */
 import type { D3ChartHandle, D3ChartSpec } from '@smallwebco/tinypivot-core/d3'
-import { isD3ChartConfig } from '@smallwebco/tinypivot-core'
+import { chartEngine } from '@smallwebco/tinypivot-core'
 import React, { useEffect, useRef, useState } from 'react'
 
 interface ChartHostProps {
@@ -13,10 +13,11 @@ interface ChartHostProps {
 const loadMount = {
   d3: () => import('@smallwebco/tinypivot-core/d3').then(m => m.mountD3Chart),
   echarts: () => import('@smallwebco/tinypivot-core/echarts').then(m => m.mountEChart),
+  infographic: () => import('@smallwebco/tinypivot-core/infographic').then(m => m.mountInfographic),
 }
 
 export function ChartHost({ spec }: ChartHostProps) {
-  const engine = isD3ChartConfig(spec.config) ? 'd3' : 'echarts'
+  const engine = chartEngine(spec.config)
   // A new engine starts from an empty host.
   return <MountedChart key={engine} engine={engine} spec={spec} />
 }

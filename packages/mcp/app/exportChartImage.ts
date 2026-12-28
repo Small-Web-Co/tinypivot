@@ -224,7 +224,71 @@ export interface ExhibitLayout {
   drawChrome: (ctx: CanvasRenderingContext2D) => void
 }
 
+/** The picture of an infographic, ready before the synchronous exporters below measure it. */
+const infographicPictures = new WeakMap<HTMLElement, { svg: SVGSVGElement, width: number, height: number, bg: string, headline: string, dek: string, kicker: string, footer: string[] }>()
+
+/**
+ * Call before exporting. An infographic is a page of HTML, so it is first turned into one picture;
+ * for any other chart this does nothing. `frame: false` leaves out its headline and footer.
+ */
+export async function prepareExhibit(container: HTMLElement | null, options: { frame?: boolean } = {}): Promise<void> {
+  if (!container)
+    return
+  infographicPictures.delete(container)
+  const root = container.querySelector<HTMLElement>('.vpg-ig')
+  if (!root)
+    return
+  unfocusChart(container)
+  const { pictureInfographic } = await import('@smallwebco/tinypivot-core/infographic')
+  const { url, width, height } = await pictureInfographic(root, options)
+  // Loading it once first means the exporters never draw a half-decoded picture.
+  await loadImage(url)
+  const svg = svgNode('svg', { viewBox: `0 0 ${width} ${height}`, width, height }) as SVGSVGElement
+  svg.append(svgNode('image', { href: url, width, height }))
+  const text = (selector: string): string => root.querySelector(selector)?.textContent?.trim() ?? ''
+  infographicPictures.set(container, {
+    svg,
+    width,
+    height,
+    bg: getComputedStyle(root).backgroundColor,
+    headline: text('.vpg-ig-headline'),
+    dek: text('.vpg-ig-dek'),
+    kicker: text('.vpg-ig-kicker'),
+    footer: [...root.querySelectorAll('.vpg-ig-footer p')].map(line => line.textContent ?? ''),
+  })
+}
+
+/** An infographic carries its own headline, key and source, so the exporters add nothing around it. */
+function infographicLayout({ svg, width, height, bg, headline, dek, kicker, footer }: NonNullable<ReturnType<typeof infographicPictures.get>>): ExhibitLayout {
+  const font: ExhibitFont = { family: 'system-ui, sans-serif', color: '#0f172a' }
+  return {
+    svg,
+    svgW: width,
+    svgH: height,
+    canvasW: width,
+    totalH: height,
+    padX: 0,
+    padY: 0,
+    bg,
+    chartY: 0,
+    kickerText: kicker,
+    headlineText: headline,
+    dekText: dek,
+    footerLines: footer,
+    keyMeta: [],
+    lines: { kicker: [], headline: [], dek: [], footer: [] },
+    fonts: { kicker: font, headline: font, dek: font, footer: font },
+    drawChrome(ctx) {
+      ctx.fillStyle = bg
+      ctx.fillRect(0, 0, width, height)
+    },
+  }
+}
+
 export function measureExhibit(container: HTMLElement): ExhibitLayout {
+  const infographic = infographicPictures.get(container)
+  if (infographic && container.querySelector('.vpg-ig'))
+    return infographicLayout(infographic)
   unfocusChart(container)
   const svg = (container.querySelector('.vpg-d3-host svg') ?? container.querySelector('svg')) as SVGSVGElement | null
   if (!svg)
@@ -431,6 +495,7 @@ export function triggerDownload(url: string, filename: string): void {
 export async function exportChartElementToPng(container: HTMLElement | null, chartTitle: string): Promise<string> {
   if (!container)
     throw new Error('No chart container is visible.')
+  await prepareExhibit(container)
   const layout = measureExhibit(container)
   const scale = 2
   const canvas = document.createElement('canvas')
@@ -456,6 +521,7 @@ export async function exportChartElementToPng(container: HTMLElement | null, cha
 export async function exportChartElementToGif(container: HTMLElement | null, chartTitle: string): Promise<string> {
   if (!container)
     throw new Error('No chart container is visible.')
+  await prepareExhibit(container)
   const layout = measureExhibit(container)
 
   const maxW = 840
