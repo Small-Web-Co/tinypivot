@@ -31,7 +31,7 @@ export type FeatureKey
  *   Trust Layer (unlimited deep relational/statistical audits, 1-call deep trap profiling, Recursive
  *   Data Memory, closed-loop claim verification), full `analyze` stats shelf (SRM + Holm-Bonferroni,
  *   controlled multivariate regression, right-censored cohorts, seasonal anomaly/change-point
- *   detection), all 13 themes, drill-through, 9+ aggregations, and white-label HTML / Excel exports.
+ *   detection), all 62 themes, drill-through, 9+ aggregations, and white-label HTML / Excel exports.
  */
 export const FEATURE_TIERS: Record<FeatureKey, Tier> = {
   unlimited_rows: 'free',

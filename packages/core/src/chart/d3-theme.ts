@@ -5,6 +5,7 @@
  */
 import type { ChartLook, ChartPatternStyle } from '../theme/index.js'
 import type { ChartThemePreset } from '../types/index.js'
+import { isModernTheme } from '../theme/extended-themes.js'
 import { getChartThemeColors } from './index.js'
 
 export const CHART_FONT_MONO = 'ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace'
@@ -85,7 +86,7 @@ export function getD3ChartTheme(look: ChartLook, preset: ChartThemePreset, color
   const ink = look.foreColor
   return {
     isDark: look.isDark,
-    fontMono: CHART_FONT_MONO,
+    fontMono: isModernTheme(preset) ? CHART_FONT_SANS : CHART_FONT_MONO,
     fontLabel: MONO_LABEL_PRESETS.has(preset) ? CHART_FONT_MONO : CHART_FONT_SANS,
     fontDisplay: SERIF_DISPLAY_PRESETS.has(preset) ? CHART_FONT_SERIF : MONO_LABEL_PRESETS.has(preset) ? CHART_FONT_MONO : CHART_FONT_SANS,
     ink,

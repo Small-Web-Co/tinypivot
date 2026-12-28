@@ -18,6 +18,7 @@ import type { D3ChartSpec } from '@smallwebco/tinypivot-core/d3'
 import {
   analyzeFieldsForChart,
   CHART_AGGREGATIONS,
+  CHART_FONT_SANS,
   CHART_MARKER_OPTIONS,
   CHART_THEME_PRESETS,
   CHART_TYPES,
