@@ -356,10 +356,6 @@ const chromeRules = [
   [['.vpg-chart-spinner'], ['border-top-color: var(--vpg-accent)']],
   // The badge sits on the highlight-text colour, so its label takes the highlight background.
   [['.vpg-demo-badge'], ['color: var(--vpg-highlight-bg)']],
-  [['.apexcharts-tooltip'], ['background: var(--vpg-surface-elevated) !important', 'border: 1px solid var(--vpg-border-default) !important', 'color: var(--vpg-text-primary) !important', 'box-shadow: none !important']],
-  [['.apexcharts-tooltip .apexcharts-tooltip-title'], ['background: var(--vpg-surface-panel) !important', 'border-bottom-color: var(--vpg-border-default) !important', 'color: var(--vpg-text-primary) !important']],
-  [['.apexcharts-tooltip .apexcharts-tooltip-series-group', '.apexcharts-tooltip .apexcharts-tooltip-text-y-value'], ['color: var(--vpg-text-primary) !important']],
-  [['.apexcharts-menu'], ['background: var(--vpg-surface-elevated)', 'border-color: var(--vpg-border-default)', 'color: var(--vpg-text-primary)']],
 ]
 
 function chrome() {

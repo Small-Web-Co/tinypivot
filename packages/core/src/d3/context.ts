@@ -65,10 +65,18 @@ export function emphasisInk(ctx: DrawContext, label: string): string {
   return usesHighlight(ctx) && isCallout(ctx, label) && ctx.theme.fillMode !== 'pattern' ? ctx.theme.accent : ctx.theme.ink
 }
 
+/** Paints a swatch into a canvas of the given size, in CSS pixels. */
+export interface SwatchPaint {
+  width: number
+  draw: (canvas: CanvasRenderingContext2D, width: number, height: number) => void
+}
+
 /** One entry of the key shown in the header instead of an in-chart legend. */
 export interface KeyEntry {
   label: string
   fill: string
+  /** Draws the swatch instead of `fill`, on looks that tell series apart by pattern, dash or shape */
+  paint?: SwatchPaint
 }
 
 /** Whether a label is one the story calls out. */
@@ -167,7 +175,7 @@ export function applyGlow(ctx: DrawContext, group: Group): Group {
 }
 
 /** Relative luminance (0 dark … 1 light) of a hex colour; patterns count as mid-grey. */
-function luminance(color: string): number {
+export function luminance(color: string): number {
   const hex = color.replace('#', '')
   if (!/^[0-9a-f]{6}$/i.test(hex))
     return 0.5

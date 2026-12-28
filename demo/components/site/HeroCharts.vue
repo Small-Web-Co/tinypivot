@@ -8,7 +8,7 @@
 import type { D3ChartSpec } from '@smallwebco/tinypivot-core/d3'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { markClaims } from '../../../packages/mcp/app/runs'
-import D3Chart from '../../../packages/vue/src/components/D3Chart.vue'
+import ChartHost from '../../../packages/vue/src/components/ChartHost.vue'
 import { heroSlides, slideClaims, slideTheme } from '../../site/heroCharts'
 import { themeName } from '../../site/reel/scenes'
 
@@ -70,7 +70,7 @@ onBeforeUnmount(() => clearInterval(timer))
     </div>
 
     <div class="hc-chart" :style="surface">
-      <D3Chart :key="slide.id" :spec="spec" />
+      <ChartHost :key="slide.id" :spec="spec" />
     </div>
 
     <div class="hc-answer">

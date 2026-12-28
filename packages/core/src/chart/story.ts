@@ -1,10 +1,11 @@
+import type { ChartConfig, ChartData, ChartSeries } from '../types/index.js'
 /**
- * Editorial layer for the D3 charts: a one-line takeaway headline, a dek that
+ * Editorial layer for the charts: a one-line takeaway headline, a dek that
  * says how to read the chart, and the marks worth calling out. Everything is
  * computed from the same aggregates the chart draws, so the words can be
  * checked against the picture (and the grid) — no model writes them.
  */
-import type { ChartConfig } from '../types/index.js'
+import type { ResolvedMarks } from './marks.js'
 import {
   processChartDataForBoxplot,
   processChartDataForBullet,
@@ -22,7 +23,16 @@ import {
 } from './d3-data.js'
 import { formatCompactChartValue, inferChartValueFormat, resolveChartPercentScale } from './d3-theme.js'
 import { regionDisplayName } from './geo.js'
-import { formatFieldLabel, processChartData } from './index.js'
+import {
+  formatFieldLabel,
+  isTemporalCategories,
+  processChartData,
+  processChartDataForHeatmap,
+  processChartDataForPie,
+  processChartDataForScatter,
+} from './index.js'
+import { resolveChartMarks, resolveHighlight } from './marks.js'
+import { formatPeriodLabel } from './period.js'
 
 export interface ChartStory {
   /** Small label above the headline naming what is measured: "Bookings by country" */
@@ -400,7 +410,242 @@ function networkStory(data: Record<string, unknown>[], config: ChartConfig): Sto
   }
 }
 
+/** Shares and totals only mean something for measures that add up. */
+function isAdditive(config: ChartConfig): boolean {
+  const aggregation = config.yAxis?.aggregation ?? 'sum'
+  return aggregation === 'sum' || aggregation === 'count'
+}
+
+/** What the caller's marks say about the numbers, e.g. the average before and after an event. */
+function marksSentence(config: ChartConfig, marks: ResolvedMarks, periods: boolean): string | null {
+  const transform = config.options?.valueTransform ?? 'none'
+  if (transform !== 'none')
+    return null
+  const noun = measureNoun(config)
+  const who = marks.subject && config.seriesField ? `${marks.subject.name} ${noun}` : noun
+  const event = marks.events.find(e => e.impact)
+  if (event?.impact) {
+    const { before, after, change } = event.impact
+    const direction = after === before ? 'unchanged from' : `${after > before ? 'up' : 'down'}${change === null ? '' : ` ${Math.abs(Math.round(change * 100))}%`} from`
+    return `Average ${who}: ${compact(config, after)} from "${event.label}" on, ${direction} ${compact(config, before)} before`
+  }
+  const target = marks.targets.find(t => t.met)
+  if (target?.met)
+    return `${who.charAt(0).toUpperCase()}${who.slice(1)} at or above ${target.label} (${compact(config, target.value)}) in ${target.met.count} of ${target.met.of} ${periods ? 'periods' : categoryNoun(config, target.met.of)}`
+  return null
+}
+
+/** First and last plotted values of a series, with their categories. */
+function endpoints(series: ChartSeries, categories: string[]): { from: string, to: string, first: number, last: number } | null {
+  const plotted = series.data.flatMap((v, i) => (typeof v === 'number' ? [{ v, i }] : []))
+  const first = plotted[0]
+  const last = plotted.at(-1)
+  return first && last && first !== last
+    ? { from: formatPeriodLabel(categories[first.i]), to: formatPeriodLabel(categories[last.i]), first: first.v, last: last.v }
+    : null
+}
+
+function movement(first: number, last: number): string {
+  if (first === last)
+    return 'level'
+  const share = first > 0 ? ` ${Math.abs(Math.round(((last - first) / first) * 100))}%` : ''
+  return `${last > first ? 'up' : 'down'}${share}`
+}
+
+function trendStory(chart: ChartData, config: ChartConfig): StoryBody | null {
+  const noun = measureNoun(config)
+  const { categories, series } = chart
+  const span = `${formatPeriodLabel(categories[0])} to ${formatPeriodLabel(categories.at(-1)!)}`
+  const transform = config.options?.valueTransform ?? 'none'
+  const lastIndex = categories.length - 1
+  const ranked = series
+    .filter(s => typeof s.data[lastIndex] === 'number')
+    .sort((a, b) => b.data[lastIndex]! - a.data[lastIndex]!)
+  if (transform !== 'none') {
+    const top = ranked[0]
+    if (!top)
+      return null
+    const value = top.data[lastIndex]!
+    const start = formatPeriodLabel(categories[0])
+    return {
+      headline: transform === 'indexed100'
+        ? `${top.name} ends at ${Number(value.toFixed(1))}, where 100 is its start`
+        : transform === 'pctChange'
+          ? `${top.name} ends ${value >= 0 ? '+' : ''}${Number(value.toFixed(1))}% against its start`
+          : `${top.name} ends ${Number(Math.abs(value).toFixed(1))}% below its peak`,
+      dek: `${span}, each series measured from its first value (${start} or later).`,
+      callouts: [top.name],
+    }
+  }
+  if (series.length === 1) {
+    const ends = endpoints(series[0], categories)
+    if (!ends)
+      return null
+    const values = series[0].data
+    const peakIndex = values.reduce<number>((best, v, i) => ((v ?? Number.NEGATIVE_INFINITY) > (values[best] ?? Number.NEGATIVE_INFINITY) ? i : best), 0)
+    const peak = `${compact(config, values[peakIndex]!)} in ${formatPeriodLabel(categories[peakIndex])}`
+    return {
+      headline: `${formatFieldLabel(noun)} ${movement(ends.first, ends.last)}, ${ends.from} to ${ends.to}`,
+      dek: `${compact(config, ends.first)} to ${compact(config, ends.last)}, ${peakIndex === lastIndex ? 'its highest point' : `with a peak of ${peak}`}.`,
+      callouts: [categories[peakIndex]],
+    }
+  }
+  const top = ranked[0]
+  const ends = top ? endpoints(top, categories) : null
+  if (!top || !ends)
+    return null
+  return {
+    headline: `${top.name} finishes highest at ${compact(config, ends.last)}, ${movement(ends.first, ends.last)} since ${ends.from}`,
+    dek: `${formatFieldLabel(noun)} for ${series.length} series, ${span}.`,
+    callouts: [top.name],
+  }
+}
+
+function rankingStory(chart: ChartData, config: ChartConfig): StoryBody | null {
+  const noun = measureNoun(config)
+  const count = chart.categories.length
+  const across = `${count} ${categoryNoun(config, count)}`
+  if (chart.series.length > 1 && !isAdditive(config)) {
+    const cells = chart.series.flatMap(s => s.data.map((v, i) => ({ v: v ?? Number.NEGATIVE_INFINITY, series: s.name, label: chart.categories[i] })))
+    const top = cells.reduce((a, b) => (b.v > a.v ? b : a))
+    return {
+      headline: `${top.label} · ${top.series} is highest at ${compact(config, top.v)}`,
+      dek: `${formatFieldLabel(noun)} across ${across} and ${chart.series.length} series.`,
+      callouts: [top.label],
+    }
+  }
+  const ranked = chart.categories
+    .map((label, i) => ({ label: formatPeriodLabel(label), raw: label, value: chart.series.reduce((sum, s) => sum + (s.data[i] ?? 0), 0) }))
+    .sort((a, b) => b.value - a.value)
+  const top = ranked[0]
+  const low = ranked.at(-1)!
+  if (top.value === low.value)
+    return { headline: `All ${across} are level at ${compact(config, top.value)}`, dek: `${formatFieldLabel(noun)} across ${across}.`, callouts: [] }
+  const total = ranked.reduce((sum, r) => sum + r.value, 0)
+  return {
+    headline: isAdditive(config) && low.value >= 0
+      ? `${top.label} leads with ${compact(config, top.value)}, ${pct(top.value, total)} of ${noun}`
+      : `${top.label} is highest at ${compact(config, top.value)}; ${low.label} is lowest at ${compact(config, low.value)}`,
+    dek: `${formatFieldLabel(noun)} across ${across}${chart.series.length > 1 ? `, split into ${chart.series.length} series` : ''}.`,
+    callouts: [top.raw],
+  }
+}
+
+function cartesianStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const chart = processChartData(data, config)
+  if (chart.categories.length < 2 || chart.series.length === 0)
+    return null
+  const temporal = isTemporalCategories(config, chart.categories)
+  const stacked = (config.type === 'stackedBar' || Boolean(config.options?.stacked)) && isAdditive(config)
+  // A stack is read by its height, so its story is the total.
+  const whole: ChartData = stacked && temporal
+    ? { categories: chart.categories, series: [{ name: fieldName(config.yAxis), data: chart.categories.map((_, i) => chart.series.reduce((sum, s) => sum + (s.data[i] ?? 0), 0)) }] }
+    : chart
+  const body = temporal ? trendStory(whole, config) : rankingStory(chart, config)
+  const said = marksSentence(config, resolveChartMarks(config, chart.categories, chart.series), temporal)
+  // The marks are the reader's own question, so what they show leads.
+  return body && said ? { ...body, headline: said, dek: `${body.headline}.` } : body
+}
+
+function pieStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const chart = processChartDataForPie(data, config)
+  const ranked = chart.categories
+    .map((label, i) => ({ label, value: chart.series[0].data[i] }))
+    .filter(slice => slice.value > 0)
+    .sort((a, b) => b.value - a.value)
+  if (ranked.length < 2)
+    return null
+  const total = ranked.reduce((sum, r) => sum + r.value, 0)
+  const noun = measureNoun(config)
+  const [top, second] = ranked
+  return {
+    headline: isAdditive(config)
+      ? `${top.label} is ${pct(top.value, total)} of ${noun}${ranked.length > 2 ? `; with ${second.label}, ${pct(top.value + second.value, total)}` : ''}`
+      : `${top.label} is highest at ${compact(config, top.value)}`,
+    dek: `${formatFieldLabel(noun)} across ${ranked.length} ${categoryNoun(config, ranked.length)}.`,
+    callouts: [top.label],
+  }
+}
+
+/** Least-squares line and Pearson r through points; `null` when either axis does not vary. */
+export function linearTrend(points: ReadonlyArray<{ x: number, y: number }>): { slope: number, intercept: number, r: number } | null {
+  if (points.length < 3)
+    return null
+  const mx = points.reduce((s, p) => s + p.x, 0) / points.length
+  const my = points.reduce((s, p) => s + p.y, 0) / points.length
+  let sxx = 0
+  let syy = 0
+  let sxy = 0
+  for (const { x, y } of points) {
+    sxx += (x - mx) ** 2
+    syy += (y - my) ** 2
+    sxy += (x - mx) * (y - my)
+  }
+  if (sxx === 0 || syy === 0)
+    return null
+  const slope = sxy / sxx
+  return { slope, intercept: my - slope * mx, r: sxy / Math.sqrt(sxx * syy) }
+}
+
+function scatterStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const points = processChartDataForScatter(data, config).series.flatMap(s => s.data)
+  const trend = linearTrend(points)
+  if (!trend)
+    return null
+  const strength = Math.abs(trend.r)
+  const x = fieldName(config.xAxis).toLowerCase()
+  const y = measureNoun(config)
+  const size = config.type === 'bubble' && config.sizeField ? ` Bubble area is ${fieldName(config.sizeField).toLowerCase()}.` : ''
+  return {
+    headline: strength < 0.2
+      ? `No clear link between ${x} and ${y}`
+      : `Higher ${x} goes with ${trend.r > 0 ? 'higher' : 'lower'} ${y}: a ${strength >= 0.7 ? 'strong' : strength >= 0.4 ? 'moderate' : 'weak'} link`,
+    dek: `${points.length.toLocaleString('en-US')} points, r = ${trend.r.toFixed(2)}. The dashed line is the linear trend.${size}`,
+    callouts: [],
+  }
+}
+
+function heatmapStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const cells = processChartDataForHeatmap(data, config).series.flatMap(row => row.data.map(cell => ({ row: row.name, column: cell.x, value: cell.y })))
+  if (cells.length < 2)
+    return null
+  const valued = { ...config, yAxis: config.colorField }
+  const top = cells.reduce((a, b) => (b.value > a.value ? b : a))
+  return {
+    headline: `Peak ${measureNoun(valued)}: ${compact(valued, top.value)} for ${formatPeriodLabel(top.row)}, ${formatPeriodLabel(top.column)}`,
+    dek: 'Stronger colour means more; the peak is outlined.',
+    callouts: [top.row, top.column],
+  }
+}
+
+function radarStory(data: Record<string, unknown>[], config: ChartConfig): StoryBody | null {
+  const chart = processChartData(data, config)
+  if (chart.categories.length < 3)
+    return null
+  if (chart.series.length === 1)
+    return rankingStory(chart, config)
+  const wins = chart.series.map(s => ({
+    name: s.name,
+    count: chart.categories.filter((_, i) => chart.series.every(o => o === s || (s.data[i] ?? 0) > (o.data[i] ?? 0))).length,
+  })).sort((a, b) => b.count - a.count)
+  return {
+    headline: `${wins[0].name} is ahead on ${wins[0].count} of ${chart.categories.length} ${categoryNoun(config, chart.categories.length)}`,
+    dek: `Distance from the centre is ${measureNoun(config)}.`,
+    callouts: [wins[0].name],
+  }
+}
+
 const STORIES: Partial<Record<ChartConfig['type'], (data: Record<string, unknown>[], config: ChartConfig) => StoryBody | null>> = {
+  bar: cartesianStory,
+  stackedBar: cartesianStory,
+  line: cartesianStory,
+  area: cartesianStory,
+  pie: pieStory,
+  donut: pieStory,
+  scatter: scatterStory,
+  bubble: scatterStory,
+  heatmap: heatmapStory,
+  radar: radarStory,
   choropleth: choroplethStory,
   geoSpike: geoOverlayStory,
   geoBubble: geoOverlayStory,
@@ -431,6 +676,10 @@ export function chartKicker(config: ChartConfig): string {
   const dimension = fieldName(config.xAxis).toLowerCase()
   if (config.facetField)
     return `${measure || 'Values'} by ${dimension || 'category'} · faceted by ${fieldName(config.facetField).toLowerCase()}`
+  if (config.type === 'scatter' || config.type === 'bubble')
+    return `${measure} vs ${dimension}`
+  if (config.type === 'heatmap' && config.colorField)
+    return `${fieldName(config.colorField)} by ${dimension} and ${measure.toLowerCase()}`
   if (config.type === 'network')
     return `${fieldName(config.xAxis)} ↔ ${fieldName(config.seriesField ?? config.colorField)}`
   if (config.type === 'sankey')
@@ -448,11 +697,27 @@ export function chartKicker(config: ChartConfig): string {
 export function chartFootnote(config: ChartConfig): string {
   const parts: string[] = []
   const describe = (field: ChartConfig['yAxis']): string => `${fieldName(field)}: ${field!.aggregation ?? 'sum'} of ${field!.field}`
+  // One dot per row: nothing is aggregated.
+  if (config.type === 'scatter' || config.type === 'bubble')
+    return ''
+  if (config.type === 'heatmap')
+    return config.colorField ? describe(config.colorField) : ''
   if (config.yAxis)
     parts.push(describe(config.yAxis))
   if (config.targetField)
     parts.push(describe(config.targetField))
   return parts.join(' · ')
+}
+
+/** The caller's highlight wins over the computed callouts when it names something in the data. */
+function resolveCallouts(data: Record<string, unknown>[], config: ChartConfig, computed: string[]): string[] {
+  const labels = new Set<string>()
+  for (const field of [config.xAxis, config.seriesField, config.yAxis]) {
+    if (field && field.role !== 'measure')
+      data.forEach(row => labels.add(String(row[field.field] ?? '(blank)')))
+  }
+  const named = resolveHighlight(config, [...labels])
+  return named.length > 0 ? named : computed
 }
 
 /**
@@ -483,8 +748,9 @@ export function buildChartStory(data: Record<string, unknown>[], config: ChartCo
       : Boolean(config.xAxis && config.yAxis)
   if (!hasMinFields)
     return null
-  const fmt = config.options?.valueFormat ?? inferChartValueFormat(config.yAxis?.field, config.options?.title, config.yAxis?.aggregation)
-  activeStoryPercentScale = fmt === 'percent' ? resolveChartPercentScale(data, config.yAxis?.field) : 1
+  const measure = config.type === 'heatmap' ? config.colorField : config.yAxis
+  const fmt = config.options?.valueFormat ?? inferChartValueFormat(measure?.field, config.options?.title, measure?.aggregation)
+  activeStoryPercentScale = fmt === 'percent' ? resolveChartPercentScale(data, measure?.field) : 1
   let body: StoryBody | null
   try {
     body = STORIES[config.type]?.(data, config) ?? null
@@ -494,9 +760,14 @@ export function buildChartStory(data: Record<string, unknown>[], config: ChartCo
   }
   if (!body)
     return null
+  const title = config.options?.title
+  const computed = title && config.options?.marks?.length ? `${body.headline}.` : null
   return {
     ...body,
-    headline: config.options?.title || body.headline,
+    // With a title of its own, a chart that carries marks still says what they show.
+    dek: computed ?? body.dek,
+    callouts: config.options?.highlight?.length ? resolveCallouts(data, config, body.callouts) : body.callouts,
+    headline: title || body.headline,
     kicker: chartKicker(config),
     footnote: chartFootnote(config),
   }

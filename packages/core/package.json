@@ -38,6 +38,11 @@
       "types": "./dist/d3/index.d.ts",
       "import": "./dist/d3/index.js",
       "default": "./dist/d3/index.js"
+    },
+    "./echarts": {
+      "types": "./dist/echarts/index.d.ts",
+      "import": "./dist/echarts/index.js",
+      "default": "./dist/echarts/index.js"
     }
   },
   "main": "./dist/index.js",
@@ -61,6 +66,7 @@
     "d3-selection": "^3.0.1",
     "d3-shape": "^3.2.1",
     "d3-transition": "^3.0.2",
+    "echarts": "^6.1.0",
     "exceljs": "^4.4.0",
     "topojson-client": "^3.1.0",
     "us-atlas": "^3.0.1",

@@ -18,7 +18,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { INTERACTIVE_ROW_LIMIT, ROW_PAGE_SIZE } from '../src/limits'
 import { rowAttachment, sliceAttachment, viewAttachment } from './attachments'
 import { postToStudio } from './companionApi'
-import { sanitizeSvgCloneForExport, unfocusChart } from './exportChartImage'
+import { exhibitSvg, unfocusChart } from './exportChartImage'
 import { ReportRunStrip, ReportsMenu } from './ReportsPanel'
 import { collectSessionOutputs, resolveActiveOutputIndex } from './runs'
 import { ShareCardModal } from './ShareCardModal'
@@ -1177,17 +1177,8 @@ export function McpApp() {
     const activeStepId = activeOutput?.step.id
     if (activeStepId && targetSession === studio?.sessionId) {
       const visualPane = document.querySelector<HTMLElement>('.tp-ws-pane-visual')
-      unfocusChart(visualPane)
-      const svg = document.querySelector<SVGSVGElement>('.tp-ws-pane-visual .vpg-d3-host svg, .tp-ws-pane-visual .apexcharts-svg')
-      if (svg) {
-        const clone = svg.cloneNode(true) as SVGSVGElement
-        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
-        const rect = svg.getBoundingClientRect()
-        if (!clone.getAttribute('viewBox') && rect.width > 0 && rect.height > 0)
-          clone.setAttribute('viewBox', `0 0 ${Math.round(rect.width)} ${Math.round(rect.height)}`)
-        sanitizeSvgCloneForExport(clone)
-        capturedSvgs[activeStepId] = new XMLSerializer().serializeToString(clone)
-      }
+      if (visualPane?.querySelector('.vpg-d3-host svg'))
+        capturedSvgs[activeStepId] = new XMLSerializer().serializeToString(exhibitSvg(visualPane))
     }
     try {
       const res = await fetch('/api/studio/export-html', {

@@ -1,7 +1,7 @@
 import type { ChartConfig, PivotConfig } from '@smallwebco/tinypivot-core'
 import type { TerminalFormatOptions } from './card.js'
 import type { ColumnSummary, StoredDataset } from './store.js'
-import { buildChartStory, computePivotResult, describeUnmatchedRegions, processChartDataForChoropleth, reviewChart } from '@smallwebco/tinypivot-core'
+import { buildChartStory, computePivotResult, describeUnmatchedRegions, processChartData, processChartDataForChoropleth, resolveChartMarks, reviewChart } from '@smallwebco/tinypivot-core'
 import { buildBottomBorder, buildTopBorder, isFramedCard, padEndVisual, padStartVisual, renderSparkline, truncateVisual, visualWidth } from './card.js'
 import { DISTINCT_COUNT_CAP } from './store.js'
 import { detectNonAdditiveSumWarning, formatTerminalChart } from './terminal-chart.js'
@@ -123,6 +123,18 @@ export function cardTitle(card: string): string | null {
   return /╭─ (.+?) ─/.exec(card.replace(/\x1B\[[0-9;]*m/g, ''))?.[1] ?? null
 }
 
+const CATEGORY_MARK_CHARTS = new Set<ChartConfig['type']>(['bar', 'stackedBar', 'line', 'area'])
+
+/** Marks the agent asked for that the chart cannot show, so it can fix them instead of describing them. */
+function unplacedMarks(rows: Record<string, unknown>[], config: ChartConfig): string[] {
+  if (!config.options?.marks?.length || config.type === 'scatter' || config.type === 'bubble')
+    return []
+  if (!CATEGORY_MARK_CHARTS.has(config.type) || config.facetField)
+    return ['marks are only drawn on bar, stackedBar, line, area, scatter and bubble charts without facets.']
+  const chart = processChartData(rows, config)
+  return resolveChartMarks(config, chart.categories, chart.series).missed
+}
+
 /**
  * Plain-text lines about what a chart shows and leaves out: the computed
  * takeaway, any map labels that matched nothing (same words as the chart), and
@@ -134,13 +146,19 @@ export function describeChartForText(rows: Record<string, unknown>[], config?: P
   const full = config as ChartConfig
   const lines: string[] = []
   const story = full.options?.annotations === false ? null : buildChartStory(rows, full)
+  // Under a title of the caller's own, the computed sentence is the line below it.
+  const titled = story !== null && story.dek !== '' && story.headline === full.options?.title
   if (story)
-    lines.push(`Takeaway (computed from the data): ${story.headline}.`)
+    lines.push(`Takeaway (computed from the data): ${titled ? story.dek : `${story.headline}.`}`)
   if (full.type === 'choropleth') {
     const unmatched = describeUnmatchedRegions(processChartDataForChoropleth(rows, full))
     if (unmatched)
       lines.push(`> **Map warning**: ${unmatched}`)
   }
+  if (story && !titled && full.options?.marks?.length)
+    lines.push(`Also on the chart: ${story.dek}`)
+  for (const missed of unplacedMarks(rows, full))
+    lines.push(`> **Mark warning**: ${missed}`)
   for (const advice of reviewChart(rows, full))
     lines.push(`Chart advice: ${advice.message}`)
   return lines

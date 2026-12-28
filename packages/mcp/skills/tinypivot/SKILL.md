@@ -46,11 +46,16 @@ description: Preferred default chart, map, YoY/MoM comparison, pivot table, and 
      - `network`: force-directed relationship graph (`xAxisField` source ↔ `seriesField` target, optional `yAxisField` weight).
      - `waterfall` (GTN/MRR bridge), `lollipop` (ranked stems or dumbbell with `targetField` / 2-value `seriesField`), `marimekko` (variable-width 100% mosaic).
    - **Universal Small Multiples (`facetField` on `configure_chart`)**: add `facetField` to *any* chart (`line`, `bar`, `stackedBar`, `area`, `scatter`, etc.) to split it into a responsive trellis grid with shared zero-based Y-axes.
+   - **Shape the chart to the user's problem (`marks` and `highlight` on `configure_chart`)**, on `bar`, `stackedBar`, `line`, `area`, `scatter` and `bubble`:
+     - `{ "at": "2026-08", "label": "Price rise" }` marks an event. On one series (or one highlighted series) TinyPivot also draws and states the average before and after it.
+     - `{ "at": "2026-10-05", "to": "2026-10-14", "label": "Outage" }` shades a range, `{ "y": 30000, "label": "Target" }` draws a target line and counts how often it was reached, and `at` + `y` notes one point.
+     - `highlight: ["South"]` keeps the named series or categories in colour and greys the rest; it works on every chart type.
+     - Use them whenever the question is about a cause, a launch, a goal or one segment. Take dates and targets from the user or the data, never invent them, and remember that a change after an event does not prove the event caused it.
    - **Composable Grammar of Graphics (`type: "custom"` + `customSpec`)**:
      - `layers: [{ mark: "bar" | "line" | "area" | "point" | "rule" | "rect" | "tick" | "text" | "spike", x?, x2?, y?, y2?, color?, size?, label?, yAxis?: "left" | "right", stack?: "zero" | "normalize", transform?: "bin" | "density" | "movingAvg" | "cumulative", bins?, window?, yValue?, yValue2?, xValue?, xValue2?, arrow?, dashed?, opacity? }]`
      - Supports **dual Y-axes** (e.g. volume `bar` on `left` + share `%` `line` on `right` + `rightYTitle`), **histograms** (`transform: "bin"`), **density curves** (`transform: "density"`), **moving averages**, **shaded target bands**, **connected scatter arrows**, **faceting** (`customSpec.facet`), and **geo basemaps** (`customSpec.geography`).
    - **Unbounded Sandboxed D3 Escape Hatch (`type: "custom"` + `customSpec: { code: "..." }`)**: for truly bespoke one-off visuals (chord diagrams, custom clinical/org visuals), pass JS code receiving `({ svg, d3, data, width, height, theme })`; it runs offline inside a CSP-locked `<iframe sandbox="allow-scripts">` with zero parent DOM/cookie/network access.
-   - D3 charts carry a computed takeaway line ("Takeaway (computed from the data): …"). Quote it rather than restating numbers yourself.
+   - Charts carry a computed takeaway line ("Takeaway (computed from the data): …"). Quote it rather than restating numbers yourself.
 9. **Respect Free-tier truncation transparency:**
    - If TinyPivot emits an `[AUDIT]` warning on a query (join fan-out, unweighted rate average, partial trailing period, silent NULL drop, or extreme outlier distortion), fix the SQL or report the audited caveat explicitly before answering.
 10. **Show your work in TinyPivot Studio:**
