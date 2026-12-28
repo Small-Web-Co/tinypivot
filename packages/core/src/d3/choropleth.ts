@@ -83,8 +83,10 @@ function drawLegend(ctx: DrawContext, data: ChoroplethData, scale: ReturnType<ty
   if (options.showLegend === false)
     return
   const legend = ctx.svg.append('g').attr('transform', `translate(8, ${ctx.height - LEGEND_HEIGHT + 6})`)
-  const swatch = 42
   const edges = [scale.diverging ? -Math.max(Math.abs(data.min), data.max) : Math.min(0, data.min), ...scale.thresholds]
+  // On a narrow chart the swatches give way, so the measure's name stays inside the frame.
+  const nameWidth = measureLabel(ctx.config.yAxis).length * 6
+  const swatch = Math.max(22, Math.min(42, Math.floor((ctx.width - nameWidth - 102) / edges.length)))
   edges.forEach((edge, i) => {
     legend.append('rect')
       .attr('x', i * swatch)
@@ -92,6 +94,9 @@ function drawLegend(ctx: DrawContext, data: ChoroplethData, scale: ReturnType<ty
       .attr('height', 9)
       .attr('fill', scale.fill(edge + 1e-9))
       .attr('stroke', ctx.theme.grid)
+    // Squeezed swatches are narrower than their numbers, so only every other one is labelled.
+    if (swatch < 38 && i % 2 === 1)
+      return
     styleText(legend.append('text'), ctx, { mono: true, size: 9 })
       .attr('x', i * swatch)
       .attr('y', 20)
@@ -160,14 +165,19 @@ function drawCallouts(ctx: DrawContext, items: Array<{ feature: Feature, region?
     if (!Number.isFinite(x) || !Number.isFinite(y))
       return
     const name = `${rank + 1}. ${regionDisplayName(largest.region!)}`
-    const box: [number, number, number, number] = [x, y - 14, x + 10 + name.length * 6.6, y + 12]
+    const width = 10 + name.length * 6.6
+    // A label that would run off the right edge goes on the left of its dot.
+    const flip = x + width > ctx.width && x - width >= 0
+    const box: [number, number, number, number] = flip ? [x - width, y - 14, x, y + 12] : [x, y - 14, x + width, y + 12]
+    const textX = flip ? x - 6 : x + 6
+    const anchor = flip ? 'end' : 'start'
     // Skip a callout that would sit on one already placed; the tooltip still has it.
     if (placed.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]))
       return
     placed.push(box)
     layer.append('circle').attr('cx', x).attr('cy', y).attr('r', 3).attr('fill', ctx.theme.ink).attr('stroke', ctx.theme.surface).attr('stroke-width', 1.5)
-    haloText(layer, ctx, x + 6, y - 7, name, { size: 11, weight: 700 })
-    haloText(layer, ctx, x + 6, y + 6, compact(ctx, largest.region!.value), { size: 10, mono: true, weight: 500 })
+    haloText(layer, ctx, textX, y - 7, name, { size: 11, weight: 700, anchor })
+    haloText(layer, ctx, textX, y + 6, compact(ctx, largest.region!.value), { size: 10, mono: true, weight: 500, anchor })
   })
 }
 

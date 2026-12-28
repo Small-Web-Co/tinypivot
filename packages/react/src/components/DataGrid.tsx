@@ -20,7 +20,7 @@ import type {
   Theme,
 } from '@smallwebco/tinypivot-core'
 import type { AIAnalystHandle } from './AIAnalyst'
-import { selectionBounds as boundsBetween, canUseDrillThrough, formatDate as coreFormatDate, formatNumber as coreFormatNumber, describeFilter, getDrillThroughRows, getFieldUniqueValues, heightToFill, measureFill, selectionCellClass, snapToFill } from '@smallwebco/tinypivot-core'
+import { selectionBounds as boundsBetween, canUseDrillThrough, formatDate as coreFormatDate, formatNumber as coreFormatNumber, describeFilter, getDrillThroughRows, getFieldUniqueValues, heightToFill, isNarrowGrid, measureFill, selectionCellClass, snapToFill } from '@smallwebco/tinypivot-core'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useExcelGrid } from '../hooks/useExcelGrid'
@@ -222,6 +222,20 @@ export function DataGrid({
       window.removeEventListener('resize', fit)
     }
   }, [filling, minHeight])
+
+  // The layout follows the grid's own width, not the window's, so a grid in a narrow column stacks too.
+  const [isNarrow, setIsNarrow] = useState(false)
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root || typeof ResizeObserver === 'undefined')
+      return
+    const measure = () => setIsNarrow(previous => isNarrowGrid(root.clientWidth, previous))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
+    return () => observer.disconnect()
+  }, [])
+
   const [isResizingVertically, setIsResizingVertically] = useState(false)
   const [verticalResizeStartY, setVerticalResizeStartY] = useState(0)
   const [verticalResizeStartHeight, setVerticalResizeStartHeight] = useState(0)
@@ -351,6 +365,13 @@ export function DataGrid({
     setFieldFilter: setPivotFieldFilter,
     applyConfig: applyPivotConfig,
   } = usePivotTable(filteredDataForPivot, enableDrillDown)
+
+  // Stacked, the field list would push a finished pivot out of view, so it starts closed. A host that
+  // drives the view itself (as Studio does, with its own Customize button) keeps it open.
+  useEffect(() => {
+    if (isNarrow && pivotIsConfigured && controlledViewMode === undefined)
+      setShowPivotConfig(false)
+  }, [isNarrow]) // Only on becoming narrow: finishing a pivot by hand must not close the list.
 
   // Sync externally supplied pivotConfig (e.g. from AI/MCP tools)
   useEffect(() => {
@@ -1119,7 +1140,7 @@ export function DataGrid({
   return (
     <div
       ref={rootRef}
-      className={`vpg-data-grid vpg-font-${currentFontSize} vpg-theme-${currentTheme} ${stripedRows ? 'vpg-striped' : ''} ${resizingColumnId ? 'vpg-resizing' : ''} ${isResizingVertically ? 'vpg-resizing-vertical' : ''}`}
+      className={`vpg-data-grid vpg-font-${currentFontSize} vpg-theme-${currentTheme} ${stripedRows ? 'vpg-striped' : ''} ${isNarrow ? 'vpg-narrow' : ''} ${resizingColumnId ? 'vpg-resizing' : ''} ${isResizingVertically ? 'vpg-resizing-vertical' : ''}`}
       style={{ height: `${gridHeight}px` }}
     >
       {/* Copy Toast */}

@@ -1293,6 +1293,16 @@ body,
   min-height: 34px !important;
 }
 
+/* Customizing in a narrow pane: the grid stacks its panels and scrolls, so the result keeps a height of its own. */
+.vpg-data-grid.vpg-narrow:not(.tp-mcp-focus *) .vpg-chart-preview-panel {
+  flex: 0 0 21rem !important;
+  height: 21rem !important;
+}
+
+.vpg-data-grid.vpg-narrow:not(.tp-mcp-focus *) .vpg-pivot-main {
+  flex: 0 0 22rem !important;
+}
+
 /* ============================================================================
    Focus Mode (default): clean, full-bleed Chart & Pivot with zero sidebar clutter.
    Clicking "Customize" removes .tp-mcp-focus to reveal full drag-and-drop panels.
