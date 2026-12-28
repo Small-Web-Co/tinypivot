@@ -33,6 +33,7 @@ The source code for Pro and Team features is included in this repository for tra
   - Deep SQL & relational audits (join fan-out, chasm traps, partial trailing periods, silent NULL drops, outlier distortion, Turn-1 relational profiler, and closed-loop claim verification)
   - Pro Data Science Shelf (`analyze`: SRM + Holm-Bonferroni A/B guards, controlled multivariate regression, right-censored cohort retention, seasonal anomaly & change-point detection)
   - Recursive Data Memory (local schema learning from audits & Studio SQL edits)
+  - More than one saved report
   - All visual themes beyond `Code`
   - Double-click Drill-Through
   - Advanced aggregations (`countDistinct`, `median`, `stdDev`, `percentOfTotal`, etc.)

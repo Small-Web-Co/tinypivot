@@ -29,11 +29,18 @@ export interface VisualContext {
   tooltip: Tooltip
   /** Things the visual left out, for the footnote */
   notes: string[]
+  /** The height the page can spare when it has to fit one view; rows move closer together to use it */
+  room?: number
 }
 
 type Layer = ReturnType<typeof createSvg>
 
 const NARROW = 520
+
+/** An even share of the room for each row, no tighter than it can be read and no looser than designed. */
+function within(room: number, count: number, tightest: number, designed: number): number {
+  return Math.min(designed, Math.max(tightest, Math.floor(room / count)))
+}
 
 function createSvg(host: HTMLElement, { width }: VisualContext, height: number, label: string) {
   const svg = select(host).append('svg').attr('viewBox', `0 0 ${width} ${height}`).attr('width', width).attr('height', height).attr('role', 'img').attr('aria-label', label).attr('style', 'display:block;overflow:visible')
@@ -94,8 +101,8 @@ export function drawWhy(host: HTMLElement, ctx: VisualContext, spec: { by: strin
   if (groups.length < all.length)
     ctx.notes.push(`Shows the ${MAX_ARROWS} biggest movers of ${all.length}.`)
   const narrow = width < NARROW
-  const rowHeight = narrow ? 62 : 46
   const top = 30
+  const rowHeight = narrow ? within((ctx.room ?? Infinity) - top - 6, groups.length, 54, 62) : 46
   const height = top + groups.length * rowHeight + 6
   const svg = createSvg(host, ctx, height, `How each ${spec.by} moved from ${from} to ${to}`)
   const { loud, quiet, stroke } = tones(ctx)
@@ -110,7 +117,7 @@ export function drawWhy(host: HTMLElement, ctx: VisualContext, spec: { by: strin
   write(svg, ctx, width, 10, 'Change', { size: 11, color: theme.muted, anchor: 'end' })
 
   groups.forEach((group, i) => {
-    const y = top + i * rowHeight + (narrow ? 38 : rowHeight / 2)
+    const y = top + i * rowHeight + (narrow ? rowHeight - 24 : rowHeight / 2)
     const lit = i === 0 && total !== 0
     const color = lit ? loud : quiet
     const [a, b] = [x(group.before), x(group.after)]
@@ -149,8 +156,8 @@ export function drawLeak(host: HTMLElement, ctx: VisualContext, spec: { step: st
   if (steps.some((step, i) => i > 0 && step.value > steps[i - 1].value))
     ctx.notes.push('Some steps count more than the step before, so the stream widens there.')
   const narrow = width < NARROW
-  const gap = narrow ? 92 : 84
   const bar = 26
+  const gap = within((ctx.room ?? Infinity) - steps.length * bar - 8, steps.length - 1, 46, narrow ? 92 : 84)
   const height = steps.length * bar + (steps.length - 1) * gap + 8
   const svg = createSvg(host, ctx, height, `How many reached each ${spec.step}`)
   const { loud, stroke } = tones(ctx)

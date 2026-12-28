@@ -70,8 +70,8 @@ The AI provider is auto-detected from your API key format:
 | Key Format | Provider | Default Model |
 |------------|----------|---------------|
 | `sk-...` | OpenAI | gpt-4o-mini |
-| `sk-ant-...` | Anthropic | claude-3-haiku-20240307 |
-| `sk-or-...` | OpenRouter | anthropic/claude-3-haiku |
+| `sk-ant-...` | Anthropic | claude-haiku-5-5 |
+| `sk-or-...` | OpenRouter | anthropic/claude-haiku-5.5 |
 
 Override the model with `AI_MODEL` in your `.env`:
 

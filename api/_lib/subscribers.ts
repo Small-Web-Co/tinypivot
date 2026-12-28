@@ -344,7 +344,7 @@ export function buildInstallReminderEmail(
     commandBlock,
     '',
     'Have BigQuery, Snowflake, Databricks, ClickHouse, MySQL, or Postgres CLI auth locally?',
-    'Run this instead to connect read-only warehouses automatically (included in Free):',
+    'With TinyPivot Pro ($49 once), run this instead to connect them read-only:',
     'npx @smallwebco/tinypivot-mcp@latest init --connect',
     '',
     'First prompt to try once installed:',
@@ -371,7 +371,7 @@ export function buildInstallReminderEmail(
     <h1 style="margin:0 0 10px;font-size:20px;line-height:1.25;color:#111111;">Your 1-line install command</h1>
     <p style="margin:0 0 12px;font-size:14px;line-height:1.5;color:#3f3b35;">Run this in your terminal when you're back at your laptop (${esc(option.label)}):</p>
     <pre style="margin:0 0 14px;padding:12px 14px;background:#111111;color:#ece7dc;font-family:ui-monospace,Menlo,monospace;font-size:13px;line-height:1.5;overflow-x:auto;white-space:pre-wrap;word-break:break-word;">${esc(commandBlock)}</pre>
-    <p style="margin:0 0 8px;font-size:13px;line-height:1.5;color:#3f3b35;"><strong>Connecting SQL warehouses?</strong> Add <code>--connect</code> to reuse existing read-only CLI sign-ins for BigQuery, Snowflake, Databricks, ClickHouse, MySQL &amp; Postgres (free, no signup):</p>
+    <p style="margin:0 0 8px;font-size:13px;line-height:1.5;color:#3f3b35;"><strong>Connecting SQL warehouses?</strong> Add <code>--connect</code> to reuse existing read-only CLI sign-ins for BigQuery, Snowflake, Databricks, ClickHouse, MySQL &amp; Postgres (needs Pro, $49 once):</p>
     <pre style="margin:0 0 14px;padding:10px 12px;background:#e3ddcf;border:1px solid #111111;color:#111111;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.4;white-space:pre-wrap;word-break:break-word;">npx @smallwebco/tinypivot-mcp@latest init --connect</pre>
     <p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#3f3b35;"><strong>First prompt to try:</strong> <em>&ldquo;Open TinyPivot with the built-in sample dataset&rdquo;</em></p>
     <p style="margin:0;font-size:13px;line-height:1.5;">

@@ -1,6 +1,6 @@
 import type { ChartConfig, ChartThemePreset } from '@smallwebco/tinypivot-core'
 import type { StepLineage } from './lineage.js'
-import type { AgentTraceItem, Claim } from './studio-protocol.js'
+import type { AgentTraceItem, Claim, ReportRunView } from './studio-protocol.js'
 import type { Studio } from './studio.js'
 import { EXTENDED_THEMES, isExtendedTheme } from '@smallwebco/tinypivot-core'
 import { buildStepLineage, collectDataAndFilterTrace, composeFullWorkupSql } from './lineage.js'
@@ -196,6 +196,19 @@ function renderClaimBadge(claims?: Claim[]): string {
   return `<span class="badge ${ok ? 'ok' : 'warn'}">${found}/${checked.length} numbers verified in data</span>`
 }
 
+/** The top of a report run: what moved since the run before, then what to check. */
+function renderReportChanges(view: ReportRunView): string {
+  const list = (items: string[]) => items.length ? `<ul>${items.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : ''
+  const files = (names: ReportRunView['files'] = []) => names.map(file => file.name).join(', ')
+  const against = files(view.comparedFiles) || (view.comparedAt ? new Date(view.comparedAt).toLocaleDateString('en-US', { dateStyle: 'medium' }) : '')
+  return `<section class="changes">
+    <h2>What changed</h2>
+    <div class="meta">${escapeHtml([files(view.files), against ? `compared with ${against}` : ''].filter(Boolean).join(' · '))}</div>
+    ${view.changes.map(change => `<div class="change"><strong>${escapeHtml(change.name)}</strong><p>${escapeHtml(change.headline)}</p>${list(change.details)}</div>`).join('')}
+    ${view.warnings.length ? `<div class="change warn"><strong>Check before you share it</strong>${list(view.warnings)}</div>` : ''}
+  </section>`
+}
+
 export async function buildStandaloneHtmlReport(
   studio: Studio,
   options: { theme?: ChartThemePreset, showBranding?: boolean, capturedSvgs?: Record<string, string> } = {},
@@ -204,9 +217,9 @@ export async function buildStandaloneHtmlReport(
   const isLight = extTheme
     ? extTheme.appearance === 'light'
     : (options.theme === 'paper' || options.theme === 'sand' || options.theme === 'daylight' || options.theme === 'greenbar' || options.theme === 'onebit')
-  const steps = studio.snapshot().steps
+  const { steps, reportRun } = studio.snapshot()
   const runs = groupRuns(steps)
-  const title = runs.find(r => r.prompt)?.prompt ?? `TinyPivot Session ${studio.sessionId}`
+  const title = reportRun?.name ?? runs.find(r => r.prompt)?.prompt ?? `TinyPivot Session ${studio.sessionId}`
 
   const outlineItems: string[] = []
   const turnBlocks: string[] = []
@@ -391,6 +404,12 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 .badge{justify-self:start;padding:2px 7px;border-radius:4px;border:1px solid currentColor;font:600 10.5px var(--mono)}
 .badge.ok{color:var(--ok)}
 .badge.warn{color:var(--warn)}
+.changes{margin-bottom:28px;padding:16px 18px;border:1px solid var(--border);border-radius:6px;background:var(--panel)}
+.changes h2{margin:0;font-size:18px}
+.change{margin-top:12px}
+.change p{margin:2px 0;font-size:15px}
+.change ul{margin:4px 0 0;padding-left:18px;color:var(--muted)}
+.change.warn strong{color:var(--warn)}
 @media (max-width:820px){body{display:block}aside{width:100%;height:auto;position:static;border-right:0;border-bottom:1px solid var(--border)}}
 </style>
 </head>
@@ -402,6 +421,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
   ${options.showBranding ? '<div class="sub" style="margin-top:18px;padding-top:10px;border-top:1px solid var(--border)">Exported with <a href="https://tiny-pivot.com" style="display:inline;padding:0;color:var(--accent)">TinyPivot</a></div>' : ''}
 </aside>
 <main>
+  ${reportRun ? renderReportChanges(reportRun) : ''}
   ${turnBlocks.join('\n') || '<p class="meta">No recorded turns in this session.</p>'}
 </main>
 <script>

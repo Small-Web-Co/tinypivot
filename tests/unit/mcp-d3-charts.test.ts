@@ -35,7 +35,20 @@ describe('d3 chart types over MCP', () => {
     vi.unstubAllEnvs()
   })
 
-  it('accepts a loose name, draws a ranked text card with a fallback note, and flags unmatched regions', async () => {
+  it('accepts a loose name, gives every region\'s value, and flags unmatched regions', async () => {
+    const client = await connect()
+    const result = await client.callTool({
+      name: 'load_data',
+      arguments: { name: 'acme-bookings', rows: ROWS, chartConfig: { type: 'world map', xAxisField: 'country', yAxisField: 'bookings' } },
+    })
+    const text = textOf(result)
+    expect(text).toContain('| country | sum(bookings) |')
+    expect(text).not.toContain('```text')
+    expect(text).toContain('Map warning')
+  })
+
+  it('with text charts on, draws a ranked card with a fallback note, and flags unmatched regions', async () => {
+    vi.stubEnv('TINYPIVOT_TERMINAL_CHARTS', '1')
     const client = await connect()
     const result = await client.callTool({
       name: 'load_data',
@@ -60,7 +73,7 @@ describe('d3 chart types over MCP', () => {
     expect(text).toContain('Configured **bullet** chart')
     expect(text).toContain('target = `quota`')
     expect(text).toContain('1 of 4 beat target')
-    expect(text).toContain('Bullet chart drawn in TinyPivot')
+    expect(text).toContain('| rep | sum(bookings) |')
   })
 
   it('marks the event a question is about, and says so in text', async () => {

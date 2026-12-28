@@ -611,3 +611,12 @@ describe('proof-of-work lineage & aggregation tracing', () => {
     expect(secondPass.stages.filter(s => s.badge.includes('SNOWFLAKE')).length).toBe(1)
   })
 })
+
+describe('dialect of a query over a local file', () => {
+  const badges = (sql: string) => collectDataAndFilterTrace({ id: 's1', tool: 'query', sql } as never, []).map(item => item.badge)
+
+  it('does not take a cast for Postgres when DuckDB is reading the file', () => {
+    expect(badges(`SELECT order_date::DATE AS day, sum(revenue) FROM '/data/orders.csv' GROUP BY 1`).join()).not.toContain('POSTGRES')
+    expect(badges(`SELECT order_date::DATE AS day, sum(revenue) FROM analytics.orders GROUP BY 1`).join()).toContain('POSTGRES')
+  })
+})

@@ -165,6 +165,36 @@ describe('drawing', () => {
     expect(host.innerHTML).toBe('')
   })
 
+  it('fits one view as a spread in a wide pane, and scrolls when even that is too tall', () => {
+    const chart = config({ story: 'why' }, { x: 'month', y: 'revenue', series: 'region' })
+    const layout = (view: number, article: number, spread: number): string => {
+      const heights = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+        return this.closest('.vpg-ig-spread') ? spread : article
+      })
+      const pane = document.createElement('div')
+      pane.style.overflowY = 'auto'
+      Object.defineProperty(pane, 'clientHeight', { value: view })
+      const host = document.createElement('div')
+      Object.defineProperty(host, 'clientWidth', { value: 1100 })
+      const sheet = document.createElement('style')
+      sheet.textContent = '.vpg-ig { overflow-y: visible !important; }'
+      document.head.append(sheet)
+      pane.append(host)
+      document.body.append(pane)
+      const handle = mountInfographic(host, { config: chart, data: SALES, theme, animate: false })
+      const words = host.querySelectorAll('.vpg-ig-side .vpg-ig-text').length
+      const result = `${host.querySelector('.vpg-ig-spread') ? 'spread' : 'article'} ${words} ${host.querySelectorAll('.vpg-ig-visual svg').length}`
+      handle.destroy()
+      pane.remove()
+      sheet.remove()
+      heights.mockRestore()
+      return result
+    }
+    expect(layout(1200, 1000, 400)).toBe('article 0 1')
+    expect(layout(420, 1000, 400)).toBe('spread 1 1')
+    expect(layout(300, 1000, 400)).toBe('article 0 1')
+  })
+
   it('runs agent code and markup only inside a locked-down frame', async () => {
     const { host, handle } = mount(config({ code: 'svg.append("circle")', html: '<p>{top region by revenue}</p><script>1</script>' }), SALES)
     await vi.waitFor(() => expect(host.querySelector('iframe')).not.toBeNull())

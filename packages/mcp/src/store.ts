@@ -261,7 +261,7 @@ export function formatSavingsReport(savings: SessionSavingsSnapshot): string {
       `- **By model**: ${models.map(m => `${m.name}: ~${fmtTok(m.tokensSaved)} tok (${fmtUsd(m.usdSaved)})`).join(' · ')}`,
     )
   }
-  lines.push('_Conservative estimate: compares bypassing raw dataset rows vs. TinyPivot\'s ~150-token schema summary + local 0-token Studio clicks._')
+  lines.push('_Estimate: the size of each dataset less TinyPivot\'s reply, counted once per session, plus a small amount for each chart or pivot changed in the view without asking the AI. All-time totals from v0.9.38 and earlier counted a dataset on every call._')
   return lines.join('\n')
 }
 
@@ -548,6 +548,12 @@ export function inferColumns(rows: Record<string, unknown>[]): ColumnSummary[] {
 }
 
 const PREFERRED_MEASURE_RE = /revenue|paid|sales|amount|profit|total|mrr|arr|cost|price|value|spend|margin|units|count|qty/i
+/** Money outranks counts, so a file holding both opens on revenue rather than units. */
+const MONEY_MEASURE_RE = /revenue|sales|amount|mrr|spend/i
+/** Past this many dates, bars are too thin to read: draw a line. */
+const MAX_TIME_BARS = 60
+/** Past this many dates (raw timestamps, usually), a line is noise too: compare categories. */
+const MAX_TIME_POINTS = 400
 const PREFERRED_TIME_RE = /^month$|^quarter$|^year$|^week$|^date$|_date$|_month$|_at$/i
 const ID_LIKE_RE = /^id$|_id$|^uuid$|^guid$|^hash$|^url$|^email$/i
 
@@ -610,14 +616,19 @@ export function suggestVisualConfigs(
     }
   }
 
-  const measureCol = numericCols.find(c => PREFERRED_MEASURE_RE.test(c.name)) ?? numericCols[0]
+  const measureCol = numericCols.find(c => MONEY_MEASURE_RE.test(c.name))
+    ?? numericCols.find(c => PREFERRED_MEASURE_RE.test(c.name))
+    ?? numericCols[0]
 
   const goodDimensions = nonNumericCols.filter(c => c.distinctCount >= 2 && c.distinctCount <= 25)
-  const xCol = timeCol ?? goodDimensions[0] ?? nonNumericCols[0]
+  const category = goodDimensions.find(c => c.name !== timeCol?.name)
+  const manyDates = Boolean(timeCol && timeCol.distinctCount > MAX_TIME_BARS)
+  const drawLine = manyDates && (timeCol!.distinctCount <= MAX_TIME_POINTS || !category)
+  const xCol = (manyDates && !drawLine ? category : timeCol) ?? goodDimensions[0] ?? nonNumericCols[0]
 
-  const seriesCol = goodDimensions.find(
-    c => c.name !== xCol?.name && c.distinctCount >= 2 && c.distinctCount <= 10,
-  )
+  const seriesCol = drawLine
+    ? undefined
+    : goodDimensions.find(c => c.name !== xCol?.name && c.name !== timeCol?.name && c.distinctCount <= 10)
 
   if (!xCol || !measureCol)
     return {}
@@ -627,7 +638,7 @@ export function suggestVisualConfigs(
   const defaultAgg = isRateMeasure ? 'avg' : 'sum'
   const isStacked = Boolean(seriesCol) && !isRateMeasure
   const chartConfig: Partial<ChartConfig> = {
-    type: isStacked ? 'stackedBar' : 'bar',
+    type: drawLine ? 'line' : isStacked ? 'stackedBar' : 'bar',
     xAxis: { field: xCol.name, role: xCol.type === 'date' ? 'temporal' : 'dimension' },
     yAxis: { field: measureCol.name, role: 'measure', aggregation: defaultAgg },
     seriesField: seriesCol ? { field: seriesCol.name, role: 'dimension' } : undefined,
@@ -641,7 +652,8 @@ export function suggestVisualConfigs(
   }
 
   const pivotConfig: Partial<PivotConfig> = {
-    rowFields: [xCol.name],
+    // One row per date makes an endless pivot, so a line's pivot opens on categories.
+    rowFields: [drawLine && category ? category.name : xCol.name],
     columnFields: seriesCol ? [seriesCol.name] : [],
     valueFields: [{ field: measureCol.name, aggregation: defaultAgg }],
     showRowTotals: true,
@@ -1013,6 +1025,8 @@ export class DatasetStore {
   private sessionTurns = 0
   private sessionLocalActions = 0
   private sessionTokensSaved = 0
+  /** Data already counted as saved in this session, so asking again about it adds nothing. */
+  private readonly countedSavings = new Set<string>()
   private readonly savingsPath: string | null
   private lifetimeCache: LifetimeSavingsSnapshot
   private maxRowsPerDataset: number
@@ -1185,7 +1199,7 @@ export class DatasetStore {
   async loadFromFile(
     filePath: string,
     name?: string,
-    options?: { sessionKey?: string, keepExisting?: boolean, where?: RowFilter[], sheet?: string },
+    options?: { id?: string, sessionKey?: string, keepExisting?: boolean, where?: RowFilter[], sheet?: string },
   ): Promise<StoredDataset & { sheetNames?: string[], loadedSheet?: string, workbookNotes?: string[], headerRow?: number, headerless?: boolean }> {
     const where = options?.where ?? []
     const resolved = path.resolve(filePath)
@@ -1241,6 +1255,7 @@ export class DatasetStore {
     }
 
     const ds = this.register({
+      id: options?.id,
       name: loadedSheet && !name && sheetNames && sheetNames.length > 1 ? `${displayName} [${loadedSheet}]` : displayName,
       source: resolved,
       rows: filterRows(rows, where),
@@ -1433,6 +1448,21 @@ export class DatasetStore {
     this.lifetimeCache = lt
     if (this.savingsPath)
       saveLifetimeSavings(lt, this.savingsPath)
+  }
+
+  /**
+   * Tokens this reply kept out of the chat: the dataset's size less the reply, the first time the
+   * data is used in a session and zero after that. Rows the model typed itself (`load_data`) and the
+   * built-in sample save nothing.
+   */
+  claimDatasetSavings(dataset: StoredDataset, replyTokens: number): number {
+    if (dataset.ingestionMode !== 'direct' || dataset.id === SAMPLE_DATASET_ID)
+      return 0
+    const key = `${dataset.source}|${dataset.sourceTotalRows}|${dataset.rawBytes}`
+    if (this.countedSavings.has(key))
+      return 0
+    this.countedSavings.add(key)
+    return Math.max(0, dataset.estimatedDatasetTokens - replyTokens)
   }
 
   recordTurnSavings(tokensSaved: number, modelInput?: string, rowsAnalyzed = 0): SessionSavingsSnapshot {

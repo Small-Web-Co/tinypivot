@@ -320,7 +320,7 @@ describe('studioPanel chat UX, auto-open last question, and Data Check modal', (
     expect(resolveCalloutTone('CUSTOM_TOKEN')).toBe('info')
   })
 
-  it('renders scannable Data Sources & Filtering Trace in RunCard, VerificationModal, and DataFilterTracePanel', () => {
+  it('renders scannable Data Sources & Filtering Trace in DataFilterTracePanel and keeps it out of the chat card', () => {
     const traceStep = {
       id: 's-csv',
       at: '2026-12-09T10:00:00Z',
@@ -384,18 +384,10 @@ describe('studioPanel chat UX, auto-open last question, and Data Check modal', (
       onDockAgentOuter: vi.fn(),
     })
 
-    // RunCard displays distinct source & filter pills + chronological trace steps immediately on open
-    const runTrace = container.querySelector('.tp-run-trace')
-    expect(runTrace).not.toBeNull()
-    expect(runTrace?.textContent).toContain('analytics.orders')
-    expect(runTrace?.textContent).toContain(`status = 'completed'`)
-    expect(runTrace?.textContent).toContain('net_arr > 0')
-    expect(runTrace?.querySelectorAll('.tp-run-trace-step').length).toBeGreaterThanOrEqual(3)
-
-    // Clicking "Hide steps ▴" collapses the trace steps cleanly
-    const stepsBtn = runTrace?.querySelector<HTMLButtonElement>('.tp-run-link')
-    act(() => { stepsBtn?.click() })
-    expect(runTrace?.querySelectorAll('.tp-run-trace-step')).toHaveLength(0)
+    // Sources and filters live in the lane beside SQL, so the chat card holds only the answer.
+    expect(container.querySelector('.tp-run')).not.toBeNull()
+    expect(container.textContent).not.toContain('Sources & Filters')
+    expect(container.textContent).not.toContain('net_arr > 0')
 
     // DataFilterTracePanel renders SQL & Code inspection buttons cleanly
     const onInspectSql = vi.fn()

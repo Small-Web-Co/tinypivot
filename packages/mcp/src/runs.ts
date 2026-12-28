@@ -19,7 +19,8 @@ export interface Run<S extends TraceStep = TraceStep> {
 function opensRun<S extends TraceStep>(step: S, current: Run<S> | undefined): boolean {
   if (!current)
     return true
-  if (step.actor === 'user' && (step.tool === 'note' || step.tool === 'query'))
+  // A report runs all its steps under one name; any other query by the user stands alone.
+  if (step.actor === 'user' && (step.tool === 'note' || (step.tool === 'query' && !step.ask)))
     return true
   return Boolean(step.ask && step.ask !== current.prompt)
 }
@@ -27,8 +28,8 @@ function opensRun<S extends TraceStep>(step: S, current: Run<S> | undefined): bo
 function newRun<S extends TraceStep>(step: S): Run<S> {
   if (step.actor === 'user' && step.tool === 'note')
     return { id: step.id, prompt: step.why, askedIn: 'studio', at: step.at, steps: [step] }
-  if (step.actor === 'user' && step.tool === 'query')
-    return { id: step.id, prompt: 'Your SQL', askedIn: 'studio', at: step.at, steps: [step] }
+  if (step.actor === 'user' && (step.tool === 'query' || step.ask))
+    return { id: step.id, prompt: step.ask ?? 'Your SQL', askedIn: 'studio', at: step.at, steps: [step] }
   return { id: step.id, prompt: step.ask, askedIn: step.ask ? 'terminal' : 'unknown', at: step.at, steps: [step] }
 }
 

@@ -66,7 +66,7 @@ export const harnesses: HarnessSetup[] = [
   {
     id: 'postgres',
     label: 'Direct Postgres',
-    summary: 'Read-only connector with SQL validation and a table allowlist (included in Free). Any other source works by handing TinyPivot an export or rows from its own MCP server.',
+    summary: 'Read-only connector with SQL validation and a table allowlist (Pro, $49 once per machine). Any other source works by handing TinyPivot an export or rows from its own MCP server.',
     filename: 'mcp config',
     code: npxServer({
       DATABASE_URL: 'postgresql://readonly:pass@localhost:5432/analytics',

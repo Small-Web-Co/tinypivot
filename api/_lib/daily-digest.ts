@@ -21,6 +21,11 @@ export interface McpSummary {
   toolCalls: number
   toolErrors: number
   gateHits: number
+  /** Times someone opened the Studio page, and how many people that was. */
+  studioOpens?: number
+  studioAnons?: number
+  /** Tool calls refused because the agent sent bad arguments. Counted in toolCalls and toolErrors too. */
+  rejectedCalls?: number
 }
 
 export interface NpmPackageDigest {
@@ -50,6 +55,7 @@ export interface ExternalUserActivity {
   tier: string
   events: number
   starts?: number
+  studioOpens?: number
   toolCalls: number
   gateHits?: number
   isReturning?: boolean
@@ -215,7 +221,7 @@ export async function queryDailyDigest(options: {
   const queryMcpWindow = async (hours: number): Promise<McpSummary> => {
     const [row] = await sql`
       WITH filtered AS (
-        SELECT anon_id, event, tier, outcome
+        SELECT anon_id, event, tier, outcome, error_code
         FROM telemetry_events
         WHERE ts >= now() - (${hours}::int * INTERVAL '1 hour')
           AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
@@ -244,7 +250,10 @@ export async function queryDailyDigest(options: {
         COUNT(*) FILTER (WHERE event = 'server_start')::int AS starts,
         COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls,
         COUNT(*) FILTER (WHERE event = 'tool_call' AND outcome = 'error')::int AS tool_errors,
-        COUNT(*) FILTER (WHERE event = 'gate_hit')::int AS gate_hits
+        COUNT(*) FILTER (WHERE event = 'gate_hit')::int AS gate_hits,
+        COUNT(*) FILTER (WHERE event = 'studio_open')::int AS studio_opens,
+        COUNT(DISTINCT anon_id) FILTER (WHERE event = 'studio_open')::int AS studio_anons,
+        COUNT(*) FILTER (WHERE event = 'tool_call' AND error_code = 'invalid_input')::int AS rejected_calls
       FROM filtered
     ` as Array<Record<string, number>>
     return {
@@ -259,6 +268,9 @@ export async function queryDailyDigest(options: {
       toolCalls: row?.tool_calls ?? 0,
       toolErrors: row?.tool_errors ?? 0,
       gateHits: row?.gate_hits ?? 0,
+      studioOpens: row?.studio_opens ?? 0,
+      studioAnons: row?.studio_anons ?? 0,
+      rejectedCalls: row?.rejected_calls ?? 0,
     }
   }
 
@@ -292,7 +304,8 @@ export async function queryDailyDigest(options: {
           COUNT(*)::int AS events,
           COUNT(*) FILTER (WHERE event = 'server_start')::int AS starts,
           COUNT(*) FILTER (WHERE event = 'tool_call')::int AS tool_calls,
-          COUNT(*) FILTER (WHERE event = 'gate_hit')::int AS gate_hits
+          COUNT(*) FILTER (WHERE event = 'gate_hit')::int AS gate_hits,
+          COUNT(*) FILTER (WHERE event = 'studio_open')::int AS studio_opens
         FROM telemetry_events
         WHERE ts >= now() - INTERVAL '24 hours'
           AND NOT (COALESCE(anon_id, '') = ANY(${realUserExcluded}::text[]))
@@ -321,6 +334,7 @@ export async function queryDailyDigest(options: {
         r.starts,
         r.tool_calls,
         r.gate_hits,
+        r.studio_opens,
         COALESCE(h.first_ts < now() - INTERVAL '24 hours', false) AS is_returning,
         COALESCE(h.days_seen, 1)::int AS days_seen,
         to_char(h.first_ts AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS first_seen_day
@@ -706,6 +720,7 @@ export async function queryDailyDigest(options: {
       starts: Number(r.starts ?? 0),
       toolCalls: Number(r.tool_calls ?? 0),
       ...(r.gate_hits !== undefined ? { gateHits: Number(r.gate_hits) } : {}),
+      ...(r.studio_opens !== undefined ? { studioOpens: Number(r.studio_opens) } : {}),
       ...(r.is_returning !== undefined ? { isReturning: Boolean(r.is_returning) } : {}),
       ...(r.days_seen !== undefined ? { daysSeen: Number(r.days_seen) } : {}),
       ...(r.first_seen_day ? { firstSeenDay: String(r.first_seen_day) } : {}),
@@ -1030,6 +1045,11 @@ const PRO_GATE_META: Record<string, ProGateDescription> = {
     kind: 'soft teaser',
     meaning: 'Triggered Pro deep relational trap profiling.',
   },
+  unlimited_reports: {
+    label: 'Second Saved Report',
+    kind: 'hard block',
+    meaning: 'Tried to save another report on Free, which keeps one.',
+  },
   recursive_memory: {
     label: 'Recursive Data Memory',
     kind: 'soft teaser',
@@ -1151,7 +1171,7 @@ function renderMcpMauChartHtml(points: MonthlyMcpMauPoint[]): string {
       <div style="margin-top:6px;font-size:10.5px;color:#6d665a;">
         <span style="display:inline-block;width:8px;height:8px;background:#1d7a4f;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Active (ran a tool)
         &nbsp;&nbsp;
-        <span style="display:inline-block;width:8px;height:8px;background:#2f7fa3;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Installed &amp; opened (likely user)
+        <span style="display:inline-block;width:8px;height:8px;background:#2f7fa3;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Agent started, no tool calls
       </div>
     </div>
   `
@@ -1159,6 +1179,15 @@ function renderMcpMauChartHtml(points: MonthlyMcpMauPoint[]): string {
 
 function startedOnlyCount(m: McpSummary): number {
   return m.startedOnlyAnons ?? Math.max(0, m.uniqueAnons - m.activeAnons - m.initOnlyAnons)
+}
+
+/** Whether people look at the Studio, and whether agents are failing to call the tools. */
+function studioAndRejected(m: McpSummary): string {
+  const opens = m.studioOpens ?? 0
+  const studio = opens > 0
+    ? `Studio opened ${plural(opens, 'time')} by ${m.studioAnons === 1 ? '1 person' : `${m.studioAnons ?? 0} people`}`
+    : 'Studio not opened'
+  return `${studio} · ${plural(m.rejectedCalls ?? 0, 'rejected call')}`
 }
 
 export function buildDailyDigestEmail(data: DailyDigestData): {
@@ -1175,6 +1204,7 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
 
   const startedOnly24h = startedOnlyCount(data.mcp24h)
   const realUsers24h = data.mcp24h.activeAnons + startedOnly24h + data.mcp24h.initOnlyAnons
+  const studioLine24h = studioAndRejected(data.mcp24h)
   const realUsers7d = data.mcp7d.activeAnons + startedOnlyCount(data.mcp7d) + data.mcp7d.initOnlyAnons
 
   const mcpPart = realUsers24h > 0
@@ -1209,7 +1239,7 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     const badge = isActive
       ? '<span style="background:#dff3e8;color:#145a39;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:5px;">active</span>'
       : starts > 0
-        ? '<span style="background:#e2f0f7;color:#1e5d7a;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:5px;">opened</span>'
+        ? '<span style="background:#e2f0f7;color:#1e5d7a;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:5px;">started</span>'
         : '<span style="background:#f6ecd4;color:#8a6318;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:5px;">installed</span>'
     const retentionBadge = u.isReturning === true
       ? '<span style="background:#ece6f8;color:#4f2f8c;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase;margin-right:6px;">returning</span>'
@@ -1220,16 +1250,19 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
       ? `<strong>${plural(u.toolCalls, 'tool call')}</strong>`
       : starts > 0
         ? u.isReturning
-          ? `opened ${plural(starts, 'time')} (no tool calls in 24h)`
-          : `installed &amp; opened ${plural(starts, 'time')} (no tool calls yet)`
-        : 'ran init (not opened yet)'
+          ? `agent started ${plural(starts, 'time')} (no tool calls in 24h)`
+          : `installed, agent started ${plural(starts, 'time')} (no tool calls yet)`
+        : u.studioOpens
+          ? 'no agent connected yet'
+          : 'ran init (agent not started yet)'
+    const studioHtml = u.studioOpens ? ` · opened Studio ${plural(u.studioOpens, 'time')}` : ''
     const tenureHtml = formatUserTenureHtml(u)
     const gateHtml = u.gateHits && u.gateHits > 0
       ? ` <span style="background:#f6ecd4;color:#8a6318;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;">${esc(plural(u.gateHits, 'Pro prompt'))}</span>`
       : ''
     return `
       <li style="margin:0 0 7px;font-size:13px;color:#1f1d1a;line-height:1.4;">
-        ${badge}${retentionBadge}<strong>${esc(fmtCountry(u.country))}</strong> · ${esc(fmtOs(u.os))} · ${esc(u.client)} — ${activity}${tenureHtml}${gateHtml}
+        ${badge}${retentionBadge}<strong>${esc(fmtCountry(u.country))}</strong> · ${esc(fmtOs(u.os))} · ${esc(u.client)} — ${activity}${studioHtml}${tenureHtml}${gateHtml}
         <span style="color:#8a8275;font-size:11px;font-family:ui-monospace,Menlo,monospace;">(${esc(u.anonPrefix)})</span>
       </li>
     `
@@ -1277,7 +1310,7 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
     ? `<div style="margin-top:14px;">
         <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#8b3a2b;margin-bottom:6px;">Tool Errors (7d)</div>
         <ul style="margin:0;padding-left:18px;">
-          ${data.topErrors7d.map(e => `<li style="margin:0 0 4px;font-size:13px;"><code>${esc(e.errorCode)}</code> on <code>${esc(e.tool)}</code>: <strong>${e.hits}</strong></li>`).join('')}
+          ${data.topErrors7d.map(e => `<li style="margin:0 0 4px;font-size:13px;"><code>${esc(e.errorCode)}</code>${e.errorCode === 'invalid_input' ? ' (rejected: bad arguments)' : ''} on <code>${esc(e.tool)}</code>: <strong>${e.hits}</strong></li>`).join('')}
         </ul>
       </div>`
     : ''
@@ -1323,7 +1356,9 @@ export function buildDailyDigestEmail(data: DailyDigestData): {
           <div style="background:#ffffff;border:1px solid #dfd9cd;border-radius:8px;padding:10px 12px;">
             <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#6d665a;font-weight:700;">Real MCP Users (24h / 7d)</div>
             <div style="font-size:20px;font-weight:800;color:#141311;margin:2px 0;">${realUsers24h} <span style="font-size:13px;font-weight:600;color:#6d665a;">/ ${realUsers7d} in 7d</span></div>
-            <div style="font-size:11px;color:#5e584e;">${data.mcp24h.activeAnons} active · ${startedOnly24h} opened · ${data.mcp24h.initOnlyAnons} init-only · ${plural(data.mcp24h.toolCalls, 'tool call')}</div>
+            <div style="font-size:11px;color:#5e584e;">${data.mcp24h.activeAnons} active · ${startedOnly24h} agent started only · ${data.mcp24h.initOnlyAnons} init-only · ${plural(data.mcp24h.toolCalls, 'tool call')}</div>
+            <div style="font-size:11px;color:#5e584e;">${studioLine24h}</div>
+            <div style="font-size:11px;color:#8a8275;">7d: ${studioAndRejected(data.mcp7d)}</div>
             ${kpiRetentionLineHtml}
           </div>
         </td>
@@ -1388,18 +1423,23 @@ ${data.subscribers
   const textLines = [
     `TinyPivot Daily Usage Summary (${dateLabel})`,
     '',
-    `Real MCP Users (24h): ${realUsers24h} (${data.mcp24h.activeAnons} active, ${startedOnly24h} opened, ${data.mcp24h.initOnlyAnons} init-only) | ${plural(data.mcp24h.toolCalls, 'tool call')}`,
+    `Real MCP Users (24h): ${realUsers24h} (${data.mcp24h.activeAnons} active, ${startedOnly24h} agent started only, ${data.mcp24h.initOnlyAnons} init-only) | ${plural(data.mcp24h.toolCalls, 'tool call')}`,
     `Real MCP Users (7d):  ${realUsers7d} (${data.mcp7d.activeAnons} active) | ${plural(data.mcp7d.toolCalls, 'tool call')}`,
+    `Studio & rejected calls (24h): ${studioLine24h}`,
+    `Studio & rejected calls (7d):  ${studioAndRejected(data.mcp7d)}`,
     ...realUsersList24h.map((u) => {
       const activity = u.toolCalls > 0
         ? plural(u.toolCalls, 'tool call')
         : (u.starts ?? 0) > 0
             ? u.isReturning
-              ? `opened ${plural(u.starts ?? 0, 'time')}`
-              : `installed & opened ${plural(u.starts ?? 0, 'time')}`
-            : 'ran init (not opened yet)'
+              ? `agent started ${plural(u.starts ?? 0, 'time')}`
+              : `installed, agent started ${plural(u.starts ?? 0, 'time')}`
+            : u.studioOpens
+              ? 'no agent connected yet'
+              : 'ran init (agent not started yet)'
+      const studioTag = u.studioOpens ? `, opened Studio ${plural(u.studioOpens, 'time')}` : ''
       const gateTag = u.gateHits && u.gateHits > 0 ? `, ${plural(u.gateHits, 'Pro prompt')}` : ''
-      return `  - ${fmtCountry(u.country)} (${fmtOs(u.os)}, ${u.client}): ${activity}${gateTag}${formatUserRetentionTagText(u)} [${u.anonPrefix}]`
+      return `  - ${fmtCountry(u.country)} (${fmtOs(u.os)}, ${u.client}): ${activity}${studioTag}${gateTag}${formatUserRetentionTagText(u)} [${u.anonPrefix}]`
     }),
     ...renderMcpRetentionText(data.mcpRetention),
     ...renderProGatesText(data.topGates7d),
